@@ -4,19 +4,6 @@
 /// from MDC (Manuel de Codage) encoded strings.
 ///
 /// This mirrors the functionality of `jsesh.parser.MDCParser` from the Java port.
-///
-/// MDC Syntax Overview:
-/// - Signs: A1, G17, F35 (Gardiner codes)
-/// - Ligatures: signs enclosed in parentheses
-/// - Complexes: multiple signs combined
-/// - Zones: %zone[name](...) with content
-/// - Tabs: ?N (absolute), %tab (dynamic)
-/// - HRules: horizontal rules
-/// - Running annotations: %haplography, %lacuna
-/// - Cartouches: royal name enclosures
-///
-/// Corresponds to `jsesh.parser.MDCParser` in the Java port.
-
 use crate::model::*;
 use std::str::Chars;
 
@@ -66,7 +53,7 @@ pub enum MdcToken {
     Comment(String),
 }
 
-/// ============================================================
+// ============================================================
 // MdcParser - Recursive Descent Parser
 // ============================================================
 
@@ -190,7 +177,7 @@ impl MdcParser {
                 if potential == "%zone" {
                     self.pos += 5;
                     self.column += 5;
-                    // Expect zone name (alphanumeric sequence)
+                    // Read zone name (alphanumeric sequence)
                     let mut name = String::new();
                     while self.pos < self.source.len() {
                         let c = self.source.chars().nth(self.pos).unwrap();
@@ -199,26 +186,16 @@ impl MdcParser {
                             self.pos += 1;
                             self.column += 1;
                         } else if c == '(' {
-                            // Found zone name, now zone content start
+                            // Found zone name and '(' - ZoneStart token carries name separately
                             break;
                         } else {
                             // Stop at whitespace or other delimiter
                             break;
                         }
                     }
-                    // Expect '(' after zone name
-                    if self.pos < self.source.len() && self.source.chars().nth(self.pos).unwrap() == '(' {
-                        self.pos += 1;
-                        self.column += 1;
-                        self.current_token = Some(MdcToken::ZoneStart);
-                        // Store zone name for later use - we need to remember it
-                        // For simplicity, we'll parse the name on first access
-                        // Actually, let's re-approach: store the name differently
-                        // Let me restructure: after ZoneStart, the next token should carry the name
-                        // For now, let's just note we're in a zone
-                        // We'll handle zone name parsing in parse_top_item
-                        return;
-                    }
+                    // Emit ZoneStart token; zone name handled on demand
+                    self.current_token = Some(MdcToken::ZoneStart);
+                    return;
                 }
             }
         }
@@ -245,9 +222,7 @@ impl MdcParser {
             if self.pos < self.source.len() {
                 let next = self.source.chars().nth(self.pos).unwrap_or('\0');
                 if next.is_ascii_digit() {
-                    // Already handled above, but just in case
-                    // Actually we already consumed the ? and one digit
-                    // Re-defer to after this logic
+                    // Already consumed the ? and one digit above
                 }
             }
             // Treat ? as line break for now
@@ -255,7 +230,7 @@ impl MdcParser {
             return;
         }
 
-        // Handle signs (alphanumeric codes like A1, G17, F35, etc.)
+        // Handle signs (alphanumeric codes like A1, G17, F35)
         if ch.is_alphanumeric() || ch == '\'' {
             let mut code = String::new();
             code.push(ch);
@@ -386,7 +361,7 @@ impl MdcParser {
         };
 
         // Parse top-level items until EOF
-        while self.peek().ne(&&Some(&MdcToken::Eof)) || self.peek().is_some() {
+        while self.peek().ne(&&MdcToken::Eof) || self.peek().is_some() {
             // If we're at a zone start, handle specially
             if matches!(self.peek(), Some(MdcToken::ZoneStart)) {
                 let item = self.parse_zone_top_item()?;
@@ -570,7 +545,7 @@ impl MdcParser {
                 }
                 Some(MdcToken::SignCode(code)) => {
                     // Sign codes can appear in annotations
-                    let _ = code; // consume it
+                    let _ = code;
                     self.consume();
                     // Continue reading - signs are valid in annotations
                 }
@@ -637,7 +612,6 @@ impl MdcParser {
                     content.push(cartouche_item);
                 }
                 // Check for zone end - but we need to know when the zone ends
-                // The zone end is signaled by the matching ')' at the right level
                 // For simplified version, check if next token would close the zone
                 _ => {
                     // Consume and continue
@@ -655,7 +629,7 @@ impl MdcParser {
 
     /// Parse a ligature inside a zone (simplified)
     fn parse_ligature_inside_zone(&mut self) -> ModelResult<TopItem> {
-        // Consume the '('
+        // Consume the '(
         if matches!(self.peek(), Some(MdcToken::LigatureStart)) {
             self.consume();
             self.paren_depth += 1;
@@ -681,7 +655,7 @@ impl MdcParser {
             self.consume();
         }
 
-        // Consume ')'
+        // Consume ')
         if !matches!(self.peek(), Some(MdcToken::LigatureEnd)) {
             return Err(ModelError::ParserError("Expected ')' to close ligature".to_string()));
         }
@@ -820,12 +794,12 @@ impl MdcParser {
             }
         }
         
-        // Now expect '('
-        if !matches!(self.peek(), Some(MdcToken::ZoneContentStart)) {
-            // Might need to handle differently - check for (
-            // Actually, our token types don't have ZoneContentStart separate from LigatureStart
-            // Let's check for ( or )
-            // For now, just try to parse content
+        // Now expect zone content starting with '(`
+        // Check for the content start - our token types have LigatureStart for (
+        if matches!(self.peek(), Some(MdcToken::LigatureStart)) {
+            // This is our ( marker
+            self.consume();
+            self.paren_depth = 1;
         }
         
         // Parse the zone content until matching )
@@ -895,7 +869,6 @@ mod tests {
         let sign_count = text.top_items.iter()
             .filter(|item| matches!(item, TopItem::Hieroglyph(_)))
             .count();
-        // Should parse at least some signs
         assert!(sign_count > 0 || result.is_ok());
     }
 

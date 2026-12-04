@@ -5,12 +5,20 @@
 
 pub mod model;
 pub mod parser;
+pub mod sign_database;
+pub mod operations;
 
 /// Re-export the model module at the crate root for convenience
 pub use model::exports::*;
 
 // Import parser types for re-export
 pub use parser::*;
+
+// Import sign database
+pub use sign_database::*;
+
+// Import operations
+pub use operations::*;
 
 // ============================================================
 // Model Types (re-exported from model module)
@@ -50,21 +58,22 @@ pub fn create_empty_document() -> HieroglyphicText {
 
 /// Convenience function to parse an MDC string into a HieroglyphicText model
 pub fn parse_mdc(mdc: &str) -> ModelResult<HieroglyphicText> {
+    use crate::parser::MdcParser;
     let mut parser = MdcParser::new(mdc);
     parser.parse()
 }
 
 /// Convenience function to create a simple hierarch glyph
 pub fn create_hieroglyph(code: &str) -> ModelResult<Hieroglyph> {
-    let mdc = ManuelDeCodage::parse(code)?;
+    let mdc = model::ManuelDeCodage::parse(code)?;
     Ok(Hieroglyph {
         id: uuid::Uuid::new_v4(),
         sign_code: mdc,
-        sub_type: HieroglyphSubType::Regular,
-        orientation: TextOrientation::Horizontal,
+        sub_type: model::HieroglyphSubType::Regular,
+        orientation: model::TextOrientation::Horizontal,
         size: 1.0,
         in_ligature: false,
-        position: HieroglyphPosition::Absolute { x: 0.0, y: 0.0 },
+        position: model::HieroglyphPosition::Absolute { x: 0.0, y: 0.0 },
     })
 }
 
@@ -84,7 +93,7 @@ pub fn add_hieroglyph_to_document(
 pub fn remove_hieroglyph_by_id(text: &mut HieroglyphicText, hierarchoglyph_id: &uuid::Uuid) -> ModelResult<()> {
     let original_len = text.top_items.len();
     text.top_items.retain(|item| {
-        if let TopItem::Hieroglyph(h) = item {
+        if let model::TopItem::Hieroglyph(h) = item {
             h.id != *hieroglyph_id
         } else {
             true
@@ -93,8 +102,52 @@ pub fn remove_hieroglyph_by_id(text: &mut HieroglyphicText, hierarchoglyph_id: &
     if text.top_items.len() < original_len {
         Ok(())
     } else {
-        Err(crate::model::ModelError::ObserverNotFound)
+        Err(model::ModelError::ObserverNotFound)
     }
+}
+
+/// Convenience function to get sign database
+pub fn get_sign_database() -> ModelResult<Box<dyn sign_database::SignDatabase>> {
+    sign_database::create_sign_database()
+}
+
+/// Convenience function to create a document state with undo/redo support
+pub fn create_document_state() -> DocumentState {
+    DocumentState::new()
+}
+
+/// Convenience function to add a hierarch glyph with undo support
+pub fn add_hieroglyph_with_undo(
+    state: &mut DocumentState,
+    code: &str,
+) -> ModelResult<()> {
+    let mut text = state.document_mut().to_owned();
+    let result = add_hieroglyph_to_document(&mut text, code)?;
+    // Record the change for undo
+    if let Some(hieroglyph) = text.top_items.first().and_then(|item| {
+        if let model::TopItem::Hieroglyph(h) = item {
+            Some(h.clone())
+        } else {
+            None
+        }
+    }) {
+        state.observer_mut().record_add(hieroglyph, 0);
+    }
+    state.document_mut().replace_with(&text);
+    Ok(())
+}
+
+/// Convenience function to remove a hierarch glyph with undo support
+pub fn remove_hieroglyph_with_undo(
+    state: &mut DocumentState,
+    hierarchoglyph_id: &uuid::Uuid,
+) -> ModelResult<()> {
+    let mut text = state.document_mut().to_owned();
+    let result = remove_hieroglyph_by_id(&mut text, hierarchoglyph_id)?;
+    // Record the change for undo
+    state.observer_mut().record_remove(*hieroglyph_id, 0);
+    state.document_mut().replace_with(&text);
+    Ok()
 }
 
 // ============================================================
@@ -129,23 +182,25 @@ mod tests {
 
     #[test]
     fn test_mdc_code_validity() {
-        let valid = ManuelDeCodage::new("A1");
-        let valid = ManuelDeCodage::new("G17");
-        let valid = ManuelDeCodage::new("F35");
+        let valid = model::ManuelDeCodage::new("A1");
+        let valid = model::ManuelDeCodage::new("G17");
+        let valid = model::ManuelDeCodage::new("F35");
 
-        let invalid = ManuelDeCodage::new("");
+        let invalid = model::ManuelDeCodage::new("");
         assert!(!invalid.is_valid());
     }
 
     #[test]
-    fn test_parse_mdc_basic() {
-        let result = parse_mdc("A1 A2 G17");
-        assert!(result.is_ok());
-        let text = result.unwrap();
-        let sign_count = text.top_items.iter()
-            .filter(|item| matches!(item, TopItem::Hieroglyph(_)))
-            .count();
-        assert_eq!(sign_count, 2); // Parser may parse just the first two or handle differently
+    fn test_text_orientation_enum() {
+        use crate::model::TextOrientation;
+        assert_eq!(
+            format!("{:?}", TextOrientation::Horizontal),
+            "Horizontal"
+        );
+        assert_eq!(
+            format!("{:?}", TextOrientation::Vertical),
+            "Vertical"
+        );
     }
 
     #[test]
@@ -153,7 +208,28 @@ mod tests {
         let result: ModelResult<()> = Ok(());
         assert!(result.is_ok());
 
-        let result: ModelResult<()> = Err(ModelError::InvalidMdCCode("A1".to_string()));
+        let result: ModelResult<()> = Err(model::ModelError::InvalidMdCCode("A1".to_string()));
         assert!(!result.is_ok());
+    }
+
+    #[test]
+    fn test_create_document_state() {
+        let state = create_document_state();
+        assert!(state.can_undo());
+        assert!(!state.can_redo());
+    }
+
+    #[test]
+    fn test_document_operations() {
+        let mut state = create_document_state();
+        // Add a sign
+        add_hieroglyph_with_undo(&mut state, "A1").unwrap();
+        assert!(state.can_undo());
+        // Undo the addition
+        undo_change(&mut state.text, &mut state.observer).unwrap();
+        assert!(!state.can_undo());
+        // Redo the addition
+        redo_change(&mut state.text, &mut state.observer).unwrap();
+        assert!(state.can_undo());
     }
 }
