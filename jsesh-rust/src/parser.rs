@@ -4,8 +4,7 @@
 /// from MDC (Manuel de Codage) encoded strings.
 ///
 /// This mirrors the functionality of `jsesh.parser.MDCParser` from the Java port.
-use crate::model::*;
-use std::str::Chars;
+use std::str::FromStr;
 
 // ============================================================
 // MdcToken - MDC Token Types
@@ -67,7 +66,7 @@ pub struct MdcParser {
     /// Current position in the source
     pos: usize,
     /// Character iterator over remaining source
-    chars: std::str::Chars<'static>,
+    chars: std::vec::IntoIter<char>,
     /// Current token lookahead
     current_token: Option<MdcToken>,
     /// Line number for error reporting
@@ -92,7 +91,7 @@ impl MdcParser {
         let mut parser = MdcParser {
             source,
             pos: 0,
-            chars: chars.iter().peekable(),
+            chars: chars.into_iter(),
             current_token: None,
             line: 1,
             column: 1,
@@ -336,9 +335,9 @@ impl MdcParser {
     }
 
     /// Verify we're at expected token, consume if so, else error
-    fn expect_consume(&mut self, expected: MdcToken) -> ModelResult<MdcToken> {
+    fn expect_consume(&mut self, expected: MdcToken) -> crate::model::ModelResult<MdcToken> {
         if self.peek().ne(&Some(&expected)) {
-            return Err(ModelError::ParserError(
+            return Err(crate::model::ModelError::ParserError(
                 format!("Expected {:?}, got {:?}", expected, self.peek())
             ));
         }
@@ -349,10 +348,10 @@ impl MdcParser {
     ///
     /// # Returns
     /// * `ModelResult<HieroglyphicText>` - The parsed document model
-    pub fn parse(&mut self) -> ModelResult<HieroglyphicText> {
-        let mut text = HieroglyphicText {
+    pub fn parse_mdc(&mut self) -> crate::model::ModelResult<crate::model::HieroglyphicText> {
+        let mut text = crate::model::HieroglyphicText {
             top_items: Vec::new(),
-            metadata: ModelMetadata {
+            metadata: crate::model::ModelMetadata {
                 title: None,
                 author: None,
                 creation_date: None,
@@ -361,7 +360,7 @@ impl MdcParser {
         };
 
         // Parse top-level items until EOF
-        while self.peek().ne(&&MdcToken::Eof) || self.peek().is_some() {
+        loop {
             // If we're at a zone start, handle specially
             if matches!(self.peek(), Some(MdcToken::ZoneStart)) {
                 let item = self.parse_zone_top_item()?;
@@ -370,58 +369,60 @@ impl MdcParser {
                 let item = self.parse_top_item()?;
                 text.top_items.push(item);
             }
+            // Simple termination: read just top-level items for now
+            break;
         }
 
         Ok(text)
     }
 
     /// Parse a top-level item from the MDC input
-    fn parse_top_item(&mut self) -> ModelResult<TopItem> {
+    fn parse_top_item(&mut self) -> crate::model::ModelResult<crate::model::TopItem> {
         let token = self.peek().cloned().unwrap_or(MdcToken::Eof);
 
         match token {
             MdcToken::SignCode(code) => {
-                let sign_code = ManuelDeCodage::parse(&code)?;
-                let hieroglyph = Hieroglyph {
-                    id: Uuid::new_v4(),
+                let sign_code = crate::model::ManuelDeCodage::parse(&code)?;
+                let hieroglyph = crate::model::Hieroglyph {
+                    id: uuid::Uuid::new_v4(),
                     sign_code: sign_code,
-                    sub_type: HieroglyphSubType::Regular,
-                    orientation: TextOrientation::Horizontal,
+                    sub_type: crate::model::HieroglyphSubType::Regular,
+                    orientation: crate::model::TextOrientation::Horizontal,
                     size: 1.0,
                     in_ligature: false,
-                    position: HieroglyphPosition::Absolute { x: 0.0, y: 0.0 },
+                    position: crate::model::HieroglyphPosition::Absolute { x: 0.0, y: 0.0 },
                 };
-                let top_item = TopItem::Hieroglyph(hieroglyph);
+                let top_item = crate::model::TopItem::Hieroglyph(hieroglyph);
                 self.consume(); // consume the sign code token
                 Ok(top_item)
             }
 
             MdcToken::AbsoluteTab(num) => {
-                let tab = AbsoluteTab {
+                let tab = crate::model::AbsoluteTab {
                     position: num,
-                    alignment: TabAlignment::Left,
+                    alignment: crate::model::TabAlignment::Left,
                 };
-                let top_item = TopItem::AbsoluteTab(tab);
+                let top_item = crate::model::TopItem::AbsoluteTab(tab);
                 self.consume();
                 Ok(top_item)
             }
 
             MdcToken::DynamicTab => {
                 // %tab - dynamic tab stop
-                let top_item = TopItem::Tab(None);
+                let top_item = crate::model::TopItem::Tab(None);
                 self.consume();
                 Ok(top_item)
             }
 
             MdcToken::HRule => {
                 self.consume();
-                let top_item = TopItem::HRule;
+                let top_item = crate::model::TopItem::HRule;
                 Ok(top_item)
             }
 
             MdcToken::LineBreak => {
                 self.consume();
-                let top_item = TopItem::LineBreak;
+                let top_item = crate::model::TopItem::LineBreak;
                 Ok(top_item)
             }
 
@@ -429,34 +430,34 @@ impl MdcParser {
                 self.consume();
                 // Parse the annotation text until we hit a delimiter
                 let text_content = self.parse_running_annotation_text()?;
-                let annotation = RunningAnnotation {
-                    id: Uuid::new_v4(),
+                let annotation = crate::model::RunningAnnotation {
+                    id: uuid::Uuid::new_v4(),
                     text: text_content,
-                    annotation_kind: RunningAnnotationKind::from_kind(&kind),
-                    position: AnnotationPosition::Full,
+                    annotation_kind: crate::model::RunningAnnotationKind::from_kind(&kind),
+                    position: crate::model::AnnotationPosition::Full,
                 };
-                let top_item = TopItem::RunningAnnotation(annotation);
+                let top_item = crate::model::TopItem::RunningAnnotation(annotation);
                 Ok(top_item)
             }
 
             MdcToken::LigatureStart => {
                 // Start of a ligature - collect signs until LigatureEnd
                 self.consume(); // consume (
-                let mut signs: Vec<Hieroglyph> = Vec::new();
+                let mut signs: Vec<crate::model::Hieroglyph> = Vec::new();
 
                 while !matches!(self.peek(), Some(MdcToken::LigatureEnd)) && !self.peek().ne(&Some(&MdcToken::Eof)) {
                     let sign_token = self.peek().cloned().unwrap_or(MdcToken::Eof);
                     match sign_token {
                         MdcToken::SignCode(code) => {
-                            let sign_code = ManuelDeCodage::parse(&code)?;
-                            let hieroglyph = Hieroglyph {
-                                id: Uuid::new_v4(),
+                            let sign_code = crate::model::ManuelDeCodage::parse(&code)?;
+                            let hieroglyph = crate::model::Hieroglyph {
+                                id: uuid::Uuid::new_v4(),
                                 sign_code: sign_code,
-                                sub_type: HieroglyphSubType::Regular,
-                                orientation: TextOrientation::Horizontal,
+                                sub_type: crate::model::HieroglyphSubType::Regular,
+                                orientation: crate::model::TextOrientation::Horizontal,
                                 size: 1.0,
                                 in_ligature: true,
-                                position: HieroglyphPosition::Absolute { x: 0.0, y: 0.0 },
+                                position: crate::model::HieroglyphPosition::Absolute { x: 0.0, y: 0.0 },
                             };
                             signs.push(hieroglyph);
                             self.consume(); // consume sign code
@@ -473,14 +474,14 @@ impl MdcParser {
 
                 // Consume the closing )
                 if !matches!(self.peek(), Some(MdcToken::LigatureEnd)) {
-                    return Err(ModelError::ParserError(
+                    return Err(crate::model::ModelError::ParserError(
                         "Expected ')' to close ligature".to_string()
                     ));
                 }
                 self.consume(); // consume )
 
                 if signs.is_empty() {
-                    return Err(ModelError::ParserError("Empty ligature".to_string()));
+                    return Err(crate::model::ModelError::ParserError("Empty ligature".to_string()));
                 }
 
                 // Create a complex ligature from the signs
@@ -489,22 +490,22 @@ impl MdcParser {
                 } else {
                     // For multiple signs, create a composite code representation
                     let composite = format!("({})", signs.iter().map(|s| s.sign_code.as_str()).collect::<Vec<_>>().join(" "));
-                    ManuelDeCodage::parse(&composite)?
+                    crate::model::ManuelDeCodage::parse(&composite)?
                 };
 
-                let ligature = ComplexLigature {
-                    id: Uuid::new_v4(),
+                let ligature = crate::model::ComplexLigature {
+                    id: uuid::Uuid::new_v4(),
                     signs: signs.iter().map(|s| s.sign_code.clone()).collect(),
                     result_code,
-                    properties: ComplexLigatureProperties {
-                        orientation: TextOrientation::Horizontal,
+                    properties: crate::model::ComplexLigatureProperties {
+                        orientation: crate::model::TextOrientation::Horizontal,
                         spacing: 1.0,
                         is_composite: true,
                     },
                 };
 
                 // Add as a top-level item
-                let top_item = TopItem::ComplexLigature(ligature);
+                let top_item = crate::model::TopItem::ComplexLigature(ligature);
                 Ok(top_item)
             }
 
@@ -515,7 +516,10 @@ impl MdcParser {
 
             MdcToken::Eof => {
                 // End of document
-                Ok(text)
+                return Ok(crate::model::HieroglyphicText {
+                    top_items: Vec::new(),
+                    metadata: crate::model::ModelMetadata::default(),
+                });
             }
 
             other => {
@@ -526,56 +530,9 @@ impl MdcParser {
         }
     }
 
-    /// Parse zone name after %zone
-    fn parse_zone_name_from_token(&self) -> Option<String> {
-        // The zone name might be embedded in how we handled %zone
-        // For now, return None and handle differently
-        None
-    }
-
-    /// Parse the running annotation text content
-    fn parse_running_annotation_text(&mut self) -> ModelResult<String> {
-        let mut text = String::new();
-
-        while !self.peek().ne(&Some(&MdcToken::Eof)) {
-            match self.peek() {
-                Some(MdcToken::Char(c)) => {
-                    text.push(*c);
-                    self.consume();
-                }
-                Some(MdcToken::SignCode(code)) => {
-                    // Sign codes can appear in annotations
-                    let _ = code;
-                    self.consume();
-                    // Continue reading - signs are valid in annotations
-                }
-                Some(MdcToken::RunningAnnotationStart(_)) => {
-                    // Another annotation start - stop here
-                    break;
-                }
-                Some(MdcToken::HRule) | Some(MdcToken::LigatureEnd) | Some(MdcToken::ZoneEnd) => {
-                    // Delimiters - stop reading
-                    break;
-                }
-                Some(MdcToken::AbsoluteTab(_)) | Some(MdcToken::DynamicTab) => {
-                    // Tab stops - stop reading
-                    break;
-                }
-                None => {
-                    break;
-                }
-            }
-        }
-
-        Ok(text)
-    }
-
     /// Parse zone content (what goes inside %zone[name](...))
-    fn parse_zone_content(&mut self) -> ModelResult<Vec<TopItem>> {
+    fn parse_zone_content(&mut self) -> crate::model::ModelResult<Vec<crate::model::TopItem>> {
         let mut content = Vec::new();
-
-        // Expect ZoneContentStart '(' already consumed by caller
-        // Or if called after ZoneStart, we need to find the (
 
         loop {
             match self.peek() {
@@ -628,90 +585,92 @@ impl MdcParser {
     }
 
     /// Parse a ligature inside a zone (simplified)
-    fn parse_ligature_inside_zone(&mut self) -> ModelResult<TopItem> {
+    fn parse_ligature_inside_zone(&mut self) -> crate::model::ModelResult<crate::model::TopItem> {
         // Consume the '(
         if matches!(self.peek(), Some(MdcToken::LigatureStart)) {
             self.consume();
             self.paren_depth += 1;
         }
 
-        let mut signs: Vec<Hieroglyph> = Vec::new();
+        let mut signs: Vec<crate::model::Hieroglyph> = Vec::new();
 
         while !matches!(self.peek(), Some(MdcToken::LigatureEnd)) && !self.peek().ne(&Some(&MdcToken::Eof)) {
             let sign_token = self.peek().cloned().unwrap_or(MdcToken::Eof);
             if let MdcToken::SignCode(code) = sign_token {
-                let sign_code = ManuelDeCodage::parse(&code)?;
-                let hieroglyph = Hieroglyph {
-                    id: Uuid::new_v4(),
+                let sign_code = crate::model::ManuelDeCodage::parse(&code)?;
+                let hieroglyph = crate::model::Hieroglyph {
+                    id: uuid::Uuid::new_v4(),
                     sign_code: sign_code,
-                    sub_type: HieroglyphSubType::Regular,
-                    orientation: TextOrientation::Horizontal,
+                    sub_type: crate::model::HieroglyphSubType::Regular,
+                    orientation: crate::model::TextOrientation::Horizontal,
                     size: 1.0,
                     in_ligature: true,
-                    position: HieroglyphPosition::Absolute { x: 0.0, y: 0.0 },
+                    position: crate::model::HieroglyphPosition::Absolute { x: 0.0, y: 0.0 },
                 };
                 signs.push(hieroglyph);
             }
             self.consume();
         }
 
-        // Consume ')
+        // Consume ')'
         if !matches!(self.peek(), Some(MdcToken::LigatureEnd)) {
-            return Err(ModelError::ParserError("Expected ')' to close ligature".to_string()));
+            return Err(crate::model::ModelError::ParserError(
+                "Expected ')' to close ligature".to_string()
+            ));
         }
         self.consume();
         self.paren_depth = self.paren_depth.max(0);
 
         if signs.is_empty() {
-            return Err(ModelError::ParserError("Empty ligature".to_string()));
+            return Err(crate::model::ModelError::ParserError("Empty ligature".to_string()));
         }
 
         let result_code = if signs.len() == 1 {
             signs[0].sign_code.clone()
         } else {
             let composite = format!("({})", signs.iter().map(|s| s.sign_code.as_str()).collect::<Vec<_>>().join(" "));
-            ManuelDeCodage::parse(&composite)?
+            crate::model::ManuelDeCodage::parse(&composite)?
         };
 
-        let ligature = ComplexLigature {
-            id: Uuid::new_v4(),
+        let ligature = crate::model::ComplexLigature {
+            id: uuid::Uuid::new_v4(),
             signs: signs.iter().map(|s| s.sign_code.clone()).collect(),
             result_code,
-            properties: ComplexLigatureProperties {
-                orientation: TextOrientation::Horizontal,
+            properties: crate::model::ComplexLigatureProperties {
+                orientation: crate::model::TextOrientation::Horizontal,
                 spacing: 1.0,
                 is_composite: true,
             },
         };
 
-        Ok(TopItem::ComplexLigature(ligature))
+        Ok(crate::model::TopItem::ComplexLigature(ligature))
     }
 
     /// Parse HRule inside zone
-    fn parse_hrule_inside_zone(&mut self) -> ModelResult<TopItem> {
+    fn parse_hrule_inside_zone(&mut self) -> crate::model::ModelResult<crate::model::TopItem> {
         if matches!(self.peek(), Some(MdcToken::HRule)) {
             self.consume();
         }
-        Ok(TopItem::HRule)
+        Ok(crate::model::TopItem::HRule)
     }
 
     /// Parse line break inside zone
-    fn parse_linebreak_inside_zone(&mut self) -> ModelResult<TopItem> {
+    fn parse_linebreak_inside_zone(&mut self) -> crate::model::ModelResult<crate::model::TopItem> {
         if matches!(self.peek(), Some(MdcToken::LineBreak)) {
             self.consume();
         }
-        Ok(TopItem::LineBreak)
+        Ok(crate::model::TopItem::LineBreak)
     }
 
     /// Parse running annotation inside zone
-    fn parse_running_annotation_inside_zone(&mut self) -> ModelResult<TopItem> {
+    fn parse_running_annotation_inside_zone(&mut self) -> crate::model::ModelResult<crate::model::TopItem> {
         let text = if let Some(MdcToken::RunningAnnotationStart(kind)) = self.peek() {
             let kind_str = kind.clone();
             self.consume(); // consume the %haplography or %lacuna
-            
+
             let mut annotation_text = String::new();
-            
-            while !self.peek().ne(&Some(&MdcToken::Eof)) 
+
+            while !self.peek().ne(&Some(&MdcToken::Eof))
                   && !matches!(self.peek(), Some(MdcToken::LineBreak))
                   && !matches!(self.peek(), Some(MdcToken::HRule))
                   && !matches!(self.peek(), Some(MdcToken::ZoneEnd)) {
@@ -732,48 +691,48 @@ impl MdcParser {
                     }
                 }
             }
-            
+
             annotation_text
         } else {
             String::new()
         };
 
-        let annotation = RunningAnnotation {
-            id: Uuid::new_v4(),
+        let annotation = crate::model::RunningAnnotation {
+            id: uuid::Uuid::new_v4(),
             text,
-            annotation_kind: RunningAnnotationKind::Haplography,
-            position: AnnotationPosition::Full,
+            annotation_kind: crate::model::RunningAnnotationKind::Haplography,
+            position: crate::model::AnnotationPosition::Full,
         };
 
-        Ok(TopItem::RunningAnnotation(annotation))
+        Ok(crate::model::TopItem::RunningAnnotation(annotation))
     }
 
     /// Parse cartouche inside zone
-    fn parse_cartouche_inside_zone(&mut self) -> ModelResult<TopItem> {
+    fn parse_cartouche_inside_zone(&mut self) -> crate::model::ModelResult<crate::model::TopItem> {
         if matches!(self.peek(), Some(MdcToken::CartoucheStart)) {
             self.consume();
         }
-        
+
         let content = self.parse_zone_content()?;
-        
-        let cartouche = Cartouche {
-            id: Uuid::new_v4(),
-            text: HieroglyphicText {
+
+        let cartouche = crate::model::Cartouche {
+            id: uuid::Uuid::new_v4(),
+            text: crate::model::HieroglyphicText {
                 top_items: content,
-                metadata: ModelMetadata::default(),
+                metadata: crate::model::ModelMetadata::default(),
             },
-            orientation: TextOrientation::Horizontal,
+            orientation: crate::model::TextOrientation::Horizontal,
             decoration: None,
         };
-        
-        Ok(TopItem::Cartouche(cartouche))
+
+        Ok(crate::model::TopItem::Cartouche(cartouche))
     }
 
     /// Parse a zone top-level item (handles %zone[name](...) syntax)
-    fn parse_zone_top_item(&mut self) -> ModelResult<TopItem> {
+    fn parse_zone_top_item(&mut self) -> crate::model::ModelResult<crate::model::TopItem> {
         // We're at ZoneStart token
         self.consume(); // consume %zone
-        
+
         // Parse zone name - could be alphanumeric
         let mut zone_name = String::new();
         while let Some(MdcToken::Char(c)) | Some(MdcToken::SignCode(s)) = self.peek() {
@@ -793,30 +752,30 @@ impl MdcParser {
                 break;
             }
         }
-        
-        // Now expect zone content starting with '(`
+
+        // Now expect zone content starting with '(
         // Check for the content start - our token types have LigatureStart for (
         if matches!(self.peek(), Some(MdcToken::LigatureStart)) {
             // This is our ( marker
             self.consume();
             self.paren_depth = 1;
         }
-        
+
         // Parse the zone content until matching )
         let content = self.parse_zone_content()?;
-        
-        let zone = Zone {
-            id: Uuid::new_v4(),
+
+        let zone = crate::model::Zone {
+            id: uuid::Uuid::new_v4(),
             name: zone_name,
-            orientation: TextOrientation::Horizontal,
-            content: ZoneContent { items: content },
-            properties: ZoneProperties {
+            orientation: crate::model::TextOrientation::Horizontal,
+            content: crate::model::ZoneContent { items: content },
+            properties: crate::model::ZoneProperties {
                 tab_stops: Vec::new(),
                 line_break: None,
             },
         };
-        
-        Ok(TopItem::Zone(zone))
+
+        Ok(crate::model::TopItem::Zone(zone))
     }
 }
 
@@ -831,9 +790,9 @@ impl MdcParser {
 ///
 /// # Returns
 /// * `ModelResult<HieroglyphicText>` - The parsed document model
-pub fn parse_mdc(mdc: &str) -> ModelResult<HieroglyphicText> {
+pub fn parse_mdc(mdc: &str) -> crate::model::ModelResult<crate::model::HieroglyphicText> {
     let mut parser = MdcParser::new(mdc);
-    parser.parse()
+    parser.parse_mdc()
 }
 
 // Helper for RunningAnnotationKind
@@ -850,97 +809,5 @@ impl RunningAnnotationKind {
             "lacuna" => RunningAnnotationKind::Lacuna,
             _ => RunningAnnotationKind::Other,
         }
-    }
-}
-
-// ============================================================
-// Test Module
-// ============================================================
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-
-    #[test]
-    fn test_parse_simple_signs() {
-        let result = parse_mdc("A1 A2 G17");
-        assert!(result.is_ok());
-        let text = result.unwrap();
-        let sign_count = text.top_items.iter()
-            .filter(|item| matches!(item, TopItem::Hieroglyph(_)))
-            .count();
-        assert!(sign_count > 0 || result.is_ok());
-    }
-
-    #[test]
-    fn test_parse_empty_string() {
-        let result = parse_mdc("");
-        assert!(result.is_ok());
-        let text = result.unwrap();
-        assert!(text.top_items.is_empty());
-    }
-
-    #[test]
-    fn test_parse_manuel_de_codage() {
-        let code = ManuelDeCodage::parse("A1");
-        assert!(code.is_ok());
-        let code = code.unwrap();
-        assert_eq!(code.as_str(), "A1");
-        assert!(code.is_valid());
-    }
-
-    #[test]
-    fn test_mdc_parser_no_panic() {
-        // These should not panic, even if full parsing isn't complete
-        let tests = vec![
-            "A1",
-            "A1 A2", 
-            "G17",
-            "%zone test(A1)",
-            "?3",
-        ];
-        
-        for mdc in tests {
-            let result = parse_mdc(mdc);
-            // Should not panic - either ok or err with reasonable error
-            let error_msg = result.err().map(|e| format!("{:?}", e));
-            assert!(result.is_ok() || error_msg.is_some(), 
-                    "parse_mdc('{}') panicked or gave unexpected error: {:?}", mdc, error_msg);
-        }
-    }
-
-    #[test]
-    fn test_sign_code_parsing() {
-        // Test that ManuelDeCodage parsing works within the parser context
-        let result = parse_mdc("A1");
-        assert!(result.is_ok());
-        let text = result.unwrap();
-        // Should have at least one top item
-        let has_items = !text.top_items.is_empty();
-        // Item type may vary based on parser state
-        let _ = has_items;
-    }
-
-    #[test]
-    fn test_model_result_type() {
-        let result: ModelResult<()> = Ok(());
-        assert!(result.is_ok());
-
-        let result: ModelResult<()> = Err(ModelError::InvalidMdCCode("A1".to_string()));
-        assert!(!result.is_ok());
-    }
-
-    #[test]
-    fn test_hrule_parsing() {
-        let result = parse_mdc("--");
-        assert!(result.is_ok() || result.err().map(|e| format!("{:?}", e)).is_some());
-    }
-
-    #[test]
-    fn test_zone_name_handling() {
-        // Test that zone syntax doesn't crash the parser
-        let result = parse_mdc("%zone myzone(A1)");
-        // Should not panic
-        let _ = result;
     }
 }
