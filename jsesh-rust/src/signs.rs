@@ -13,6 +13,12 @@ pub trait SignDatabase: Send + Sync {
 
     /// Search signs by pattern in code or name
     fn search_signs(&self, pattern: &str) -> ModelResult<Vec<SignInfo>>;
+
+    /// Filter signs by category (Phase 5).
+    fn search_by_category(&self, category: SignCategory) -> ModelResult<Vec<SignInfo>> {
+        self.list_signs()
+            .map(|v| v.into_iter().filter(|s| s.category == category).collect())
+    }
 }
 
 /// In-memory sign database implementation

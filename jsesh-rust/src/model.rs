@@ -36,7 +36,7 @@ pub struct SignInfo {
 }
 
 /// The category of an Egyptian sign.
-#[derive(Debug, Clone, PartialEq, serde::Serialize, serde::Deserialize)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
 pub enum SignCategory {
     /// Determinative sign
     Determinative,
