@@ -135,3 +135,16 @@ fn writes_legacy_keys_alongside_modern_ones() {
     assert!(map.iter().any(|(k, _)| k == "JSesh_dir"));
     assert!(map.iter().any(|(k, _)| k == "JSesh_unit"));
 }
+
+
+#[test]
+fn reads_legacy_lefttoright_without_underscores() {
+    // real JSesh `.gly` uses `JSesh_page_direction LEFTTORIGHT`
+    let map = vec![("JSesh_page_direction".to_string(), "LEFTTORIGHT".to_string())];
+    let prefs = document_preferences_from_map(&map);
+    assert_eq!(prefs.settings.dir, LayoutDirection::LeftToRight);
+
+    let map = vec![("JSesh_page_direction".to_string(), "RIGHTTOLEFT".to_string())];
+    let prefs = document_preferences_from_map(&map);
+    assert_eq!(prefs.settings.dir, LayoutDirection::RightToLeft);
+}

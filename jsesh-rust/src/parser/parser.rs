@@ -103,25 +103,25 @@ pub fn parse_document(mdc: &str) -> Result<AstDocument, MdcSyntaxError> {
 // Constants
 // ---------------------------------------------------------------------------
 
-/// Map a cartouche type letter to its `CartoucheType`.
-fn cartouche_type(code: char) -> Result<CartoucheType, String> {
+/// Map a cartouche type letter to its `AstCartoucheType`.
+fn cartouche_type(code: char) -> Result<AstCartoucheType, String> {
     match code.to_ascii_lowercase() {
-        'c' => Ok(CartoucheType::Cartouche),
-        's' => Ok(CartoucheType::Serekh),
-        'h' => Ok(CartoucheType::Hwt),
-        'f' => Ok(CartoucheType::Castle),
-        'g' => Ok(CartoucheType::CircularEnclosure),
+        'c' => Ok(AstCartoucheType::Cartouche),
+        's' => Ok(AstCartoucheType::Serekh),
+        'h' => Ok(AstCartoucheType::Hwt),
+        'f' => Ok(AstCartoucheType::Castle),
+        'g' => Ok(AstCartoucheType::CircularEnclosure),
         other => Err(format!("Not a valid cartouche type code: {other}")),
     }
 }
 
-/// Map a cartouche part digit to its `CartouchePart`.
-fn cartouche_part(digit: u8) -> Result<CartouchePart, String> {
+/// Map a cartouche part digit to its `AstCartouchePart`.
+fn cartouche_part(digit: u8) -> Result<AstCartouchePart, String> {
     match digit {
-        0 => Ok(CartouchePart::None),
-        1 => Ok(CartouchePart::First),
-        2 => Ok(CartouchePart::Second),
-        3 => Ok(CartouchePart::Third),
+        0 => Ok(AstCartouchePart::None),
+        1 => Ok(AstCartouchePart::First),
+        2 => Ok(AstCartouchePart::Second),
+        3 => Ok(AstCartouchePart::Third),
         other => Err(format!("Not a valid cartouche part digit: {other}")),
     }
 }
@@ -781,10 +781,10 @@ impl ParserState {
             self.expect(MdcSymbolCode::EndCartouche, "end of cartouche")?;
             let options = self.parse_opt_option_list()?;
             let (start_part, end_part) = match start.part.to_ascii_lowercase() {
-                'b' => (CartouchePart::First, CartouchePart::None),
-                'm' => (CartouchePart::None, CartouchePart::None),
-                'e' => (CartouchePart::None, CartouchePart::Second),
-                _ => (CartouchePart::First, CartouchePart::Second),
+                'b' => (AstCartouchePart::First, AstCartouchePart::None),
+                'm' => (AstCartouchePart::None, AstCartouchePart::None),
+                'e' => (AstCartouchePart::None, AstCartouchePart::Second),
+                _ => (AstCartouchePart::First, AstCartouchePart::Second),
             };
             Ok(AstCartouche {
                 cartouche_type: cartouche_type(start.code).map_err(|e| self.error(&e))?,

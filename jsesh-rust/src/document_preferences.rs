@@ -258,8 +258,12 @@ fn read_legacy(
             _ => None,
         },
         LayoutSettingKind::Direction => match text.map(str::trim) {
-            Some("LEFT_TO_RIGHT") => Some(SettingValue::Direction(LayoutDirection::LeftToRight)),
-            Some("RIGHT_TO_LEFT") => Some(SettingValue::Direction(LayoutDirection::RightToLeft)),
+            Some("LEFT_TO_RIGHT") | Some("LEFTTORIGHT") => {
+                Some(SettingValue::Direction(LayoutDirection::LeftToRight))
+            }
+            Some("RIGHT_TO_LEFT") | Some("RIGHTTOLEFT") => {
+                Some(SettingValue::Direction(LayoutDirection::RightToLeft))
+            }
             _ => None,
         },
     }

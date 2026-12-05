@@ -12,7 +12,7 @@ use crate::parser::symbols::{PhilologyKind, SignSubType, ToggleType};
 /// The kind of frame drawn around a cartouche.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "SCREAMING_SNAKE_CASE")]
-pub enum CartoucheType {
+pub enum AstCartoucheType {
     Cartouche,
     Serekh,
     Hwt,
@@ -23,7 +23,7 @@ pub enum CartoucheType {
 /// Which part of a cartouche a bracket is (`<c1`, `1>`, ...).
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "SCREAMING_SNAKE_CASE")]
-pub enum CartouchePart {
+pub enum AstCartouchePart {
     None,
     First,
     Second,
@@ -176,9 +176,9 @@ pub struct AstPhilology {
 #[serde(rename_all = "camelCase")]
 pub struct AstCartouche {
     #[serde(rename = "type")]
-    pub cartouche_type: CartoucheType,
-    pub start_part: CartouchePart,
-    pub end_part: CartouchePart,
+    pub cartouche_type: AstCartoucheType,
+    pub start_part: AstCartouchePart,
+    pub end_part: AstCartouchePart,
     pub content: AstBasicItemList,
     pub options: AstOptionList,
 }

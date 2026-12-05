@@ -193,6 +193,37 @@ pub enum CartoucheKind {
     Enclosure,
 }
 
+/// Cartouche frame type (`jsesh.model.constants.CartoucheType`, 5 kinds).
+#[derive(Debug, Clone, Copy, Serialize, Deserialize, PartialEq, Eq)]
+pub enum CartoucheType {
+    Cartouche,
+    Serekh,
+    Hwt,
+    Castle,
+    CircularEnclosure,
+}
+
+impl Default for CartoucheType {
+    fn default() -> Self {
+        CartoucheType::Cartouche
+    }
+}
+
+/// Which part of a cartouche a bracket is (`jsesh.model.constants.CartouchePart`).
+#[derive(Debug, Clone, Copy, Serialize, Deserialize, PartialEq, Eq)]
+pub enum CartouchePart {
+    None,
+    First,
+    Second,
+    Third,
+}
+
+impl Default for CartouchePart {
+    fn default() -> Self {
+        CartouchePart::None
+    }
+}
+
 /// Sign modifier placeholder (Phase 1 model expansion).
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
 pub struct Modifier {
@@ -256,6 +287,15 @@ pub struct Cartouche {
     /// Cartouche kind (normal/serekh/enclosure).
     #[serde(default = "default_cartouche_kind")]
     pub kind: CartoucheKind,
+    /// Cartouche frame type (5 kinds). Faz 2 additive.
+    #[serde(default)]
+    pub cartouche_type: CartoucheType,
+    /// Which part of a cartouche the opening bracket is. Faz 2 additive.
+    #[serde(default)]
+    pub start_part: CartouchePart,
+    /// Which part of a cartouche the closing bracket is. Faz 2 additive.
+    #[serde(default)]
+    pub end_part: CartouchePart,
 }
 
 fn default_cartouche_kind() -> CartoucheKind {

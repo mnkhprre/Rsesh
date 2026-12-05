@@ -165,7 +165,7 @@ fn parser_reads_cartouche_type_and_parts() {
         AstInnerGroup::Cartouche(c) => c,
         other => panic!("expected cartouche, got {other:?}"),
     };
-    assert_eq!(cartouche.cartouche_type as u8, jsesh_rust::parser::CartoucheType::Serekh as u8);
+    assert_eq!(cartouche.cartouche_type as u8, jsesh_rust::parser::AstCartoucheType::Serekh as u8);
     assert_eq!(cartouche.start_part as u8, 1);
     assert_eq!(cartouche.end_part as u8, 2);
     let codes = hieroglyph_codes(&ast);
@@ -179,7 +179,7 @@ fn parser_reads_plain_old_cartouche() {
         AstInnerGroup::Cartouche(c) => c,
         other => panic!("expected cartouche, got {other:?}"),
     };
-    assert_eq!(cartouche.cartouche_type as u8, jsesh_rust::parser::CartoucheType::Cartouche as u8);
+    assert_eq!(cartouche.cartouche_type as u8, jsesh_rust::parser::AstCartoucheType::Cartouche as u8);
     assert_eq!(hieroglyph_codes(&ast), ["A1"]);
 }
 

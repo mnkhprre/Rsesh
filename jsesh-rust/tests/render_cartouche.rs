@@ -1,6 +1,7 @@
 use jsesh_rust::{
-    render_to_svg, Cartouche, CartoucheKind, Hieroglyph, HieroglyphPosition, HieroglyphSubType,
-    HieroglyphicText, ManuelDeCodage, ModelMetadata, TextOrientation, TopItem,
+    render_to_svg, Cartouche, CartoucheKind, CartouchePart, CartoucheType, Hieroglyph,
+    HieroglyphPosition, HieroglyphSubType, HieroglyphicText, ManuelDeCodage, ModelMetadata,
+    TextOrientation, TopItem,
 };
 
 #[test]
@@ -24,6 +25,9 @@ fn renders_cartouche_frame() {
             orientation: TextOrientation::Horizontal,
             decoration: None,
             kind: CartoucheKind::Normal,
+            cartouche_type: CartoucheType::Cartouche,
+            start_part: CartouchePart::First,
+            end_part: CartouchePart::Second,
         })],
         metadata: ModelMetadata::default(),
     };
