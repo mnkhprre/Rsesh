@@ -3,6 +3,8 @@
 /// This module provides the core data types for the JSesh hieroglyphic editor ported to Rust.
 /// It mirrors the Java model structure from the original JSesh project, adapted for Rust idioms.
 
+use serde::{Deserialize, Serialize};
+
 /// Model Result Type
 ///
 /// Model result type used throughout the library.
@@ -149,6 +151,9 @@ pub struct Hieroglyph {
     pub in_ligature: bool,
     /// Position in the document
     pub position: HieroglyphPosition,
+    /// Modifiers (rotation, shading, etc.) - Phase 1 expansion.
+    #[serde(default)]
+    pub modifiers: Vec<Modifier>,
 }
 
 /// A top-level item in a hieroglyphic document.
@@ -162,9 +167,35 @@ pub enum TopItem {
     Tab(Option<TabStop>),
     HRule,
     LineBreak,
+    PageBreak,
+    AlphabeticText(AlphabeticText),
     RunningAnnotation(RunningAnnotation),
     ComplexLigature(ComplexLigature),
     Other,
+}
+
+/// Alphabetic/latin text segment (Phase 1 model expansion).
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
+pub struct AlphabeticText {
+    pub text: String,
+    #[serde(default)]
+    pub script: Option<String>,
+}
+
+/// Cartouche kind (Phase 1 model expansion).
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
+pub enum CartoucheKind {
+    Normal,
+    Serekh,
+    Enclosure,
+}
+
+/// Sign modifier placeholder (Phase 1 model expansion).
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
+pub struct Modifier {
+    pub name: String,
+    #[serde(default)]
+    pub value: Option<String>,
 }
 
 /// Properties of a complex ligature.
@@ -191,13 +222,21 @@ pub struct ComplexLigature {
     pub properties: ComplexLigatureProperties,
 }
 
-/// A cadrat (filling block).
+/// A cadrat (filling block / quadrat group).
 #[derive(Debug, Clone, PartialEq, serde::Serialize, serde::Deserialize)]
 pub struct Cadrat {
     /// Unique identifier
     pub id: uuid::Uuid,
+    /// Child items inside the cadrat (Phase 1: hieroglyphs; later groups/ligatures).
+    #[serde(default)]
+    pub children: Vec<TopItem>,
     /// Size of the cadrat
+    #[serde(default = "default_cadrat_size")]
     pub size: f32,
+}
+
+fn default_cadrat_size() -> f32 {
+    1.0
 }
 
 /// A cartouche (oval frame) containing hieroglyphs.
@@ -211,6 +250,13 @@ pub struct Cartouche {
     pub orientation: TextOrientation,
     /// Optional decoration
     pub decoration: Option<String>,
+    /// Cartouche kind (normal/serekh/enclosure).
+    #[serde(default = "default_cartouche_kind")]
+    pub kind: CartoucheKind,
+}
+
+fn default_cartouche_kind() -> CartoucheKind {
+    CartoucheKind::Normal
 }
 
 /// A zone with its own layout area.

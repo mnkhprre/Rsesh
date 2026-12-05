@@ -1,5 +1,4 @@
 use crate::model::*;
-use uuid::Uuid;
 
 // ============================================================
 // ChangeRecord - Record of a document change for undo/redo
@@ -257,6 +256,7 @@ pub fn undo_change(text: &mut HieroglyphicText, observer: &mut ChangeObserver) -
                 size: 1.0,
                 in_ligature: false,
                 position: HieroglyphPosition::Absolute { x: 0.0, y: 0.0 },
+                modifiers: Vec::new(),
             };
             text.top_items.insert(position, TopItem::Hieroglyph(placeholder.clone()));
             observer.record_add(placeholder, position);

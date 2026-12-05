@@ -28,3 +28,16 @@ fn change_observer_records_add() {
     obs.record_add(h, 0);
     assert!(!obs.changes().is_empty());
 }
+
+
+#[test]
+fn parse_real_gly_sample_does_not_panic() {
+    // Small real JSesh text sample (from jsesh-texts). The Rust parser is still basic,
+    // but it should skip headers and extract some sign codes without error.
+    let path = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
+        .join("../jsesh-texts/src/main/assets/jsesh-texts/O. DM 607.gly");
+    let text = std::fs::read_to_string(&path).expect("read sample gly");
+    let doc = parse_mdc(&text).expect("parse sample gly");
+    let glyphs = doc.top_items.iter().filter(|i| matches!(i, TopItem::Hieroglyph(_))).count();
+    assert!(glyphs > 0, "expected at least one hieroglyph, got {glyphs}");
+}

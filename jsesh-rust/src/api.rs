@@ -1,7 +1,6 @@
 use crate::model::*;
 use crate::undo::*;
 use crate::signs::*;
-use crate::parser::*;
 use uuid::Uuid;
 
 // ============================================================
@@ -25,6 +24,7 @@ pub fn create_hieroglyph(code: &str) -> ModelResult<Hieroglyph> {
         size: 1.0,
         in_ligature: false,
         position: HieroglyphPosition::Absolute { x: 0.0, y: 0.0 },
+                modifiers: Vec::new(),
     })
 }
 
