@@ -162,7 +162,7 @@ fn append_top_item(out: &mut Vec<TopItem>, item: &AstTopItem) {
         AstTopItem::Tab(_) => out.push(TopItem::Tab(None)),
         AstTopItem::HRule(_) => out.push(TopItem::HRule),
         AstTopItem::Zone(zone) => out.push(TopItem::Zone(build_zone(zone))),
-        AstTopItem::RunningAnnotation(a) => {
+         AstTopItem::Kerning(k) => out.push(TopItem::Kerning(Kerning { axis: map_kerning_axis(k.axis), options: k.options.clone() })),
             out.push(TopItem::RunningAnnotation(RunningAnnotation {
                 id: Uuid::new_v4(),
                 text: String::new(),
@@ -237,30 +237,13 @@ fn flatten_inner_group(out: &mut Vec<TopItem>, group: &AstInnerGroup) {
     match group {
         AstInnerGroup::Hieroglyph(h) => out.push(TopItem::Hieroglyph(to_model_hieroglyph(h))),
         AstInnerGroup::Cartouche(c) => flatten_basic_items(out, &c.content),
-        AstInnerGroup::Ligature(l) => {
-            for h in &l.hieroglyphs {
-                out.push(TopItem::Hieroglyph(to_model_hieroglyph(h)));
-            }
-        }
-        AstInnerGroup::AbsoluteGroup(g) => {
-            for h in &g.hieroglyphs {
-                out.push(TopItem::Hieroglyph(to_model_hieroglyph(h)));
-            }
-        }
-        AstInnerGroup::Overwrite(o) => {
-            out.push(TopItem::Hieroglyph(to_model_hieroglyph(&o.first)));
-            out.push(TopItem::Hieroglyph(to_model_hieroglyph(&o.second)));
-        }
-        AstInnerGroup::SubCadrat(s) => flatten_basic_items(out, &s.content),
-        AstInnerGroup::Philology(p) => flatten_basic_items(out, &p.content),
-        AstInnerGroup::Insert(i) => {
-            flatten_basic_items(out, &i.first_items);
-            flatten_basic_items(out, &i.second_items);
-        }
-        AstInnerGroup::Stack(s) => {
-            flatten_basic_items(out, &s.first_items);
-            flatten_basic_items(out, &s.second_items);
-        }
+        AstInnerGroup::Ligature(l) => out.push(TopItem::Ligature(Ligature { hieroglyphs: l.hieroglyphs.clone() })),
+        AstInnerGroup::AbsoluteGroup(g) => out.push(TopItem::AbsoluteGroup(AbsoluteGroup { hieroglyphs: g.hieroglyphs.clone() })),
+        AstInnerGroup::Overwrite(o) => out.push(TopItem::Overwrite(Overwrite { first: o.first.clone(), second: o.second.clone() })),
+        AstInnerGroup::SubCadrat(s) => out.push(TopItem::SubCadrat(SubCadrat { content: s.content.clone() })),
+        AstInnerGroup::Philology(p) => out.push(TopItem::Philology(Philology { opening_kind: p.opening_kind.clone(), closing_kind: p.closing_kind.clone(), content: p.content.clone() })),
+        AstInnerGroup::Insert(i) => out.push(TopItem::Insert(Insert { direction: i.direction.clone(), target: i.target, options: i.options.clone(), first_items: i.first_items.clone(), second_items: i.second_items.clone() })),
+        AstInnerGroup::Stack(s) => out.push(TopItem::Stack(Stack { first_items: s.first_items.clone(), second_items: s.second_items.clone() })),
         AstInnerGroup::Kerning(_) => {}
         AstInnerGroup::ComplexLigature(c) => {
             if let Some(before) = &c.before_group {
