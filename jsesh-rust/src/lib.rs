@@ -18,6 +18,8 @@ pub mod writer;
 pub mod render;
 pub mod glyphs;
 pub mod io;
+pub mod layout_settings;
+pub mod document_preferences;
 
 pub use model::*;
 pub use undo::*;
