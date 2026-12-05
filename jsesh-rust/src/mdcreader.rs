@@ -150,9 +150,8 @@ fn append_top_item(out: &mut Vec<TopItem>, item: &AstTopItem) {
         AstTopItem::StartHieroglyphicText(_) | AstTopItem::Toggle(_) => {
             // The current model has no place for these markers.
         }
-        AstTopItem::Superscript(s) => out.push(TopItem::AlphabeticText(AlphabeticText {
+        AstTopItem::Superscript(s) => out.push(TopItem::Superscript(Superscript {
             text: s.text.clone(),
-            script: None,
         })),
         AstTopItem::LineBreak(_) => out.push(TopItem::LineBreak),
         AstTopItem::PageBreak(_) => out.push(TopItem::PageBreak),
@@ -162,7 +161,7 @@ fn append_top_item(out: &mut Vec<TopItem>, item: &AstTopItem) {
         AstTopItem::Tab(_) => out.push(TopItem::Tab(None)),
         AstTopItem::HRule(_) => out.push(TopItem::HRule),
         AstTopItem::Zone(zone) => out.push(TopItem::Zone(build_zone(zone))),
-         AstTopItem::Kerning(k) => out.push(TopItem::Kerning(Kerning { axis: map_kerning_axis(k.axis), options: k.options.clone() })),
+        AstTopItem::RunningAnnotation(a) => {
             out.push(TopItem::RunningAnnotation(RunningAnnotation {
                 id: Uuid::new_v4(),
                 text: String::new(),
@@ -237,14 +236,39 @@ fn flatten_inner_group(out: &mut Vec<TopItem>, group: &AstInnerGroup) {
     match group {
         AstInnerGroup::Hieroglyph(h) => out.push(TopItem::Hieroglyph(to_model_hieroglyph(h))),
         AstInnerGroup::Cartouche(c) => flatten_basic_items(out, &c.content),
-        AstInnerGroup::Ligature(l) => out.push(TopItem::Ligature(Ligature { hieroglyphs: l.hieroglyphs.clone() })),
-        AstInnerGroup::AbsoluteGroup(g) => out.push(TopItem::AbsoluteGroup(AbsoluteGroup { hieroglyphs: g.hieroglyphs.clone() })),
-        AstInnerGroup::Overwrite(o) => out.push(TopItem::Overwrite(Overwrite { first: o.first.clone(), second: o.second.clone() })),
-        AstInnerGroup::SubCadrat(s) => out.push(TopItem::SubCadrat(SubCadrat { content: s.content.clone() })),
-        AstInnerGroup::Philology(p) => out.push(TopItem::Philology(Philology { opening_kind: p.opening_kind.clone(), closing_kind: p.closing_kind.clone(), content: p.content.clone() })),
-        AstInnerGroup::Insert(i) => out.push(TopItem::Insert(Insert { direction: i.direction.clone(), target: i.target, options: i.options.clone(), first_items: i.first_items.clone(), second_items: i.second_items.clone() })),
-        AstInnerGroup::Stack(s) => out.push(TopItem::Stack(Stack { first_items: s.first_items.clone(), second_items: s.second_items.clone() })),
-        AstInnerGroup::Kerning(_) => {}
+        AstInnerGroup::Ligature(l) => out.push(TopItem::Ligature(Ligature {
+            hieroglyphs: l.hieroglyphs.iter().map(to_model_hieroglyph).collect(),
+        })),
+        AstInnerGroup::AbsoluteGroup(g) => out.push(TopItem::AbsoluteGroup(AbsoluteGroup {
+            hieroglyphs: g.hieroglyphs.iter().map(to_model_hieroglyph).collect(),
+        })),
+        AstInnerGroup::Overwrite(o) => out.push(TopItem::Overwrite(Overwrite {
+            first: to_model_hieroglyph(&o.first),
+            second: to_model_hieroglyph(&o.second),
+        })),
+        AstInnerGroup::SubCadrat(s) => out.push(TopItem::SubCadrat(SubCadrat {
+            content: basic_items_to_top_items(&s.content),
+        })),
+        AstInnerGroup::Philology(p) => out.push(TopItem::Philology(Philology {
+            opening_kind: map_philology_kind(p.opening_kind),
+            closing_kind: map_philology_kind(p.closing_kind),
+            content: basic_items_to_top_items(&p.content),
+        })),
+        AstInnerGroup::Insert(i) => out.push(TopItem::Insert(Insert {
+            direction: map_insert_direction(i.direction),
+            target: i.target,
+            options: ast_options_to_pairs(&i.options),
+            first_items: basic_items_to_top_items(&i.first_items),
+            second_items: basic_items_to_top_items(&i.second_items),
+        })),
+        AstInnerGroup::Stack(s) => out.push(TopItem::Stack(Stack {
+            first_items: basic_items_to_top_items(&s.first_items),
+            second_items: basic_items_to_top_items(&s.second_items),
+        })),
+        AstInnerGroup::Kerning(k) => out.push(TopItem::Kerning(Kerning {
+            axis: map_kerning_axis(k.axis),
+            options: ast_options_to_pairs(&k.options),
+        })),
         AstInnerGroup::ComplexLigature(c) => {
             if let Some(before) = &c.before_group {
                 flatten_inner_group(out, before);
@@ -294,6 +318,68 @@ fn map_cartouche_part(p: AstCartouchePart) -> CartouchePart {
         AstCartouchePart::First => CartouchePart::First,
         AstCartouchePart::Second => CartouchePart::Second,
         AstCartouchePart::Third => CartouchePart::Third,
+    }
+}
+
+fn basic_items_to_top_items(list: &AstBasicItemList) -> Vec<TopItem> {
+    let mut out = Vec::new();
+    for item in &list.items {
+        match item {
+            AstBasicItem::Cadrat(c) => flatten_cadrat(&mut out, c),
+            AstBasicItem::AlphabeticText(t) => out.push(TopItem::AlphabeticText(AlphabeticText {
+                text: t.text.clone(),
+                script: Some(t.script_code.clone()),
+            })),
+            AstBasicItem::StartHieroglyphicText(_) | AstBasicItem::Toggle(_) => {}
+        }
+    }
+    out
+}
+
+fn ast_options_to_pairs(opts: &AstOptionList) -> Vec<(String, String)> {
+    opts.options
+        .iter()
+        .map(|o| {
+            let value = match &o.value {
+                AstOptionValue::Flag => String::new(),
+                AstOptionValue::Text { value } => value.clone(),
+                AstOptionValue::Int { value } => value.to_string(),
+            };
+            (o.name.clone(), value)
+        })
+        .collect()
+}
+
+fn map_insert_direction(d: InsertDirection) -> ModelInsertDirection {
+    match d {
+        InsertDirection::Start => ModelInsertDirection::Start,
+        InsertDirection::End => ModelInsertDirection::End,
+        InsertDirection::Top => ModelInsertDirection::Top,
+        InsertDirection::Bottom => ModelInsertDirection::Bottom,
+        InsertDirection::TopStart => ModelInsertDirection::TopStart,
+        InsertDirection::BottomStart => ModelInsertDirection::BottomStart,
+        InsertDirection::TopEnd => ModelInsertDirection::TopEnd,
+        InsertDirection::BottomEnd => ModelInsertDirection::BottomEnd,
+        InsertDirection::Center => ModelInsertDirection::Center,
+    }
+}
+
+fn map_kerning_axis(axis: KerningAxis) -> ModelKerningAxis {
+    match axis {
+        KerningAxis::Horizontal => ModelKerningAxis::Horizontal,
+        KerningAxis::Vertical => ModelKerningAxis::Vertical,
+    }
+}
+
+fn map_philology_kind(kind: crate::parser::symbols::PhilologyKind) -> ModelPhilologyKind {
+    match kind {
+        crate::parser::symbols::PhilologyKind::ErasedSigns => ModelPhilologyKind::ErasedSigns,
+        crate::parser::symbols::PhilologyKind::EditorSuperfluous => ModelPhilologyKind::EditorSuperfluous,
+        crate::parser::symbols::PhilologyKind::PreviouslyReadable => ModelPhilologyKind::PreviouslyReadable,
+        crate::parser::symbols::PhilologyKind::ScribeAddition => ModelPhilologyKind::ScribeAddition,
+        crate::parser::symbols::PhilologyKind::EditorAddition => ModelPhilologyKind::EditorAddition,
+        crate::parser::symbols::PhilologyKind::MinorAddition => ModelPhilologyKind::MinorAddition,
+        crate::parser::symbols::PhilologyKind::Dubious => ModelPhilologyKind::Dubious,
     }
 }
 

@@ -175,6 +175,7 @@ pub enum TopItem {
     RunningAnnotation(RunningAnnotation),
     ComplexLigature(ComplexLigature),
     // ---- Faz 2 model parity (additive) ----
+    Superscript(Superscript),
     SubCadrat(SubCadrat),
     Ligature(Ligature),
     AbsoluteGroup(AbsoluteGroup),
@@ -192,6 +193,12 @@ pub struct AlphabeticText {
     pub text: String,
     #[serde(default)]
     pub script: Option<String>,
+}
+
+/// A superscript marker (`|text` in MdC).
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
+pub struct Superscript {
+    pub text: String,
 }
 
 /// Cartouche kind (Phase 1 model expansion).
@@ -425,6 +432,10 @@ pub struct ModelMetadata {
     pub author: Option<String>,
     pub creation_date: Option<String>,
     pub commentary: Option<String>,
+    /// Raw JSesh header properties (`++JSesh_xxx ... +s`) preserved for round-trip.
+    /// Keys are stored without the leading `++` (e.g. `JSesh_page_direction`).
+    #[serde(default)]
+    pub header_properties: Vec<(String, String)>,
 }
 
 
