@@ -1,0 +1,353 @@
+/// JSesh Rust Port - Core Model Module
+///
+/// This module provides the core data types for the JSesh hieroglyphic editor ported to Rust.
+/// It mirrors the Java model structure from the original JSesh project, adapted for Rust idioms.
+
+use serde::{Deserialize, Serialize};
+
+/// Model Result Type
+///
+/// Model result type used throughout the library.
+pub type ModelResult<T> = std::result::Result<T, ModelError>;
+
+/// Model error types.
+#[derive(Debug, Clone, PartialEq)]
+pub enum ModelError {
+    ParserError(String),
+    InvalidMdCCode(String),
+    ObserverNotFound,
+}
+
+/// Information about an Egyptian sign.
+#[derive(Debug, Clone, PartialEq, serde::Serialize, serde::Deserialize)]
+pub struct SignInfo {
+    /// The Gardiner code (e.g., "A1")
+    pub code: ManuelDeCodage,
+    /// The sign name in English
+    pub name_en: String,
+    /// The sign name in French (if available)
+    pub name_fr: Option<String>,
+    /// The Unicode code point(s)
+    pub unicode: Option<String>,
+    /// The sign category/classification
+    pub category: SignCategory,
+    /// Whether the sign is a determinative, phonetic, etc.
+    pub sign_type: SignType,
+}
+
+/// The category of an Egyptian sign.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
+pub enum SignCategory {
+    /// Determinative sign
+    Determinative,
+    /// Phonetic sign (uniliteral, biliteral, etc.)
+    Phonetic,
+    /// Number sign
+    Number,
+    /// Other sign category
+    Other,
+}
+
+/// The type of an Egyptian sign.
+#[derive(Debug, Clone, PartialEq, serde::Serialize, serde::Deserialize)]
+pub enum SignType {
+    Uniliteral,
+    Biliteral,
+    Triliteral,
+    Quadriletteral,
+    Determinative,
+    Number,
+}
+
+/// Manuel de Codage sign code.
+///
+/// The MDC encoding standard used by JSesh for Egyptian hieroglyphs.
+/// Examples: "A1", "G17", "F35", etc.
+#[derive(Debug, Clone, PartialEq, Eq, Hash, serde::Serialize, serde::Deserialize)]
+pub struct ManuelDeCodage {
+    /// The code string
+    pub code: String,
+}
+
+impl ManuelDeCodage {
+    /// Create a new ManuelDeCodage from a string
+    ///
+    /// # Arguments
+    /// * `code` - The MDC code string (e.g., "A1", "G17")
+    ///
+    /// # Returns
+    /// * `ModelResult<ManuelDeCodage>` - The sign code or an error
+    pub fn parse(code: &str) -> ModelResult<ManuelDeCodage> {
+        if code.is_empty() {
+            return Err(ModelError::InvalidMdCCode(code.to_string()));
+        }
+        Ok(ManuelDeCodage {
+            code: code.to_string(),
+        })
+    }
+
+    /// Get the code as a string
+    pub fn as_str(&self) -> &str {
+        &self.code
+    }
+
+    /// Check if the code is valid
+    pub fn is_valid(&self) -> bool {
+        !self.code.is_empty()
+    }
+}
+
+/// Text orientation for the document.
+#[derive(Debug, Clone, Copy, PartialEq, serde::Serialize, serde::Deserialize)]
+pub enum TextOrientation {
+    Horizontal,
+    Vertical,
+}
+
+/// Justification mode for document content.
+#[derive(Debug, Clone, PartialEq, serde::Serialize, serde::Deserialize)]
+pub enum JustificationMode {
+    None,
+    Full,
+    Interword,
+}
+
+/// Text direction for the document.
+#[derive(Debug, Clone, PartialEq, serde::Serialize, serde::Deserialize)]
+pub enum TextDirection {
+    LeftToRight,
+    RightToLeft,
+}
+
+/// Hieroglyph position information.
+#[derive(Debug, Clone, PartialEq, serde::Serialize, serde::Deserialize)]
+pub enum HieroglyphPosition {
+    Absolute { x: f32, y: f32 },
+    Relative { dx: f32, dy: f32 },
+}
+
+/// Hieroglyph sub-type classification.
+#[derive(Debug, Clone, PartialEq, serde::Serialize, serde::Deserialize)]
+pub enum HieroglyphSubType {
+    Regular,
+    Determinative,
+    Phonetic,
+}
+
+/// A single Egyptian hieroglyph.
+#[derive(Debug, Clone, PartialEq, serde::Serialize, serde::Deserialize)]
+pub struct Hieroglyph {
+    /// Unique identifier
+    pub id: uuid::Uuid,
+    /// The Gardiner sign code (e.g., "A1", "G17")
+    pub sign_code: ManuelDeCodage,
+    /// The sign sub-type
+    pub sub_type: HieroglyphSubType,
+    /// Text orientation
+    pub orientation: TextOrientation,
+    /// Size scaling factor
+    pub size: f32,
+    /// Whether the glyph is part of a ligature
+    pub in_ligature: bool,
+    /// Position in the document
+    pub position: HieroglyphPosition,
+    /// Modifiers (rotation, shading, etc.) - Phase 1 expansion.
+    #[serde(default)]
+    pub modifiers: Vec<Modifier>,
+}
+
+/// A top-level item in a hieroglyphic document.
+#[derive(Debug, Clone, PartialEq, serde::Serialize, serde::Deserialize)]
+pub enum TopItem {
+    Hieroglyph(Hieroglyph),
+    Cadrat(Cadrat),
+    Cartouche(Cartouche),
+    Zone(Zone),
+    AbsoluteTab(u32),
+    Tab(Option<TabStop>),
+    HRule,
+    LineBreak,
+    PageBreak,
+    AlphabeticText(AlphabeticText),
+    RunningAnnotation(RunningAnnotation),
+    ComplexLigature(ComplexLigature),
+    Other,
+}
+
+/// Alphabetic/latin text segment (Phase 1 model expansion).
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
+pub struct AlphabeticText {
+    pub text: String,
+    #[serde(default)]
+    pub script: Option<String>,
+}
+
+/// Cartouche kind (Phase 1 model expansion).
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
+pub enum CartoucheKind {
+    Normal,
+    Serekh,
+    Enclosure,
+}
+
+/// Sign modifier placeholder (Phase 1 model expansion).
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
+pub struct Modifier {
+    pub name: String,
+    #[serde(default)]
+    pub value: Option<String>,
+}
+
+/// Properties of a complex ligature.
+#[derive(Debug, Clone, PartialEq, serde::Serialize, serde::Deserialize)]
+pub struct ComplexLigatureProperties {
+    /// Text orientation
+    pub orientation: TextOrientation,
+    /// Spacing factor
+    pub spacing: f32,
+    /// Whether the ligature is composite (multiple signs)
+    pub is_composite: bool,
+}
+
+/// A complex ligature of multiple signs.
+#[derive(Debug, Clone, PartialEq, serde::Serialize, serde::Deserialize)]
+pub struct ComplexLigature {
+    /// Unique identifier
+    pub id: uuid::Uuid,
+    /// The individual sign codes
+    pub signs: Vec<String>,
+    /// The resulting code representation
+    pub result_code: ManuelDeCodage,
+    /// Properties of the ligature
+    pub properties: ComplexLigatureProperties,
+}
+
+/// A cadrat (filling block / quadrat group).
+#[derive(Debug, Clone, PartialEq, serde::Serialize, serde::Deserialize)]
+pub struct Cadrat {
+    /// Unique identifier
+    pub id: uuid::Uuid,
+    /// Child items inside the cadrat (Phase 1: hieroglyphs; later groups/ligatures).
+    #[serde(default)]
+    pub children: Vec<TopItem>,
+    /// Size of the cadrat
+    #[serde(default = "default_cadrat_size")]
+    pub size: f32,
+}
+
+fn default_cadrat_size() -> f32 {
+    1.0
+}
+
+/// A cartouche (oval frame) containing hieroglyphs.
+#[derive(Debug, Clone, PartialEq, serde::Serialize, serde::Deserialize)]
+pub struct Cartouche {
+    /// Unique identifier
+    pub id: uuid::Uuid,
+    /// The text inside the cartouche
+    pub text: HieroglyphicText,
+    /// Text orientation
+    pub orientation: TextOrientation,
+    /// Optional decoration
+    pub decoration: Option<String>,
+    /// Cartouche kind (normal/serekh/enclosure).
+    #[serde(default = "default_cartouche_kind")]
+    pub kind: CartoucheKind,
+}
+
+fn default_cartouche_kind() -> CartoucheKind {
+    CartoucheKind::Normal
+}
+
+/// A zone with its own layout area.
+#[derive(Debug, Clone, PartialEq, serde::Serialize, serde::Deserialize)]
+pub struct Zone {
+    /// Unique identifier
+    pub id: uuid::Uuid,
+    /// Name of the zone
+    pub name: String,
+    /// Text orientation
+    pub orientation: TextOrientation,
+    /// Content of the zone
+    pub content: ZoneContent,
+    /// Zone properties
+    pub properties: ZoneProperties,
+}
+
+/// Zone content containing items.
+#[derive(Debug, Clone, PartialEq, serde::Serialize, serde::Deserialize)]
+pub struct ZoneContent {
+    /// Items within the zone
+    pub items: Vec<TopItem>,
+}
+
+/// Zone properties.
+#[derive(Debug, Clone, PartialEq, serde::Serialize, serde::Deserialize)]
+pub struct ZoneProperties {
+    /// Tab stops
+    pub tab_stops: Vec<TabStop>,
+    /// Line break configuration
+    pub line_break: TextOrientation,
+}
+
+/// A tab stop in a zone.
+#[derive(Debug, Clone, PartialEq, serde::Serialize, serde::Deserialize)]
+pub struct TabStop {
+    /// Position of the tab stop
+    pub position: u32,
+    /// Alignment
+    pub alignment: TabAlignment,
+}
+
+/// Tab alignment.
+#[derive(Debug, Clone, PartialEq, serde::Serialize, serde::Deserialize)]
+pub enum TabAlignment {
+    Left,
+    Center,
+    Right,
+}
+
+/// A running annotation (haplography or lacuna).
+#[derive(Debug, Clone, PartialEq, serde::Serialize, serde::Deserialize)]
+pub struct RunningAnnotation {
+    /// Unique identifier
+    pub id: uuid::Uuid,
+    /// The annotation text
+    pub text: String,
+    /// Kind of annotation
+    pub annotation_kind: RunningAnnotationKind,
+    /// Position type
+    pub position: AnnotationPosition,
+}
+
+/// Kind of running annotation.
+#[derive(Debug, Clone, PartialEq, serde::Serialize, serde::Deserialize)]
+pub enum RunningAnnotationKind {
+    Haplography,
+    Lacuna,
+    Other,
+}
+
+/// Annotation position type.
+#[derive(Debug, Clone, PartialEq, serde::Serialize, serde::Deserialize)]
+pub enum AnnotationPosition {
+    Full,
+    Partial,
+}
+
+/// Egyptian hieroglyphic text document
+#[derive(Debug, Clone, PartialEq, serde::Serialize, serde::Deserialize, Default)]
+pub struct HieroglyphicText {
+    pub top_items: Vec<TopItem>,
+    pub metadata: ModelMetadata,
+}
+
+/// Model metadata
+#[derive(Debug, Clone, PartialEq, serde::Serialize, serde::Deserialize, Default)]
+pub struct ModelMetadata {
+    pub title: Option<String>,
+    pub author: Option<String>,
+    pub creation_date: Option<String>,
+    pub commentary: Option<String>,
+}
+

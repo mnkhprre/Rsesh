@@ -1,0 +1,6 @@
+﻿# Local JSesh Rust port artifacts
+node_modules/
+dist/
+public/glyphs-data
+src-tauri/target/
+src-tauri/gen/

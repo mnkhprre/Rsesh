@@ -1,0 +1,29 @@
+{
+  "name": "src-tauri",
+  "version": "1.0.0",
+  "description": "",
+  "main": "index.js",
+  "scripts": {
+    "dev": "vite",
+    "build": "vite build"
+  },
+  "keywords": [],
+  "author": "",
+  "license": "ISC",
+  "type": "commonjs",
+  "devDependencies": {
+    "vite": "^8.4.1"
+  },
+  "dependencies": {
+    "@jsesh/core": "file:../jsesh-js/packages/core",
+    "@jsesh/editor": "file:../jsesh-js/packages/editor",
+    "@jsesh/elements": "file:../jsesh-js/packages/elements",
+    "@jsesh/glyphs": "file:../jsesh-js/packages/glyphs",
+    "@tauri-apps/api": "^2.13.0",
+    "@tauri-apps/plugin-dialog": "^2.9.0",
+    "@tauri-apps/plugin-fs": "^2.8.0",
+    "@vitejs/plugin-vue": "^6.1.1",
+    "@vue/compiler-dom": "^3.5.47",
+    "vue": "^3.5.47"
+  }
+}
