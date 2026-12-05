@@ -19,6 +19,11 @@ pub trait SignDatabase: Send + Sync {
         self.list_signs()
             .map(|v| v.into_iter().filter(|s| s.category == category).collect())
     }
+
+    /// Sign families `(letter, name)`.
+    fn list_sign_families(&self) -> ModelResult<Vec<(String, String)>> {
+        Ok(Vec::new())
+    }
 }
 
 /// In-memory sign database implementation
@@ -30,6 +35,10 @@ pub struct InMemorySignDatabase {
     sign_by_name: std::collections::HashMap<String, SignInfo>,
     /// All known signs
     all_signs: Vec<SignInfo>,
+    /// Sign families `(letter, name)`, from `sign-info.json`.
+    families: Vec<(String, String)>,
+    /// Embedded signs stored in the document header (`embedded-signs`).
+    embedded: crate::embedded_signs::EmbeddedSigns,
 }
 
 impl InMemorySignDatabase {
@@ -39,6 +48,8 @@ impl InMemorySignDatabase {
             sign_by_code: std::collections::HashMap::new(),
             sign_by_name: std::collections::HashMap::new(),
             all_signs: Vec::new(),
+            families: Vec::new(),
+            embedded: crate::embedded_signs::EmbeddedSigns::default(),
         }
     }
 
@@ -62,6 +73,7 @@ impl InMemorySignDatabase {
         let doc: SignInfoDoc =
             serde_json::from_str(json).map_err(|e| ModelError::ParserError(e.to_string()))?;
         let mut db = Self::new();
+        db.families = doc.families;
         for raw in doc.signs {
             db.insert_sign(raw.into_sign_info());
         }
@@ -73,6 +85,24 @@ impl InMemorySignDatabase {
         let json = std::fs::read_to_string(path)
             .map_err(|e| ModelError::ParserError(format!("read {path}: {e}")))?;
         Self::from_sign_info_json(&json)
+    }
+
+    /// Set embedded signs (from a document header map; see
+    /// [`crate::embedded_signs::embedded_signs_from_map`]).
+    pub fn with_embedded_signs(mut self, embedded: crate::embedded_signs::EmbeddedSigns) -> Self {
+        self.embedded = embedded;
+        self
+    }
+
+    /// Add embedded signs from JSesh header properties.
+    pub fn add_embedded_signs_from_map(mut self, properties: &[(String, String)]) -> Self {
+        self.embedded = crate::embedded_signs::embedded_signs_from_map(properties);
+        self
+    }
+
+    /// The embedded signs of this database.
+    pub fn embedded_signs(&self) -> &crate::embedded_signs::EmbeddedSigns {
+        &self.embedded
     }
 }
 
@@ -91,6 +121,10 @@ impl SignDatabase for InMemorySignDatabase {
 
     fn list_signs(&self) -> ModelResult<Vec<SignInfo>> {
         Ok(self.all_signs.clone())
+    }
+
+    fn list_sign_families(&self) -> ModelResult<Vec<(String, String)>> {
+        Ok(self.families.clone())
     }
 
     fn search_signs(&self, pattern: &str) -> ModelResult<Vec<SignInfo>> {

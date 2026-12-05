@@ -45,7 +45,7 @@ impl GlyphIndex {
 }
 
 /// A loaded glyph shape (SVG path data).
-#[derive(Debug, Clone, Serialize, Deserialize, Default)]
+#[derive(Debug, Clone, Serialize, Deserialize, Default, PartialEq)]
 pub struct GlyphShape {
     /// SVG path data.
     #[serde(default)]
@@ -97,15 +97,46 @@ pub trait GlyphProvider {
 }
 
 /// File-based provider reading `glyph-index.json` + `glyphs/*.json`.
+///
+/// Faz 3: **lazy** `glyphs/*.json` loading + in-memory cache, optional
+/// `user_glyphs_dir` (a user font directory; its `glyphs/` checked first).
 pub struct FileGlyphProvider {
     pub index: GlyphIndex,
     pub glyphs_dir: String,
+    /// Optional user font directory (glyphs read first if present there).
+    pub user_glyphs_dir: Option<String>,
+    /// Lazy shape cache keyed by canonical code.
+    cache: std::sync::Mutex<HashMap<String, GlyphShape>>,
 }
 
 impl FileGlyphProvider {
     pub fn new(data_dir: &str) -> ModelResult<Self> {
-        let index = load_glyph_index(&format!("{}/glyph-index.json", data_dir.trim_end_matches('/')))?;
-        Ok(Self { index, glyphs_dir: format!("{}/glyphs", data_dir.trim_end_matches('/')) })
+        let trimmed = data_dir.trim_end_matches('/');
+        let index = load_glyph_index(&format!("{trimmed}/glyph-index.json"))?;
+        Ok(Self {
+            index,
+            glyphs_dir: format!("{trimmed}/glyphs"),
+            user_glyphs_dir: None,
+            cache: std::sync::Mutex::new(HashMap::new()),
+        })
+    }
+
+    /// Use a user font directory (`glyphs/*.json` there checked first).
+    pub fn with_user_font_directory(mut self, dir: impl Into<String>) -> Self {
+        self.user_glyphs_dir = Some(dir.into());
+        self
+    }
+
+    /// Clear the lazy cache.
+    pub fn clear_cache(&self) {
+        if let Ok(mut cache) = self.cache.lock() {
+            cache.clear();
+        }
+    }
+
+    /// Number of cached shapes.
+    pub fn cached_len(&self) -> usize {
+        self.cache.lock().map(|c| c.len()).unwrap_or(0)
     }
 }
 
@@ -115,7 +146,29 @@ impl GlyphProvider for FileGlyphProvider {
     }
     fn shape(&self, code: &str) -> ModelResult<GlyphShape> {
         let canonical = self.index.canonical_code(code);
-        load_glyph_shape(&self.glyphs_dir, &canonical)
+        // 1. cache
+        if let Ok(cache) = self.cache.lock() {
+            if let Some(shape) = cache.get(&canonical) {
+                return Ok(shape.clone());
+            }
+        }
+        // 2. user font directory first
+        let mut result: Option<GlyphShape> = None;
+        if let Some(user_dir) = &self.user_glyphs_dir {
+            let user_glyphs = format!("{}/glyphs", user_dir.trim_end_matches('/'));
+            if let Ok(shape) = load_glyph_shape(&user_glyphs, &canonical) {
+                result = Some(shape);
+            }
+        }
+        // 3. built-in `glyphs/`
+        let shape = match result {
+            Some(shape) => shape,
+            None => load_glyph_shape(&self.glyphs_dir, &canonical)?,
+        };
+        if let Ok(mut cache) = self.cache.lock() {
+            cache.insert(canonical, shape.clone());
+        }
+        Ok(shape)
     }
     fn codes(&self) -> Vec<String> {
         self.index.codes()

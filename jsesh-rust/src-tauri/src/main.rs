@@ -158,7 +158,7 @@ fn list_sign_info() -> Result<String, String> {
         Ok(db) => {
             let signs = db.list_signs().unwrap_or_default();
             let count = signs.len();
-            serde_json::to_string(&serde_json::json!({"sign_count": count})).map_err(|e| e.to_string())
+            serde_json::to_string(&serde_json::json!({"sign_count": count, "signs": signs})).map_err(|e| e.to_string())
         }
         Err(e) => Err(format!("{:?}", e)),
     }
@@ -286,6 +286,42 @@ fn can_redo_command(state: tauri::State<std::sync::Mutex<jsesh_rust::DocumentSta
 // Tauri Runtime
 // ============================================================
 
+
+// ============================================================
+// Sign palette / glyph IPC (Faz 3)
+// ============================================================
+
+/// Search signs by pattern in code, name or category (JSON `Vec<SignInfo>`).
+#[tauri::command]
+fn search_signs(pattern: String) -> Result<String, String> {
+    let db = jsesh_rust::get_sign_database().map_err(|e| format!("{e:?}"))?;
+    let signs = db.search_signs(&pattern).map_err(|e| format!("{e:?}"))?;
+    serde_json::to_string(&signs).map_err(|e| e.to_string())
+}
+
+/// List sign families `(letter, name)` (JSON).
+#[tauri::command]
+fn list_sign_families() -> Result<String, String> {
+    let db = jsesh_rust::get_sign_database().map_err(|e| format!("{e:?}"))?;
+    let families = db.list_sign_families().map_err(|e| format!("{e:?}"))?;
+    serde_json::to_string(&families).map_err(|e| e.to_string())
+}
+
+/// Get a glyph shape (`{d}` SVG path) for a sign code.
+///
+/// `dataDir` is the glyph data root (containing `glyph-index.json` + `glyphs/`);
+/// defaults to `jsesh-rust/public/glyphs-data`.
+#[tauri::command]
+fn get_glyph_shape(code: String, data_dir: Option<String>) -> Result<String, String> {
+    let dir = data_dir.unwrap_or_else(|| {
+        concat!(env!("CARGO_MANIFEST_DIR"), "/../public/glyphs-data").to_string()
+    });
+    let provider = jsesh_rust::FileGlyphProvider::new(&dir).map_err(|e| format!("{e:?}"))?;
+    use jsesh_rust::GlyphProvider;
+    let shape = provider.shape(&code).map_err(|e| format!("{e:?}"))?;
+    serde_json::to_string(&shape).map_err(|e| e.to_string())
+}
+
 fn main() {
     tauri::Builder::default()
         .plugin(tauri_plugin_dialog::init())
@@ -298,6 +334,9 @@ fn main() {
             remove_hieroglyph_command,
             get_sign_info,
             list_sign_info,
+            search_signs,
+            list_sign_families,
+            get_glyph_shape,
             get_element_type,
             undo_command,
             redo_command,
