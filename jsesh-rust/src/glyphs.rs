@@ -1,0 +1,140 @@
+/// Glyph/sign infrastructure (Phase 5 minimal).
+///
+/// Loads the glyph index exported by `jseshJsExport`
+/// (`jsesh-js/packages/glyphs/data/glyph-index.json`).
+
+use crate::model::{ModelError, ModelResult};
+use serde::{Deserialize, Serialize};
+use std::collections::HashMap;
+
+/// Glyph index data (subset matching exported `glyph-index.json`).
+#[derive(Debug, Clone, Serialize, Deserialize, Default)]
+pub struct GlyphIndex {
+    #[serde(default)]
+    pub format: i64,
+    /// Canonical code mapping (phonetic -> Gardiner, etc.).
+    #[serde(default)]
+    pub canonical: HashMap<String, String>,
+    /// Predefined ligatures.
+    #[serde(default)]
+    pub ligatures: serde_json::Value,
+    /// Signs by canonical code. Values are `[w,h]` or `[w,h,zones]`.
+    #[serde(default)]
+    pub glyphs: HashMap<String, serde_json::Value>,
+}
+
+impl GlyphIndex {
+    /// All canonical sign codes.
+    pub fn codes(&self) -> Vec<String> {
+        self.glyphs.keys().cloned().collect()
+    }
+
+    /// Number of signs.
+    pub fn len(&self) -> usize {
+        self.glyphs.len()
+    }
+
+    pub fn is_empty(&self) -> bool {
+        self.glyphs.is_empty()
+    }
+
+    /// Resolve canonical code.
+    pub fn canonical_code(&self, code: &str) -> String {
+        self.canonical.get(code).cloned().unwrap_or_else(|| code.to_string())
+    }
+}
+
+/// A loaded glyph shape (SVG path data).
+#[derive(Debug, Clone, Serialize, Deserialize, Default)]
+pub struct GlyphShape {
+    /// SVG path data.
+    #[serde(default)]
+    pub d: String,
+}
+
+/// File name (without extension) for a sign in the `glyphs/` folder.
+///
+/// Mirrors `@jsesh/glyphs` `fileNameForCode`: lowercase + digits kept,
+/// uppercase -> `_` + lowercase, other chars -> `-hex-`.
+pub fn file_name_for_code(code: &str) -> String {
+    let mut result = String::new();
+    for c in code.chars() {
+        if c.is_ascii_lowercase() || c.is_ascii_digit() {
+            result.push(c);
+        } else if c.is_ascii_uppercase() {
+            result.push('_');
+            result.push(c.to_ascii_lowercase());
+        } else {
+            result.push('-');
+            result.push_str(&format!("{:x}", c as u32));
+            result.push('-');
+        }
+    }
+    result
+}
+
+/// Load a single glyph shape JSON (`glyphs/<file>.json`).
+pub fn load_glyph_shape(glyphs_dir: &str, code: &str) -> ModelResult<GlyphShape> {
+    let name = file_name_for_code(code);
+    let path = format!("{}/{}.json", glyphs_dir.trim_end_matches('/'), name);
+    let data = std::fs::read_to_string(&path)
+        .map_err(|e| ModelError::ParserError(format!("read glyph shape {code}: {e}")))?;
+    let shape: GlyphShape = serde_json::from_str(&data)
+        .map_err(|e| ModelError::ParserError(format!("parse glyph shape {code}: {e}")))?;
+    Ok(shape)
+}
+
+/// Provider of glyph shapes (Phase 5).
+pub trait GlyphProvider {
+    /// Resolve canonical code.
+    fn canonical_code(&self, code: &str) -> String;
+    /// Load a glyph shape by (canonical) code.
+    fn shape(&self, code: &str) -> ModelResult<GlyphShape>;
+    /// All known canonical codes.
+    fn codes(&self) -> Vec<String>;
+    /// Native glyph size (width, height) if known (Phase 5).
+    fn size(&self, _code: &str) -> Option<(f32, f32)> { None }
+}
+
+/// File-based provider reading `glyph-index.json` + `glyphs/*.json`.
+pub struct FileGlyphProvider {
+    pub index: GlyphIndex,
+    pub glyphs_dir: String,
+}
+
+impl FileGlyphProvider {
+    pub fn new(data_dir: &str) -> ModelResult<Self> {
+        let index = load_glyph_index(&format!("{}/glyph-index.json", data_dir.trim_end_matches('/')))?;
+        Ok(Self { index, glyphs_dir: format!("{}/glyphs", data_dir.trim_end_matches('/')) })
+    }
+}
+
+impl GlyphProvider for FileGlyphProvider {
+    fn canonical_code(&self, code: &str) -> String {
+        self.index.canonical_code(code)
+    }
+    fn shape(&self, code: &str) -> ModelResult<GlyphShape> {
+        let canonical = self.index.canonical_code(code);
+        load_glyph_shape(&self.glyphs_dir, &canonical)
+    }
+    fn codes(&self) -> Vec<String> {
+        self.index.codes()
+    }
+    fn size(&self, code: &str) -> Option<(f32, f32)> {
+        let canonical = self.index.canonical_code(code);
+        let entry = self.index.glyphs.get(&canonical)?;
+        let arr = entry.as_array()?;
+        let w = arr.first()?.as_f64()? as f32;
+        let h = arr.get(1)?.as_f64()? as f32;
+        Some((w, h))
+    }
+}
+
+/// Load a `glyph-index.json` file.
+pub fn load_glyph_index(path: &str) -> ModelResult<GlyphIndex> {
+    let data = std::fs::read_to_string(path)
+        .map_err(|e| ModelError::ParserError(format!("read glyph-index: {e}")))?;
+    let index: GlyphIndex = serde_json::from_str(&data)
+        .map_err(|e| ModelError::ParserError(format!("parse glyph-index: {e}")))?;
+    Ok(index)
+}

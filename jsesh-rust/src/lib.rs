@@ -1,0 +1,28 @@
+//! JSesh Rust port - core library (Phase 0 modularized)
+//!
+//! Modules are split by responsibility to follow the porting roadmap:
+//! - `model`: core document/model types
+//! - `parser`: MDC parsing
+//! - `undo`: undo/redo state and operations
+//! - `signs`: sign database abstractions and in-memory data
+//! - `api`: convenience functions used by Tauri/frontend
+
+pub mod model;
+pub mod undo;
+pub mod signs;
+pub mod parser;
+pub mod api;
+pub mod writer;
+pub mod render;
+pub mod glyphs;
+pub mod io;
+
+pub use model::*;
+pub use undo::*;
+pub use signs::*;
+pub use parser::*;
+pub use api::*;
+pub use writer::*;
+pub use render::*;
+pub use glyphs::*;
+pub use io::*;
