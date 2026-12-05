@@ -25,7 +25,7 @@ use crate::parser::symbols::SignSubType;
 pub fn parse_mdc(mdc: &str) -> ModelResult<HieroglyphicText> {
     let body = strip_jsesh_header(mdc);
     let ast = parse_document(body).map_err(|e| ModelError::ParserError(e.to_string()))?;
-    Ok(AstModelBuilder::new().build(&ast))
+    Ok(AstModelBuilder::new().build_flat(&ast))
 }
 
 /// AST -> document model bridge (`jsesh.mdcreader.AstModelBuilder`).
@@ -41,13 +41,61 @@ impl AstModelBuilder {
         AstModelBuilder
     }
 
-    /// Build a [`HieroglyphicText`] from a literal [`AstDocument`].
+    /// Build a [`HieroglyphicText`] from a literal [`AstDocument`], **non-flattened**.
+    ///
+    /// Bounded Faz 2 step: a multi-sign [`AstTopItem::Cadrat`] becomes
+    /// [`TopItem::Cadrat`] (children = flattened signs); a single-sign,
+    /// unshaded, option-less cadrat simplifies to [`TopItem::Hieroglyph`]
+    /// (unnecessary sub-cadrat simplification). Other constructs keep the
+    /// flattened [`build_flat`] behaviour. [`parse_mdc`] uses [`build_flat`].
     pub fn build(&self, ast: &AstDocument) -> HieroglyphicText {
+        let mut text = HieroglyphicText::default();
+        for item in &ast.top_items.items {
+            if let AstTopItem::Cadrat(cadrat) = item {
+            // A cartouche as the only element of an otherwise-empty cadrat -> `TopItem::Cartouche`.
+            let only_cartouche = cadrat.shading == 0
+                && cadrat.options.is_none()
+                && cadrat.h_boxes.len() == 1
+                && cadrat.h_boxes[0].elements.len() == 1
+                && matches!(cadrat.h_boxes[0].elements[0], AstInnerGroup::Cartouche(_));
+            if only_cartouche {
+                if let AstInnerGroup::Cartouche(c) = &cadrat.h_boxes[0].elements[0] {
+                    text.top_items.push(build_cartouche(c));
+                    continue;
+                }
+            }
+            let mut inner = Vec::new();
+                flatten_cadrat(&mut inner, cadrat);
+                if inner.len() == 1 && cadrat.shading == 0 && cadrat.options.is_none() {
+                    text.top_items.push(inner.into_iter().next().unwrap());
+                } else if !inner.is_empty() {
+                    text.top_items.push(TopItem::Cadrat(Cadrat {
+                        id: Uuid::new_v4(),
+                        children: inner,
+                        size: 1.0,
+                    }));
+                }
+            } else {
+                append_top_item(&mut text.top_items, item);
+            }
+        }
+        text
+    }
+
+    /// Build a [`HieroglyphicText`] from a literal [`AstDocument`], **flattened**.
+    ///
+    /// The current coarse model; used by [`parse_mdc`]. See [`crate::mdcreader`].
+    pub fn build_flat(&self, ast: &AstDocument) -> HieroglyphicText {
         self.build_top_items(&ast.top_items)
     }
 
-    /// Build a [`HieroglyphicText`] from an [`AstTopItemList`].
+    /// Build a [`HieroglyphicText`] from an [`AstTopItemList`], flattened.
     pub fn build_top_items(&self, list: &AstTopItemList) -> HieroglyphicText {
+        build_text(list)
+    }
+
+    /// Flattened alias of [`build_flat`].
+    pub fn build_text(&self, list: &AstTopItemList) -> HieroglyphicText {
         build_text(list)
     }
 }
@@ -203,6 +251,46 @@ fn flatten_inner_group(out: &mut Vec<TopItem>, group: &AstInnerGroup) {
                 flatten_inner_group(out, after);
             }
         }
+    }
+}
+
+fn build_cartouche(c: &AstCartouche) -> TopItem {
+    let mut inner = Vec::new();
+    flatten_basic_items(&mut inner, &c.content);
+    let cartouche_type = map_cartouche_type(c.cartouche_type);
+    let kind = match cartouche_type {
+        CartoucheType::Serekh => CartoucheKind::Serekh,
+        CartoucheType::Cartouche => CartoucheKind::Normal,
+        _ => CartoucheKind::Enclosure,
+    };
+    TopItem::Cartouche(Cartouche {
+        id: Uuid::new_v4(),
+        text: HieroglyphicText { top_items: inner, metadata: ModelMetadata::default() },
+        orientation: TextOrientation::Horizontal,
+        decoration: None,
+        kind,
+        cartouche_type,
+        start_part: map_cartouche_part(c.start_part),
+        end_part: map_cartouche_part(c.end_part),
+    })
+}
+
+fn map_cartouche_type(t: AstCartoucheType) -> CartoucheType {
+    match t {
+        AstCartoucheType::Cartouche => CartoucheType::Cartouche,
+        AstCartoucheType::Serekh => CartoucheType::Serekh,
+        AstCartoucheType::Hwt => CartoucheType::Hwt,
+        AstCartoucheType::Castle => CartoucheType::Castle,
+        AstCartoucheType::CircularEnclosure => CartoucheType::CircularEnclosure,
+    }
+}
+
+fn map_cartouche_part(p: AstCartouchePart) -> CartouchePart {
+    match p {
+        AstCartouchePart::None => CartouchePart::None,
+        AstCartouchePart::First => CartouchePart::First,
+        AstCartouchePart::Second => CartouchePart::Second,
+        AstCartouchePart::Third => CartouchePart::Third,
     }
 }
 
