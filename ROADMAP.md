@@ -18,10 +18,10 @@ Bu yol haritası, repodaki gerçek kod tabanı taramasına dayanarak JSesh'in **
 ## Faz 0 — Stabilizasyon, Veri Altyapısı ve Temizlik `[DEVAM EDİYOR]`
 
 - [x] Kök dizindeki çelişkili/tekrarlı dokümanların, kullanılmayan `src-tauri/vite.config.js` ve `src-tauri/index.html` kopyalarının ve `buildSrc/.kotlin` önbelleğinin temizlenmesi
-- [ ] `jsesh-rust/Cargo.toml` ve `jsesh-rust/src-tauri/Cargo.toml` sürüm/edition hizalaması
-- [ ] `jsesh-js/packages/glyphs/data/` (`glyph-index.json`, `glyphs/*.json`, `sign-info.json`, `CharisSIL-R.woff`) verilerinin temini ve `jsesh-rust/public/glyphs-data` bağlantısı
-- [ ] `jsesh-rust/src-tauri/src/App.vue` kırık handler'larının (`addHieroglyph` / `removeHieroglyph`), `configureJSesh` çağrısının ve `<jsesh-editor>` senkronizasyonunun düzeltilmesi
-- [ ] `jsesh-rust/src-tauri/src/main.rs` içindeki `DocumentState`/Undo state kopukluğunun giderilmesi
+- [x] `jsesh-rust/Cargo.toml` ve `jsesh-rust/src-tauri/Cargo.toml` sürüm/edition hizalaması
+- [x] `jsesh-js/packages/glyphs/data/` (`glyph-index.json`, `glyphs/*.json`, `sign-info.json`, `CharisSIL-R.woff`) verilerinin temini ve `jsesh-rust/public/glyphs-data` bağlantısı
+- [x] `jsesh-rust/src-tauri/src/App.vue` kırık handler'larının (`addHieroglyph` / `removeHieroglyph`), `configureJSesh` / `<jsesh-editor>` ve glyph provider altyapısının düzeltilmesi
+- [x] `jsesh-rust/src-tauri/src/main.rs` içindeki `DocumentState`/Undo state kopukluğunun giderilmesi
 
 ## Faz 1 — MdC Lexer, Recursive-Descent Parser ve Literal AST `[SIRADAKİ]`
 

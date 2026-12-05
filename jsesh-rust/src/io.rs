@@ -1,7 +1,7 @@
 /// Document I/O (Phase 6 minimal): `.gly` read/write in Rust.
 
 use crate::model::*;
-use crate::parser::parse_mdc;
+use crate::mdcreader::parse_mdc;
 use crate::writer::to_mdc;
 
 /// Read a `.gly`/MDC file into a model (basic JSesh header tolerant parser).

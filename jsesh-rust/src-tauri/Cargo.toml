@@ -5,8 +5,7 @@ description = "JSesh Rust + Tauri"
 authors = ["mnkhprre"]
 license = ""
 repository = ""
-edition = "2024"
-rust-version = "1.92"
+edition = "2021"
 
 # See more keys and their definitions at https://doc.rust-lang.org/cargo/reference/manifest.html
 
