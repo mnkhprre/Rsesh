@@ -100,3 +100,38 @@ fn preferences_map_round_trips_sorted() {
     assert!(back.use_lines_for_shading);
     assert_eq!(back.unit, prefs.unit);
 }
+
+
+#[test]
+fn reads_legacy_points_based_header_without_unit() {
+    let map = vec![
+        ("JSesh_max_quadrantHeight".to_string(), "20".to_string()),
+        ("JSesh_line_skip".to_string(), "4".to_string()),
+        ("JSesh_small_sign_centered".to_string(), "true".to_string()),
+        ("JSesh_page_direction".to_string(), "RIGHT_TO_LEFT".to_string()),
+        ("JSesh_page_orientation".to_string(), "VERTICAL".to_string()),
+    ];
+    let prefs = document_preferences_from_map(&map);
+    assert_eq!(prefs.unit, 20.0);
+    assert_eq!(prefs.settings.quadratheight, 100.0); // 20pt / 20 unit = 100%
+    assert_eq!(prefs.settings.linegap, 20.0); // 4pt / 20 unit = 20%
+    assert_eq!(prefs.settings.columnquadratgap, 20.0); // legacy JSesh_line_skip
+    assert!(prefs.settings.centresmallsigns); // JSesh_small_sign_centered
+    assert_eq!(prefs.settings.dir, LayoutDirection::RightToLeft);
+    assert_eq!(prefs.settings.layout, LayoutOrientation::Vertical);
+}
+
+#[test]
+fn writes_legacy_keys_alongside_modern_ones() {
+    let prefs = DocumentPreferences::default();
+    let map = document_preferences_to_map(&prefs);
+    assert!(map.iter().any(|(k, _)| k == "JSesh_line_skip"), "legacy line skip");
+    assert!(map.iter().any(|(k, v)| k == "JSesh_page_direction" && v == "LEFT_TO_RIGHT"));
+    assert!(map.iter().any(|(k, v)| k == "JSesh_page_orientation" && v == "HORIZONTAL"));
+    assert!(map.iter().any(|(k, _)| k == "JSesh_small_body_scale_limit"));
+    assert!(map.iter().any(|(k, _)| k == "JSesh_use_lines_for_shading"));
+    assert!(map.iter().any(|(k, _)| k == "JSesh_small_sign_centered"));
+    // modern keys still present
+    assert!(map.iter().any(|(k, _)| k == "JSesh_dir"));
+    assert!(map.iter().any(|(k, _)| k == "JSesh_unit"));
+}

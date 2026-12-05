@@ -7,7 +7,6 @@
 
 use crate::model::*;
 use crate::mdcreader::parse_mdc;
-use crate::writer::to_mdc;
 
 /// The prefix of a JSesh header property line.
 pub const JSESH_INFO_PREFIX: &str = "++JSesh_";
@@ -86,8 +85,6 @@ pub fn read_gly(path: &str) -> ModelResult<HieroglyphicText> {
 
 /// Write a model to a `.gly` file with a JSesh header + minimal MDC body.
 pub fn write_gly(path: &str, text: &HieroglyphicText) -> ModelResult<()> {
-    let header = write_jsesh_header(&[]);
-    let mdc = to_mdc(text);
-    std::fs::write(path, format!("{header}{mdc}"))
+    std::fs::write(path, crate::writer::to_mdc_document(text))
         .map_err(|e| ModelError::ParserError(format!("write {path}: {e}")))
 }

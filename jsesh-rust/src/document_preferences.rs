@@ -5,9 +5,9 @@
 //! tolerant: unknown properties and invalid values are ignored, missing ones
 //! get their default. Writing sorts keys. Faz 2 `io`.
 //!
-//! Bounded scope: reads/writes the `JSesh_…` keys for the current format;
-//! **legacy** (pre-`JSesh_unit`, points-based) key conversion
-//! (`WRITE_LEGACY_KEYS`, `readLegacy`) is not yet implemented.
+//! Reads/writes the `JSesh_…` keys for the current format and converts
+//! **legacy** (pre-`JSesh_unit`, points-based) properties (`readLegacy`,
+//! `WRITE_LEGACY_KEYS`).
 
 use std::collections::BTreeMap;
 
@@ -41,6 +41,32 @@ const PAGE_TEXT_POSITIONS: &[&str] = &[
     "BOTTOM_CENTER",
     "BOTTOM_RIGHT",
 ];
+
+/// Write the old-format properties as well (`DocumentHeaderCodec.WRITE_LEGACY_KEYS`).
+pub const WRITE_LEGACY_KEYS: bool = true;
+
+/// The old property of each layout setting (lengths in points for LENGTH kind).
+const LEGACY_KEYS: &[(&str, &str)] = &[
+    ("layout", "JSesh_page_orientation"),
+    ("dir", "JSesh_page_direction"),
+    ("quadratheight", "JSesh_max_quadrantHeight"),
+    ("quadratwidth", "JSesh_max_quadrant_width"),
+    ("signheight", "JSesh_standard_sign_height"),
+    ("linegap", "JSesh_line_skip"),
+    ("columngap", "JSesh_column_skip"),
+    ("quadratgap", "JSesh_small_skip"),
+    // The old line skip was also the space between the quadrats of a column.
+    ("columnquadratgap", "JSesh_line_skip"),
+    ("cartouchelinewidth", "JSesh_cartouche_line_width"),
+    ("textbaseline", "JSesh_alphabetic_text_baseline"),
+    ("fitsigns", "JSesh_fit_lone_signs"),
+    ("honourmaxquadratwidth", "JSesh_limit_quadrat_width_in_lines"),
+    ("centresmallsigns", "JSesh_small_sign_centered"),
+];
+
+fn legacy_key(name: &str) -> Option<&'static str> {
+    LEGACY_KEYS.iter().find(|(n, _)| *n == name).map(|(_, k)| *k)
+}
 
 /// Per-document layout preferences.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
@@ -158,6 +184,8 @@ pub fn document_preferences_from_map(map: &[(String, String)]) -> DocumentPrefer
     let mut prefs = DocumentPreferences::default();
 
     let unit_key = map_get(map, UNIT);
+    // A header without `JSesh_unit` is an old one, with every length in points.
+    let legacy = !map.iter().any(|(k, _)| k == UNIT);
     prefs.unit = positive(unit_key.or(map_get(map, "JSesh_max_quadrantHeight")), DEFAULT_UNIT);
 
     // layout settings, in output order so `innerquadratgap` can inherit `quadratgap`
@@ -168,6 +196,11 @@ pub fn document_preferences_from_map(map: &[(String, String)]) -> DocumentPrefer
             Some(text) => parse_layout_setting(def.name, text),
             None => None,
         };
+        if value.is_none() && legacy {
+            if let Some(legacy_key) = legacy_key(def.name) {
+                value = read_legacy(def, map_get(map, legacy_key), prefs.unit);
+            }
+        }
         if value.is_none() && def.name == "innerquadratgap" {
             value = settings.get("quadratgap");
         }
@@ -203,6 +236,35 @@ pub fn document_preferences_from_map(map: &[(String, String)]) -> DocumentPrefer
     prefs
 }
 
+fn read_legacy(
+    def: &LayoutSettingDef,
+    text: Option<&str>,
+    unit: f64,
+) -> Option<SettingValue> {
+    match def.kind {
+        LayoutSettingKind::Length => {
+            // A missing length had its old default value, in points.
+            let default_points = match def.document_default {
+                SettingValue::Length(d) => d * DEFAULT_UNIT / 100.0,
+                _ => 0.0,
+            };
+            let d = num(text, default_points);
+            Some(SettingValue::Length(normalise_length(d / unit * 100.0)))
+        }
+        LayoutSettingKind::Flag => flag(text).map(SettingValue::Flag),
+        LayoutSettingKind::Orientation => match text.map(str::trim) {
+            Some("HORIZONTAL") => Some(SettingValue::Orientation(LayoutOrientation::Horizontal)),
+            Some("VERTICAL") => Some(SettingValue::Orientation(LayoutOrientation::Vertical)),
+            _ => None,
+        },
+        LayoutSettingKind::Direction => match text.map(str::trim) {
+            Some("LEFT_TO_RIGHT") => Some(SettingValue::Direction(LayoutDirection::LeftToRight)),
+            Some("RIGHT_TO_LEFT") => Some(SettingValue::Direction(LayoutDirection::RightToLeft)),
+            _ => None,
+        },
+    }
+}
+
 /// Write preferences as header properties, sorted by name (as Java does).
 pub fn document_preferences_to_map(preferences: &DocumentPreferences) -> Vec<(String, String)> {
     let mut result: BTreeMap<String, String> = BTreeMap::new();
@@ -225,6 +287,10 @@ pub fn document_preferences_to_map(preferences: &DocumentPreferences) -> Vec<(St
         RED_SIGNS.to_string(),
         (if preferences.use_underline_for_red { "underline" } else { "colour" }).to_string(),
     );
+
+    if WRITE_LEGACY_KEYS {
+        put_legacy_keys(preferences, &mut result);
+    }
 
     if preferences.page_width > 0.0 {
         result.insert(PAGE_WIDTH.to_string(), java_double_to_string(preferences.page_width));
@@ -252,4 +318,39 @@ pub fn document_preferences_to_map(preferences: &DocumentPreferences) -> Vec<(St
     }
 
     result.into_iter().collect()
+}
+
+/// `putLegacyKeys`: write the old-format properties.
+fn put_legacy_keys(p: &DocumentPreferences, result: &mut BTreeMap<String, String>) {
+    for def in LAYOUT_SETTINGS {
+        // The old format has a single line skip, the line gap's.
+        if def.name == "columnquadratgap" {
+            continue;
+        }
+        let Some(legacy_key) = legacy_key(def.name) else { continue };
+        let value = match p.settings.get(def.name) {
+            Some(v) => v,
+            None => continue,
+        };
+        let rendered = match value {
+            SettingValue::Length(_) => {
+                let points = preference_points(p, def.name);
+                java_double_to_string((points * 1e6).round() / 1e6)
+            }
+            SettingValue::Flag(b) => b.to_string(),
+            SettingValue::Orientation(LayoutOrientation::Horizontal) => "HORIZONTAL".to_string(),
+            SettingValue::Orientation(LayoutOrientation::Vertical) => "VERTICAL".to_string(),
+            SettingValue::Direction(LayoutDirection::LeftToRight) => "LEFT_TO_RIGHT".to_string(),
+            SettingValue::Direction(LayoutDirection::RightToLeft) => "RIGHT_TO_LEFT".to_string(),
+        };
+        result.insert(legacy_key.to_string(), rendered);
+    }
+    result.insert(
+        "JSesh_small_body_scale_limit".to_string(),
+        java_double_to_string(p.small_body_scale_limit),
+    );
+    result.insert(
+        "JSesh_use_lines_for_shading".to_string(),
+        p.use_lines_for_shading.to_string(),
+    );
 }
