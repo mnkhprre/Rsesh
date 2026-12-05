@@ -70,19 +70,20 @@
         </div>
         <div class="family-bar">
           <button
-            v-for="cat in ['A','B','C','D','E','F','G','H','I','K','L','M','N','O','P','Q','R','S','T','U','V','W','X','Y','Z']"
-            :key="cat"
+            v-for="cat in families"
+            :key="cat[0]"
             class="family-btn"
-            :class="{ active: selectedFamily === cat }"
-            @click="selectCategory(cat)"
-          >{{ cat }}</button>
+            :class="{ active: selectedFamily === cat[0] }"
+            @click="selectCategory(cat[0])"
+            :title="cat[1]"
+          >{{ cat[0] }}</button>
         </div>
         <div class="sign-grid">
           <button
             v-for="s in searchResults"
             :key="s.code"
             class="sign-btn"
-            :title="s.code + (s.unicode ? ' ' + s.unicode : '') + (s.description ? ' - ' + s.description : '')"
+            :title="s.code + (s.unicode ? ' ' + s.unicode : '') + ((s.name_en || s.name_fr) ? ' - ' + (s.name_en || s.name_fr) : '')"
             @click="selectSign(s.code)"
           >
             <span class="sign-glyph">{{ s.unicode || s.code }}</span>
@@ -209,8 +210,33 @@ const undoStack = ref([])
 const redoStack = ref([])
 const selectedFamily = ref('A')
 const allSignCodes = ref([])
+const allSigns = ref([])
+const families = ref([
+  ['A','Man and his occupations'],['B','Woman and her occupations'],['C','Anthropomorphic Deities'],
+  ['D','Parts of the human body'],['E','Mammals'],['F','Parts of mammals'],['G','Birds'],['H','Parts of birds'],
+  ['I','Amphibious animals, reptiles'],['K','Fishes and parts of fishes'],['L','Invertebrata'],['M','Trees and plants'],
+  ['N','Sky'],['O','Buildings'],['P','Ships'],['Q','Domestic and funerary furniture'],['R','Temple furniture and sacred symbols'],
+  ['S','Crowns, dresses, staves'],['T','Warfare, hunting'],['U','Agriculture'],['V','Rope, fibre, baskets'],['W','Vessels'],
+  ['X','Loaves'],['Y','Writing'],['Z','Strokes'],
+])
 
 const loadSignPalette = async () => {
+  // Prefer the Rust sign database IPC (`sign-info.json` ~6930 signs + families).
+  try {
+    const famJson = await invoke('list_sign_families')
+    const fams = JSON.parse(famJson)
+    if (Array.isArray(fams) && fams.length) families.value = fams
+  } catch (e) { console.warn('list_sign_families failed:', e) }
+  try {
+    const json = await invoke('list_sign_info')
+    const data = JSON.parse(json)
+    const signs = Array.isArray(data) ? data : (data.signs || [])
+    allSigns.value = signs
+    allSignCodes.value = signs.map(s => s.code).sort((a, b) => a.localeCompare(b, undefined, { numeric: true, sensitivity: 'base' }))
+    selectCategory(selectedFamily.value)
+    return
+  } catch (e) { console.warn('list_sign_info failed, falling back to glyph-index:', e) }
+  // Fallback: glyph-index.json over HTTP.
   try {
     const base = new URL('glyphs-data/', window.location.origin + import.meta.env.BASE_URL).href
     const res = await fetch(base + 'glyph-index.json')
@@ -218,20 +244,21 @@ const loadSignPalette = async () => {
     const data = await res.json()
     const codes = Object.keys(data.glyphs || {}).sort((a, b) => a.localeCompare(b, undefined, { numeric: true, sensitivity: 'base' }))
     allSignCodes.value = codes
+    allSigns.value = codes.map(code => ({ code }))
     selectCategory(selectedFamily.value)
   } catch (e) {
     console.warn('Failed to load sign palette:', e)
-    // fallback small list
     allSignCodes.value = ['A1','A2','D4','D21','F35','G17','N35','R8','X1','Z1']
+    allSigns.value = allSignCodes.value.map(code => ({ code }))
     selectCategory('A')
   }
 }
 
 const signsForFamily = (family) => {
   const f = (family || '').toUpperCase()
-  return allSignCodes.value
-    .filter(code => code.toUpperCase().startsWith(f))
-    .map(code => ({ code }))
+  const source = allSigns.value.length ? allSigns.value : allSignCodes.value.map(code => ({ code }))
+  return source
+    .filter(s => (s.code || '').toUpperCase().startsWith(f))
 }
 
 const selectCategory = (cat) => {
@@ -250,9 +277,19 @@ const selectSign = (code) => {
 const searchSigns = async () => {
   const ptn = (searchPattern.value || '').trim().toLowerCase()
   if (!ptn) { selectCategory(selectedFamily.value); return }
-  const filtered = allSignCodes.value
-    .filter(code => code.toLowerCase().includes(ptn))
-    .map(code => ({ code }))
+  // Prefer Rust `search_signs` IPC; fall back to client-side filter.
+  try {
+    const r = await invoke('search_signs', { pattern: ptn })
+    const results = JSON.parse(r)
+    searchCount.value = results.length
+    searchResults.value = results.slice(0, 120)
+    return
+  } catch (e) { console.warn('search_signs failed, client-side filter:', e) }
+  const source = allSigns.value.length ? allSigns.value : allSignCodes.value.map(code => ({ code }))
+  const filtered = source.filter(s =>
+    (s.code || '').toLowerCase().includes(ptn) ||
+    (s.name_en || '').toLowerCase().includes(ptn) ||
+    (s.name_fr || '').toLowerCase().includes(ptn))
   searchCount.value = filtered.length
   searchResults.value = filtered.slice(0, 120)
 }

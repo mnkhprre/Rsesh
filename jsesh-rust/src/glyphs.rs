@@ -105,6 +105,8 @@ pub struct FileGlyphProvider {
     pub glyphs_dir: String,
     /// Optional user font directory (glyphs read first if present there).
     pub user_glyphs_dir: Option<String>,
+    /// Embedded document signs (`embedded-signs`; checked for `signN`).
+    pub embedded: Option<crate::embedded_signs::EmbeddedSigns>,
     /// Lazy shape cache keyed by canonical code.
     cache: std::sync::Mutex<HashMap<String, GlyphShape>>,
 }
@@ -117,6 +119,7 @@ impl FileGlyphProvider {
             index,
             glyphs_dir: format!("{trimmed}/glyphs"),
             user_glyphs_dir: None,
+            embedded: None,
             cache: std::sync::Mutex::new(HashMap::new()),
         })
     }
@@ -124,6 +127,12 @@ impl FileGlyphProvider {
     /// Use a user font directory (`glyphs/*.json` there checked first).
     pub fn with_user_font_directory(mut self, dir: impl Into<String>) -> Self {
         self.user_glyphs_dir = Some(dir.into());
+        self
+    }
+
+    /// Use embedded document signs (`embedded-signs`; checked for `signN`).
+    pub fn with_embedded_signs(mut self, embedded: crate::embedded_signs::EmbeddedSigns) -> Self {
+        self.embedded = Some(embedded);
         self
     }
 
@@ -152,7 +161,20 @@ impl GlyphProvider for FileGlyphProvider {
                 return Ok(shape.clone());
             }
         }
-        // 2. user font directory first
+        // 2. embedded document signs (`signN`)
+        if let Some(embedded) = &self.embedded {
+            if let Some(sign) = embedded.signs.iter().find(|s| s.code == canonical) {
+                let shape = match crate::embedded_signs::embedded_sign_rendering(sign) {
+                    Some(r) => GlyphShape { d: r.d },
+                    None => GlyphShape { d: String::new() },
+                };
+                if let Ok(mut cache) = self.cache.lock() {
+                    cache.insert(canonical, shape.clone());
+                }
+                return Ok(shape);
+            }
+        }
+        // 3. user font directory first
         let mut result: Option<GlyphShape> = None;
         if let Some(user_dir) = &self.user_glyphs_dir {
             let user_glyphs = format!("{}/glyphs", user_dir.trim_end_matches('/'));

@@ -100,6 +100,23 @@ impl InMemorySignDatabase {
         self
     }
 
+
+    /// Embedded `signN` as a `SignInfo`, if present.
+    fn embedded_sign_info(&self, code: &str) -> Option<SignInfo> {
+        let id = crate::embedded_signs::embedded_sign_id(code)?;
+        let sign = self.embedded.signs.iter().find(|s| {
+            crate::embedded_signs::embedded_sign_id(&s.code) == Some(id)
+        })?;
+        Some(SignInfo {
+            code: ManuelDeCodage::parse(&sign.code).unwrap_or_else(|_| ManuelDeCodage { code: sign.code.clone() }),
+            name_en: if sign.description.is_empty() { sign.code.clone() } else { sign.description.clone() },
+            name_fr: None,
+            unicode: None,
+            category: SignCategory::Other,
+            sign_type: SignType::Determinative,
+        })
+    }
+
     /// The embedded signs of this database.
     pub fn embedded_signs(&self) -> &crate::embedded_signs::EmbeddedSigns {
         &self.embedded
@@ -110,6 +127,7 @@ impl SignDatabase for InMemorySignDatabase {
     fn get_sign_by_code(&self, code: &ManuelDeCodage) -> ModelResult<SignInfo> {
         self.sign_by_code.get(code)
             .cloned()
+            .or_else(|| self.embedded_sign_info(code.as_str()))
             .ok_or_else(|| ModelError::ParserError(format!("Sign code not found: {}", code.as_str())))
     }
 
