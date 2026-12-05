@@ -270,9 +270,37 @@ fn match_alphabetic_text(chars: &[char], pos: usize) -> Option<usize> {
         } else if c != '+' {
             i += 1;
         } else if i + 1 < chars.len() && !(chars[i + 1].is_ascii_lowercase() || chars[i + 1] == '+') {
+            // '+' not followed by lowercase/+ => consume as content
             i += 2;
         } else {
-            break;
+            // Potential terminator/command (`+s`, `+b`, `++`, ...).
+            // Only treat `+s` as the end of the alphabetic block when it is
+            // followed by a boundary; otherwise keep scanning (tolerates
+            // unescaped '+s' inside text in legacy corpus files).
+            let next = chars.get(i + 1).copied();
+            let after = chars.get(i + 2).copied();
+            let is_end_s = next == Some('s');
+            if is_end_s {
+                let boundary = match after {
+                    None => true,
+                    Some(ch) => {
+                        ch.is_whitespace()
+                            || matches!(
+                                ch,
+                                '-' | ':' | '*' | '!' | '(' | ')' | '[' | ']' | '<' | '>' | '#'
+                                    | '&' | '@' | '{' | '}' | '.' | ',' | ';'
+                            )
+                    }
+                };
+                if boundary {
+                    break;
+                }
+                // False positive: '+s' inside text, consume and continue.
+                i += 2;
+            } else {
+                // `+b`, `+i`, `++`, ... : real nested/start marker or command.
+                break;
+            }
         }
     }
     Some(i - pos)
