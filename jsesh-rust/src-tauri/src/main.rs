@@ -243,7 +243,7 @@ fn generate_svg_from_model(text: &jsesh_rust::HieroglyphicText) -> String {
                     x + cell_size / 2.0, y + cell_size / 2.0 + 12.0, code
                 ));
             }
-            jsesh_rust::TopItem::Cadrat(cadrat) => {
+            jsesh_rust::TopItem::Cadrat(_cadrat) => {
                 svg.push_str(&format!(
                     "  <rect x=\"{}\" y=\"{}\" width=\"{}\" height=\"{}\" fill=\"#f3e5f5\" stroke=\"#9c27b0\" stroke-width=\"1\" rx=\"3\"/>\n",
                     x, y, cell_size - 2.0, cell_size - 2.0
@@ -253,7 +253,7 @@ fn generate_svg_from_model(text: &jsesh_rust::HieroglyphicText) -> String {
                     x + cell_size / 2.0, y + cell_size / 2.0
                 ));
             }
-            jsesh_rust::TopItem::Cartouche(cartouche) => {
+            jsesh_rust::TopItem::Cartouche(_cartouche) => {
                 svg.push_str(&format!(
                     "  <ellipse cx=\"{}\" cy=\"{}\" rx=\"{}\" ry=\"{}\" fill=\"#fff3e0\" stroke=\"#ff9800\" stroke-width=\"1.5\"/>\n",
                     x + cell_size / 2.0, y + cell_size / 2.0, cell_size / 2.0 - 2.0, cell_size / 2.0 - 2.0
@@ -380,6 +380,8 @@ fn can_redo_command(state: tauri::State<std::sync::Mutex<jsesh_rust::DocumentSta
 
 fn main() {
     tauri::Builder::default()
+        .plugin(tauri_plugin_dialog::init())
+        .plugin(tauri_plugin_fs::init())
         .manage(std::sync::Mutex::new(jsesh_rust::DocumentState::new()))
         .invoke_handler(tauri::generate_handler![
             parse_mdc_command,

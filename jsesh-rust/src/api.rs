@@ -1,0 +1,114 @@
+use crate::model::*;
+use crate::undo::*;
+use crate::signs::*;
+use crate::parser::*;
+use uuid::Uuid;
+
+// ============================================================
+// Convenience Functions
+// ============================================================
+
+/// Create a hieroglyph from a sign code string
+///
+/// # Arguments
+/// * `code` - The Gardiner/Manuel de Codage code (e.g., "A1", "G17")
+///
+/// # Returns
+/// * `ModelResult<Hieroglyph>` - The created hierarch glyph
+pub fn create_hieroglyph(code: &str) -> ModelResult<Hieroglyph> {
+    let mdc = ManuelDeCodage::parse(code)?;
+    Ok(Hieroglyph {
+        id: uuid::Uuid::new_v4(),
+        sign_code: mdc,
+        sub_type: HieroglyphSubType::Regular,
+        orientation: TextOrientation::Horizontal,
+        size: 1.0,
+        in_ligature: false,
+        position: HieroglyphPosition::Absolute { x: 0.0, y: 0.0 },
+    })
+}
+
+/// Convenience function to add a hierarch glyph to a document
+pub fn add_hieroglyph_to_document(
+    text: &mut HieroglyphicText,
+    code: &str,
+) -> ModelResult<()> {
+    let hieroglyph = create_hieroglyph(code)?;
+    // Simplified: just push a top item
+    text.top_items.push(TopItem::Hieroglyph(hieroglyph));
+    Ok(())
+}
+
+/// Convenience function to remove a hierarch glyph by ID
+pub fn remove_hieroglyph_by_id(
+    text: &mut HieroglyphicText,
+    id: &uuid::Uuid,
+) -> ModelResult<()> {
+    let original_len = text.top_items.len();
+    let id_to_remove = *id;
+    text.top_items.retain(|item| {
+        if let TopItem::Hieroglyph(h) = item {
+            h.id != id_to_remove
+        } else {
+            true
+        }
+    });
+    if text.top_items.len() < original_len {
+        Ok(())
+    } else {
+        Err(ModelError::ObserverNotFound)
+    }
+}
+
+/// Convenience function to get sign database
+pub fn get_sign_database() -> ModelResult<Box<dyn SignDatabase>> {
+    create_sign_database()
+}
+
+/// Convenience function to create a document state with undo/redo support
+pub fn create_document_state_fn() -> DocumentState {
+    DocumentState::new()
+}
+
+/// Convenience function to add a hierarch glyph with undo support
+pub fn add_hieroglyph_with_undo(
+    state: &mut DocumentState,
+    code: &str,
+) -> ModelResult<()> {
+    let mut text = state.document_mut().to_owned();
+    let _result = add_hieroglyph_to_document(&mut text, code)?;
+    // Record the change for undo
+    if let Some(hieroglyph) = text.top_items.first().and_then(|item| {
+        if let TopItem::Hieroglyph(h) = item {
+            Some(h.clone())
+        } else {
+            None
+        }
+    }) {
+        state.observer_mut().record_add(hieroglyph, 0);
+    }
+    state.document_mut().replace_with(&text);
+    Ok(())
+}
+
+/// Convenience function to remove a hierarch glyph with undo support
+pub fn remove_hieroglyph_with_undo(
+    state: &mut DocumentState,
+    id: &uuid::Uuid,
+) -> ModelResult<()> {
+    let mut text = state.document_mut().to_owned();
+    let _result = remove_hieroglyph_by_id(&mut text, id)?;
+    // Record the change for undo
+    let id_to_remove = *id;
+    state.observer_mut().record_remove(id_to_remove, 0);
+    state.document_mut().replace_with(&text);
+    Ok(())
+}
+
+// Helper method for replacing document text
+impl HieroglyphicText {
+    fn replace_with(&mut self, other: &HieroglyphicText) {
+        self.top_items = other.top_items.clone();
+        self.metadata = other.metadata.clone();
+    }
+}

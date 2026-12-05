@@ -20,6 +20,8 @@
     "@jsesh/elements": "file:../jsesh-js/packages/elements",
     "@jsesh/glyphs": "file:../jsesh-js/packages/glyphs",
     "@tauri-apps/api": "^2.13.0",
+    "@tauri-apps/plugin-dialog": "^2.9.0",
+    "@tauri-apps/plugin-fs": "^2.8.0",
     "@vitejs/plugin-vue": "^6.1.1",
     "@vue/compiler-dom": "^3.5.47",
     "vue": "^3.5.47"
