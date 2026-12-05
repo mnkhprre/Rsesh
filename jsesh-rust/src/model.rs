@@ -174,6 +174,15 @@ pub enum TopItem {
     AlphabeticText(AlphabeticText),
     RunningAnnotation(RunningAnnotation),
     ComplexLigature(ComplexLigature),
+    // ---- Faz 2 model parity (additive) ----
+    SubCadrat(SubCadrat),
+    Ligature(Ligature),
+    AbsoluteGroup(AbsoluteGroup),
+    Overwrite(Overwrite),
+    Insert(Insert),
+    Stack(Stack),
+    Kerning(Kerning),
+    Philology(Philology),
     Other,
 }
 
@@ -418,3 +427,78 @@ pub struct ModelMetadata {
     pub commentary: Option<String>,
 }
 
+
+
+// ---- Faz 2 model parity (additive) ------------------------------------------
+
+/// A parenthesised subgroup `(A1*A2)`.
+#[derive(Debug, Clone, PartialEq, serde::Serialize, serde::Deserialize, Default)]
+pub struct SubCadrat {
+    pub content: Vec<TopItem>,
+}
+
+/// A ligature `A1&A2`.
+#[derive(Debug, Clone, PartialEq, serde::Serialize, serde::Deserialize, Default)]
+pub struct Ligature {
+    pub hieroglyphs: Vec<Hieroglyph>,
+}
+
+/// An absolute group `A1&&A2`.
+#[derive(Debug, Clone, PartialEq, serde::Serialize, serde::Deserialize, Default)]
+pub struct AbsoluteGroup {
+    pub hieroglyphs: Vec<Hieroglyph>,
+}
+
+/// `A1##A2`: two signs drawn one over the other.
+#[derive(Debug, Clone, PartialEq, serde::Serialize, serde::Deserialize)]
+pub struct Overwrite {
+    pub first: Hieroglyph,
+    pub second: Hieroglyph,
+}
+
+/// `%insert[dir=...](a,b)`.
+#[derive(Debug, Clone, PartialEq, serde::Serialize, serde::Deserialize)]
+pub struct Insert {
+    pub direction: ModelInsertDirection,
+    pub target: u8,
+    pub options: Vec<(String, String)>,
+    pub first_items: Vec<TopItem>,
+    pub second_items: Vec<TopItem>,
+}
+
+/// `%insert` direction (`jsesh.model.constants.InsertDirection`).
+#[derive(Debug, Clone, Copy, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
+pub enum ModelInsertDirection {
+    Start, End, Top, Bottom, TopStart, BottomStart, TopEnd, BottomEnd, Center,
+}
+
+/// `%stack(a,b)`.
+#[derive(Debug, Clone, PartialEq, serde::Serialize, serde::Deserialize, Default)]
+pub struct Stack {
+    pub first_items: Vec<TopItem>,
+    pub second_items: Vec<TopItem>,
+}
+
+/// `%hkern` / `%vkern`.
+#[derive(Debug, Clone, PartialEq, serde::Serialize, serde::Deserialize)]
+pub struct Kerning {
+    pub axis: ModelKerningAxis,
+    pub options: Vec<(String, String)>,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
+pub enum ModelKerningAxis { Horizontal, Vertical }
+
+/// A philological bracket (`[[...]]` etc.).
+#[derive(Debug, Clone, PartialEq, serde::Serialize, serde::Deserialize, Default)]
+pub struct Philology {
+    pub opening_kind: ModelPhilologyKind,
+    pub closing_kind: ModelPhilologyKind,
+    pub content: Vec<TopItem>,
+}
+
+/// `jsesh.model.constants.ModelPhilologyKind`.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default, serde::Serialize, serde::Deserialize)]
+pub enum ModelPhilologyKind {
+    #[default] ErasedSigns, EditorSuperfluous, PreviouslyReadable, ScribeAddition, EditorAddition, MinorAddition, Dubious,
+}

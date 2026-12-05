@@ -65,6 +65,23 @@ fn write_top_item(parts: &mut Vec<String>, item: &TopItem) {
             RunningAnnotationKind::Other => String::new(),
         }),
         TopItem::ComplexLigature(l) => parts.push(l.signs.join("*")),
+        TopItem::SubCadrat(s) => parts.push(format!("({})", render_children(&s.content))),
+        TopItem::Ligature(l) => parts.push(
+            l.hieroglyphs.iter().map(|h| hieroglyph_mdc(h)).collect::<Vec<_>>().join("&"),
+        ),
+        TopItem::AbsoluteGroup(g) => parts.push(
+            g.hieroglyphs.iter().map(|h| hieroglyph_mdc(h)).collect::<Vec<_>>().join("&&"),
+        ),
+        TopItem::Overwrite(o) => {
+            parts.push(format!("{}##{}", hieroglyph_mdc(&o.first), hieroglyph_mdc(&o.second)))
+        }
+        TopItem::Insert(_) => parts.push("%insert".to_string()),
+        TopItem::Stack(_) => parts.push("%stack".to_string()),
+        TopItem::Kerning(k) => parts.push(
+            match k.axis { ModelKerningAxis::Horizontal => "%hkern", ModelKerningAxis::Vertical => "%vkern" }
+                .to_string(),
+        ),
+        TopItem::Philology(p) => parts.push(format!("[[{}]]", render_children(&p.content))),
         TopItem::Other => {}
     }
 }

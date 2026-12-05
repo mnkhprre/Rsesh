@@ -74,7 +74,10 @@ impl AstModelBuilder {
                         children: inner,
                         size: 1.0,
                         shading: cadrat.shading.clamp(0, 255) as u8,
-                        state: TopItemState::default(),
+                        state: TopItemState {
+                            is_red: false,
+                            is_shaded: cadrat.shading != 0,
+                        },
                         h_boxes: ast_hboxes_to_model(cadrat),
                     }));
                 }
