@@ -13,6 +13,7 @@ pub mod signs;
 pub mod parser;
 pub mod api;
 pub mod writer;
+pub mod render;
 
 pub use model::*;
 pub use undo::*;
@@ -20,3 +21,4 @@ pub use signs::*;
 pub use parser::*;
 pub use api::*;
 pub use writer::*;
+pub use render::*;
