@@ -11,8 +11,8 @@ pub fn to_mdc(text: &HieroglyphicText) -> String {
     for item in &text.top_items {
         match item {
             TopItem::Hieroglyph(h) => parts.push(h.sign_code.code.clone()),
-            TopItem::LineBreak => parts.push("-".to_string()),
-            TopItem::PageBreak => parts.push("..".to_string()),
+            TopItem::LineBreak => parts.push("!".to_string()),
+            TopItem::PageBreak => parts.push("!!".to_string()),
             TopItem::Cartouche(c) => {
                 let inner = to_mdc(&c.text);
                 parts.push(format!("<{}>", inner));

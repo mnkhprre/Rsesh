@@ -9,14 +9,14 @@ fn header_lines_are_skipped() {
 
 #[test]
 fn breaks_are_emitted() {
-    let doc = parse_mdc("A1 - A2 ! N35 .. A1").expect("parse");
+    let doc = parse_mdc("A1 - A2 ! N35 !! A1").expect("parse");
     assert!(doc.top_items.iter().any(|i| matches!(i, TopItem::LineBreak)));
     assert!(doc.top_items.iter().any(|i| matches!(i, TopItem::PageBreak)));
 }
 
 #[test]
 fn basic_modifiers_are_captured_on_hieroglyph() {
-    let doc = parse_mdc(r"A1~ A1\R270 A1#1234").expect("parse");
+    let doc = parse_mdc(r"A1\shading A1\R270 A1\B10").expect("parse");
     let hieroglyphs: Vec<_> = doc
         .top_items
         .iter()
