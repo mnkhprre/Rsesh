@@ -2,7 +2,8 @@
 //!
 //! Modules are split by responsibility to follow the porting roadmap:
 //! - `model`: core document/model types
-//! - `parser`: MDC parsing
+//! - `parser`: MdC lexer, tokens, literal AST and recursive-descent parser (no `model` dependency)
+//! - `mdcreader`: AST -> document model bridge and the high-level `parse_mdc` entry point
 //! - `undo`: undo/redo state and operations
 //! - `signs`: sign database abstractions and in-memory data
 //! - `api`: convenience functions used by Tauri/frontend

@@ -15,7 +15,7 @@ Bu yol haritası, repodaki gerçek kod tabanı taramasına dayanarak JSesh'in **
 
 ---
 
-## Faz 0 — Stabilizasyon, Veri Altyapısı ve Temizlik `[DEVAM EDİYOR]`
+## Faz 0 — Stabilizasyon, Veri Altyapısı ve Temizlik `[TAMAMLANDI]`
 
 - [x] Kök dizindeki çelişkili/tekrarlı dokümanların, kullanılmayan `src-tauri/vite.config.js` ve `src-tauri/index.html` kopyalarının ve `buildSrc/.kotlin` önbelleğinin temizlenmesi
 - [x] `jsesh-rust/Cargo.toml` ve `jsesh-rust/src-tauri/Cargo.toml` sürüm/edition hizalaması
@@ -23,9 +23,9 @@ Bu yol haritası, repodaki gerçek kod tabanı taramasına dayanarak JSesh'in **
 - [x] `jsesh-rust/src-tauri/src/App.vue` kırık handler'larının (`addHieroglyph` / `removeHieroglyph`), `configureJSesh` / `<jsesh-editor>` ve glyph provider altyapısının düzeltilmesi
 - [x] `jsesh-rust/src-tauri/src/main.rs` içindeki `DocumentState`/Undo state kopukluğunun giderilmesi
 
-## Faz 1 — MdC Lexer, Recursive-Descent Parser ve Literal AST `[SIRADAKİ]`
+## Faz 1 — MdC Lexer, Recursive-Descent Parser ve Literal AST `[DEVAM EDİYOR]`
 
-- [ ] `jsesh-rust/src/parser/` alt modülleri (`symbols.rs`, `lexer.rs`, `ast.rs`, `parser.rs`) — `model` bağımlılığı olmadan
+- [x] `jsesh-rust/src/parser/` alt modülleri (`symbols.rs`, `lexer.rs`, `ast.rs`, `parser.rs`) — `model` bağımlılığı olmadan
 - [ ] Çift durumlu (`Initial` / `Properties`) tam MdC tarayıcı (`%zone`, `%quadrat`, `%insert`, `%stack`, `%hkern`/`%vkern`, `%tab`, `%haplography`, `%lacuna`, `<-...->`, `[[...]]`, `{l...}`, `{{x,y,s}}`, `$r`/`$b`, `#...`, `+l...+s`, `**`, `..`, `!`)
 - [ ] Konum bilgili `MdcSyntaxError` ve `serde` uyumlu Literal AST düğümleri
 - [ ] `jsesh-texts/` içindeki 197 `.gly` belgesinin tamamında parse testi + `jsesh-js` parser fixture doğrulaması

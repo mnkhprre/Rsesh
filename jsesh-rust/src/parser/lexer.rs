@@ -56,6 +56,7 @@ fn parse_sign_part(part: &str) -> Option<(String, Vec<AstModifier>)> {
     let mut modifiers = Vec::new();
     let mut chars = part.chars().peekable();
     while let Some(&c) = chars.peek() {
+        chars.next(); // consume the character under the cursor
         match c {
             '\\' | '~' | '#' => {
                 let mut arg = String::new();
