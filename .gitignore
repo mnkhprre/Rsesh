@@ -1,12 +1,12 @@
 ### Rust & Tauri ###
 target/
-src-tauri/target/
-src-tauri/gen/
+jsesh-rust/target/
+jsesh-rust/src-tauri/target/
+jsesh-rust/src-tauri/gen/
 **/*.rs.bk
 
 ### Node & Vite ###
 node_modules/
-tauri-app/dist/
 dist/
 *.tsbuildinfo
 .env
@@ -21,6 +21,7 @@ jsesh-js/packages/glyphs/data-authentic/
 .gradle/
 build/
 buildSrc/.gradle/
+buildSrc/.kotlin/
 buildSrc/build/
 bin/
 out/

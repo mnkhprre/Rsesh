@@ -1,94 +1,66 @@
 # JSesh → Rust + Tauri Port Roadmap
 
-Bu yol haritası, JSesh'in mevcut mimari katmanlarına (`00_Documents/documentation/jsesh-package-dependencies.md`), revize edilmiş masaüstü arayüz tasarımına (`00_Documents/documentation/ui-design.md`) ve TypeScript referans portuna (`jsesh-js/documentation/maintainer-guide.md`) dayanarak Java/Swing tabanlı uygulamanın **Rust + Tauri 2** mimarisine aşamalı geçişini tanımlar.
+Bu yol haritası, repodaki gerçek kod tabanı taramasına dayanarak JSesh'in **Rust + Tauri 2 + Vue 3** (`jsesh-rust/`) port sürecini tek kaynak olarak tanımlar.
 
 ## Mimari İlkeler
 
-1. **Tek Doğruluk Kaynağı (Single Source of Truth):** Java referans çıktıları ve `jsesh-js` golden fixture testleri (AST, MdC writer, view tree) Rust portunun doğrulama spesifikasyonudur.
-2. **Aşağı Yönlü Katmanlama (`jsesh-package-dependencies.md`):**
-   - `signcodes` + `shared_vocabulary` (saf yaprak modüller)
-   - `mdc::lexer` + `mdc::parser` + `mdc::ast` (`model`'e bağımlı değildir)
-   - `model` + `mdcreader` + `writer` + `document` (`.gly` / `.gsh`)
-   - `glyphs` (Gardiner şekil & işaret veritabanı)
-   - `render` (layout motoru, `%insert`, kerning, SVG / PDF / PNG çıktı)
-   - `tauri` komut katmanı (`src-tauri/src/commands.rs`) ↔ WebView arayüzü (`tauri-app/`)
-3. **Kademeli Geçiş (Hybrid Bridge):** WebView tarafı halihazırda mevcut `@jsesh/core`, `@jsesh/editor`, `@jsesh/palette` ve `@jsesh/elements` paketlerini kullanır. Rust katmanı olgunlaştıkça her alt sistem (`tauri-bridge.ts` üzerinden) şeffaf şekilde native Rust komutlarına geçirilir.
+1. **Birincil Referans (`jsesh-js/packages/core`):** Java referans çıktılarıyla doğrulanan `jsesh-js/packages/core` (~12.1k satır TypeScript) ve `00_Documents/documentation/jsesh-package-dependencies.md` katman kuralları Rust çekirdeği için doğrudan referanstır.
+2. **Aşağı Yönlü Katmanlama:**
+   - `parser` (`symbols`, `lexer`, `ast`, `parser`) — `model`'e bağımlı değildir
+   - `model` + `mdcreader` + `writer` + `io` (`.gly` başlık, MacRoman/UTF-8, gömülü işaretler)
+   - `glyphs` + `signs` (`glyph-index.json`, `glyphs/*.json`, `sign-info.json`)
+   - `render` (`MDCView`, layout, `%insert`/`%hkern`/`%vkern`, SVG) + `export` (PNG, PDF, RTF, Unicode 17)
+   - `src-tauri` IPC komutları ↔ Vue 3 masaüstü arayüzü (`00_Documents/documentation/ui-design.md`)
+3. **Hibrit Geçiş:** Arayüz başlangıçta `@jsesh/core`, `@jsesh/editor` ve `@jsesh/palette` paketleriyle tam çalışır tutulur; her Rust fazı doğrulandıkça ilgili alt sistem kademeli olarak native Rust komutlarına geçirilir.
 
 ---
 
-## Faz 1 — Tauri 2 İskeleti, Hibrit IPC Köprüsü ve Masaüstü Arayüzü `[TAMAMLANDI]`
+## Faz 0 — Stabilizasyon, Veri Altyapısı ve Temizlik `[DEVAM EDİYOR]`
 
-- [x] Kök npm workspace (`package.json`) ve AI Studio / Tauri uyumlu Vite 3000 geliştirme sunucusu
-- [x] `src-tauri/` Tauri 2 proje yapısı (`Cargo.toml`, `tauri.conf.json`, `build.rs`, `capabilities/default.json`)
-- [x] `.gly` ve `.gsh` dosya uzantısı ilişkilendirme tanımları (`tauri.conf.json`)
-- [x] `tauri-bridge.ts`: Native Tauri `invoke` + tarayıcı önizleme fallback soyutlaması
-- [x] `ui-design.md` tabanlı masaüstü kabuğu:
-  - 8 ana menü (`File · Edit · View · Insert · Format · Group · Window · Help`)
-  - `Find Command…` (`Ctrl/Cmd+Shift+K`) komut bulucu
-  - Kompakt araç çubuğu (gruplama, kartuş, kırmızı, yön, dikey/yatay, yakınlaştırma)
-  - Canlı `<jsesh-editor>` hiyeroglif editörü + çift yönlü ham MdC editörü
-  - `<jsesh-palette>` işaret paleti yan paneli
-  - `jsesh-texts/` korpus ve `jsesh-templates/` şablon tarayıcısı
-  - MdC Token & AST inceleyici paneli
+- [x] Kök dizindeki çelişkili/tekrarlı dokümanların, kullanılmayan `src-tauri/vite.config.js` ve `src-tauri/index.html` kopyalarının ve `buildSrc/.kotlin` önbelleğinin temizlenmesi
+- [ ] `jsesh-rust/Cargo.toml` ve `jsesh-rust/src-tauri/Cargo.toml` sürüm/edition hizalaması
+- [ ] `jsesh-js/packages/glyphs/data/` (`glyph-index.json`, `glyphs/*.json`, `sign-info.json`, `CharisSIL-R.woff`) verilerinin temini ve `jsesh-rust/public/glyphs-data` bağlantısı
+- [ ] `jsesh-rust/src-tauri/src/App.vue` kırık handler'larının (`addHieroglyph` / `removeHieroglyph`), `configureJSesh` çağrısının ve `<jsesh-editor>` senkronizasyonunun düzeltilmesi
+- [ ] `jsesh-rust/src-tauri/src/main.rs` içindeki `DocumentState`/Undo state kopukluğunun giderilmesi
 
-## Faz 2 — Rust MdC Lexer, Parser, Literal AST ve `.gly` Belge Codec'i `[TAMAMLANDI]`
+## Faz 1 — MdC Lexer, Recursive-Descent Parser ve Literal AST `[SIRADAKİ]`
 
-- [x] `src-tauri/src/mdc/symbols.rs`: Tam `MdcSymbolCode` enum'u ve tüm token değer tipleri (`jsesh-js/packages/core/src/parser/symbols.ts` birebir portu)
-- [x] `src-tauri/src/mdc/ast.rs`: `serde` ile Java/JS fixture şemasına uyumlu tam Literal AST düğümleri (`AstDocument`, `AstTopItemList`, `AstCadrat`, `AstCartouche`, `AstInsert`, `AstStack`, `AstKerning`, `AstZone`, vb.)
-- [x] `src-tauri/src/mdc/lexer.rs`: Çift durumlu (`Initial` / `Properties`) tam MdC tarayıcı (`%zone`, `%quadrat`, `%insert`, `%stack`, `%hkern`/`%vkern`, `%tab`, `%haplography`, `%lacuna`, `^-..-^`, `?-..-?`, `{l...}`, `{{x,y,s}}`, eski/yeni kartuş, filoloji parantezleri, gölgeleme, kırmızı/siyah, alfabetik metin)
-- [x] `src-tauri/src/mdc/parser.rs`: Tüm JSesh MdC gramerini kapsayan özyinelemeli iniş (recursive-descent) parser + birim testleri
-- [x] `src-tauri/src/mdc/document.rs`: `.gly` başlık (`++JSesh_... +s`) okuyucu ve yazıcı
-- [x] `src-tauri/src/commands.rs`: `lex_mdc`, `parse_mdc`, `read_gly_document`, `write_gly_document`, `list_corpus_texts`, `read_corpus_text`, `export_svg_file` Tauri komutları
+- [ ] `jsesh-rust/src/parser/` alt modülleri (`symbols.rs`, `lexer.rs`, `ast.rs`, `parser.rs`) — `model` bağımlılığı olmadan
+- [ ] Çift durumlu (`Initial` / `Properties`) tam MdC tarayıcı (`%zone`, `%quadrat`, `%insert`, `%stack`, `%hkern`/`%vkern`, `%tab`, `%haplography`, `%lacuna`, `<-...->`, `[[...]]`, `{l...}`, `{{x,y,s}}`, `$r`/`$b`, `#...`, `+l...+s`, `**`, `..`, `!`)
+- [ ] Konum bilgili `MdcSyntaxError` ve `serde` uyumlu Literal AST düğümleri
+- [ ] `jsesh-texts/` içindeki 197 `.gly` belgesinin tamamında parse testi + `jsesh-js` parser fixture doğrulaması
 
-## Faz 3 — Rust Document Model, MdC Writer ve İşaret Veritabanı (`jsesh-glyphs`) `[TAMAMLANDI]`
+## Faz 2 — Belge Modeli Paritesi, `mdcreader`, Kanonik Writer ve `.gly` Codec'i
 
-- [x] `src-tauri/src/model/mod.rs`: `HieroglyphicText`, `TopItem`, `TopItemState`, `Cadrat` (`without_useless_sub_cadrats`), `HBox`, `Hieroglyph`, `Cartouche`, `Insert`, `Stack`, `Kerning`, `ZoneParameters`, `LineAlignment`
-- [x] `src-tauri/src/mdcreader/mod.rs`: `AstModelBuilder` (`parse_mdc_model`, `build_model`) — Literal AST → Document Model dönüşümü
-- [x] `src-tauri/src/writer/mod.rs`: `MdCModelWriter` (`to_mdc`) — Model → kanonik JSESH1 MdC serileştirici + gidiş-dönüş (round-trip) testleri
-- [x] `src-tauri/src/glyphs/mod.rs`: `GlyphIndexProvider` (`glyph-index.json`, `glyphs/*.json` tembel yükleme, `file_name_for_code`, ligature zones) ve `SignDatabase` (`sign-info.json`, Gardiner aileleri, varyantlar, klavye olasılıkları, arama)
-- [x] `src-tauri/src/commands.rs`: `build_mdc_model`, `format_mdc_canonical`, `list_sign_families`, `search_signs`, `get_glyph_shape` Tauri IPC komutları
-- [x] Orijinal tam JSesh işaret veri seti (`jseshJsExport` çıktısı): **6.963 orijinal hiyeroglif şekli** (`glyphs/*.json`), `glyph-index.json`, **6.930 işaret tanımı** (`sign-info.json`) ve `CharisSIL-R.woff` yazı tipi `jsesh-js/packages/glyphs/data/` içine aktarıldı
+- [ ] `model`: `HieroglyphicText`, `TopItem` + `TopItemState`, `Cadrat`, `HBox`, `Hieroglyph` (tüm modifier/bayrak/gramer alanları), `SubCadrat`, `Ligature`, `ComplexLigature`, `AbsoluteGroup`, `Overwrite`, `Insert`, `Stack`, `Kerning`, `Cartouche` (5 tip + varyantlar), `Philology`, `Zone` + `LayoutSettings`, `RunningAnnotation`, `Tab`/`AbsoluteTab`
+- [ ] `mdcreader`: `AstModelBuilder` (AST → Model dönüşümü, gereksiz alt kadrat sadeleştirmesi)
+- [ ] `writer`: JSESH1 uyumlu `MdCModelWriter` (`to_mdc`) ve 197 `.gly` belgesinde gidiş-dönüş (round-trip) testleri
+- [ ] `io`: `++JSesh_... +s` başlık okuyucu/yazıcı, `DocumentPreferences`, UTF-8 + MacRoman kod çözme ve gömülü işaret (`embedded-signs`) desteği
 
-## Faz 4 — Rust Layout Motoru ve Vektör/PDF/RTF Çıktı (`jsesh-render`) `[TAMAMLANDI]`
+## Faz 3 — Gerçek İşaret Veritabanı ve Glyph Sağlayıcı
 
-- [x] `src-tauri/src/render/{view.rs, path.rs, style.rs, glyphs.rs}`: `MDCView`, `Rect`, exact Bezier `path_bounds`, `JSeshStyle`, `.gly` başlık uygulayıcı ve `HieroglyphDrawer`
-- [x] `src-tauri/src/render/layout.rs`: `LineLayout`, `ColumnLayout`, `QuadratLayout`, `HBox`, `Cartouche`, `Ligature`, `ComplexLigature`, `AbsoluteGroup`, `Overwrite`, `Stack`, `Insert`, `Philology`, `Zone` (`f64` hassasiyetle)
-- [x] `src-tauri/src/render/insert/{shape_mask.rs, view_outline_extractor.rs, insertion_fitter.rs, kerner.rs}` & `kerning_packer.rs`: 64×64 piksel hassasiyetli `ShapeMask`, optik `%insert` çözücü (`InsertionFitter`), 64 bantlı Öklid profilli `Kerner` ve `KerningPacker` (`%hkern` / `%vkern`)
-- [x] `src-tauri/src/render/{svg.rs, cartouches.rs, symbols.rs, svg_writer.rs}`: Native Rust SVG üretici (`<defs>`/`<use>`, RTL aynalama, 5 kartuş/serekh/hwt/kale tipi, 14 filoloji ayracı, gri/çapraz tarama gölgeleme, `<jsesh:mdc>` metadata)
-- [x] `src-tauri/src/export/{gardiner_unicode.rs, unicode.rs, pdf.rs, png.rs, rtf.rs}`: 1.071 resmi UCD Gardiner eşlemeli Unicode 17 (UAX #57), saf Rust Vektör PDF 1.4, 4×4 supersampled RGBA PNG ve RTF 1.5 (`\pict\pngblip` + UTF-16 vekil çiftli Unicode) dışa aktarım pipeline'ları
-- [x] `src-tauri/src/commands.rs`, `tauri-bridge.ts` & `main.ts`: `layout_mdc`, `render_mdc_svg`, `export_unicode`, `export_pdf_*`, `export_png_*`, `export_rtf*` IPC komutları ve masaüstü File/Edit menü entegrasyonu
+- [ ] `jsesh-rust/src/signs.rs` içindeki hatalı sabit örnek verinin kaldırılması
+- [ ] `sign-info.json` tabanlı `SignDatabase` (~6.900 Gardiner işareti, aileler, etiketler, fonetik değerler, varyantlar, açıklamalar)
+- [ ] `FileGlyphProvider` genişletmesi: `glyph-index.json`, tembel `glyphs/*.json` yükleme + önbellek, gömülü belge işaretleri ve kullanıcı font dizini
+- [ ] Palet ve işaret arama IPC komutlarının (`search_signs`, `list_sign_families`, `get_sign_info`, `get_glyph_shape`) Rust veritabanına bağlanması
 
-## Faz 5 — Tam Masaüstü Yetenekleri ve Yerel İşletim Sistemi Entegrasyonu `[TAMAMLANDI]`
+## Faz 4 — Native Rust Layout Motoru, SVG Çizimi ve Dışa Aktarım
 
-- [x] `src-tauri/src/menu.rs`: Native OS menü çubuğu (`tauri::menu`, 8 menü `ui-design.md` uyumlu, `"jsesh-menu-command"` olay yayını) ve pencere bazlı dirty state senkronizasyonu
-- [x] Çoklu belge pencereleri (`open_new_window`, `doc-*` capability), dosya değişiklik takibi (`set_window_title_dirty`, dirty indicator) ve son açılanlar (`Open Recent`)
-- [x] `src-tauri/src/clipboard.rs`: `arboard` tabanlı yerel OS pano entegrasyonu (MdC, Unicode 17, SVG ve RGBA PNG görüntü panosu)
-- [x] `src-tauri/src/search.rs` & `/api/search-corpus`: `jseshSearch` portu — Rayon ile paralel `.gly` korpus/klasör MdC arama, kanonik Gardiner eşleştirme, varyant genişletme ve `?` joker karakterleri
-- [x] `src-tauri/src/glossary.rs` & `src-tauri/src/preferences.rs`: `jsesh.glossary` uyumlu UTF-8 `glossary.txt` sözlük yöneticisi ve JSON kullanıcı tercih kalıcılığı
+- [ ] `f64` hassasiyetli `MDCView`, `Rect`, kesin Bezier `path_bounds`, `JSeshStyle` ve `.gly` başlık uygulayıcı
+- [ ] Layout motoru (`LineLayout`, `ColumnLayout`, `QuadratLayout`, `HBox`, `Cartouche`, `Ligature`, `ComplexLigature`, `AbsoluteGroup`, `Overwrite`, `Stack`, `Philology`, `Zone`, soft line wrap, `TabLine`)
+- [ ] Optik yerleşim (`ShapeMask`, `ViewOutlineExtractor`, `InsertionFitter`, `Kerner`, `KerningPacker`)
+- [ ] Gerçek `<path>` glifleriyle native Rust SVG üreticisi (RTL aynalama, 5 kartuş tipi, filoloji ayraçları, tarama gölgeleme, `RunningAnnotation`)
+- [ ] Dışa aktarım pipeline'ı: SVG, PNG, PDF, RTF ve Unicode 17 (UAX #57); `jsesh-js` layout fixture testleriyle `1e-3` tolerans doğrulaması
 
-## Faz 6 — Paketleme, İmzalamalar ve Dağıtım `[SIRADAKİ]`
+## Faz 5 — Masaüstü Arayüz ve Editör Paritesi (`ui-design.md` Uyumlu)
 
-- [ ] macOS (`.dmg` / `.app` Universal), Windows (`.msi` / NSIS), Linux (`.deb` / `.AppImage`) Tauri bundler yapılandırması
-- [ ] Otomatik güncelleme (`tauri-plugin-updater`) ve GitHub Actions release akışı
-- [ ] `CLAUDE.md` manuel UI test kontrol listesinin her platformda doğrulanması
+- [ ] 8 menü yapısı (`File · Edit · View · Insert · Format · Group · Window · Help`), native OS menü çubuğu (`tauri::menu`), sağ tık bağlam menüsü ve `Find Command…` (`Ctrl/Cmd+Shift+K`)
+- [ ] Kompakt araç çubuğu ve birleştirilmiş diyaloglar (`Export…`, `Document Settings…`, `Document Resources…`)
+- [ ] Tam WYSIWYG editör akışı, tek kaynaklı Undo/Redo, çoklu pencere, dirty-state, son açılanlar, korpus (`jsesh-texts`) ve şablon (`jsesh-templates`) tarayıcısı
+- [ ] Yerel pano (MdC, Unicode, SVG, PNG), klasör içi MdC arama, sözlük (`glossary.txt`) ve tercih kalıcılığı
 
----
+## Faz 6 — Çapraz Platform Paketleme, CI ve Dağıtım
 
-## Yerel Makinede Rust + Tauri Çalıştırma
-
-```bash
-# 1. Bağımlılıkları kurun
-npm install
-
-# 2. (Opsiyonel) Tam ~6.500 JSesh işaret verisini Java'dan üretin
-./gradlew :jseshJsExport:exportAll
-
-# 3. Web önizleme (tarayıcı / AI Studio)
-npm run dev
-
-# 4. Native Tauri masaüstü uygulaması (Rust + Cargo kurulu makinede)
-npm run tauri:dev
-
-# 5. Rust birim testleri
-cargo test --manifest-path src-tauri/Cargo.toml
-```
+- [ ] Windows (`.msi`/NSIS), macOS (`.dmg`/Universal `.app`), Linux (`.deb`/`.AppImage`) Tauri 2 paketleme ve `.gly`/`.hie` dosya ilişkilendirmesi
+- [ ] GitHub Actions CI (`cargo test`, frontend build, 197 korpus regresyon testi)
+- [ ] `CLAUDE.md` manuel UI test kontrol listesinin tüm platformlarda doğrulanması
