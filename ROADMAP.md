@@ -23,7 +23,7 @@ Bu yol haritası, repodaki gerçek kod tabanı taramasına dayanarak JSesh'in **
 - [x] `jsesh-rust/src-tauri/src/App.vue` kırık handler'larının (`addHieroglyph` / `removeHieroglyph`), `configureJSesh` / `<jsesh-editor>` ve glyph provider altyapısının düzeltilmesi
 - [x] `jsesh-rust/src-tauri/src/main.rs` içindeki `DocumentState`/Undo state kopukluğunun giderilmesi
 
-## Faz 1 — MdC Lexer, Recursive-Descent Parser ve Literal AST `[DEVAM EDİYOR]`
+## Faz 1 — MdC Lexer, Recursive-Descent Parser ve Literal AST `[TAMAMLANDI]`
 
 - [x] `jsesh-rust/src/parser/` alt modülleri (`symbols.rs`, `lexer.rs`, `ast.rs`, `parser.rs`) — `model` bağımlılığı olmadan
 - [x] Çift durumlu (`Initial` / `Properties`) tam MdC tarayıcı (`%zone`, `%quadrat`, `%insert`, `%stack`, `%hkern`/`%vkern`, `%tab`, `%haplography`, `%lacuna`, `<-...->`, `[[...]]`, `{l...}`, `{{x,y,s}}`, `$r`/`$b`, `#...`, `+l...+s`, `**`, `..`, `!`)
@@ -35,7 +35,7 @@ Bu yol haritası, repodaki gerçek kod tabanı taramasına dayanarak JSesh'in **
 - [ ] `model`: `HieroglyphicText`, `TopItem` + `TopItemState`, `Cadrat`, `HBox`, `Hieroglyph` (tüm modifier/bayrak/gramer alanları), `SubCadrat`, `Ligature`, `ComplexLigature`, `AbsoluteGroup`, `Overwrite`, `Insert`, `Stack`, `Kerning`, `Cartouche` (5 tip + varyantlar), `Philology`, `Zone` + `LayoutSettings`, `RunningAnnotation`, `Tab`/`AbsoluteTab`
 - [ ] `mdcreader`: `AstModelBuilder` (AST → Model dönüşümü, gereksiz alt kadrat sadeleştirmesi)
 - [ ] `writer`: JSESH1 uyumlu `MdCModelWriter` (`to_mdc`) ve 197 `.gly` belgesinde gidiş-dönüş (round-trip) testleri
-- [ ] `io`: `++JSesh_... +s` başlık okuyucu/yazıcı, `DocumentPreferences`, UTF-8 + MacRoman kod çözme ve gömülü işaret (`embedded-signs`) desteği
+- [x] `io`: `++JSesh_... +s` başlık okuyucu/yazıcı, `DocumentPreferences`, UTF-8 + MacRoman kod çözme ve gömülü işaret (`embedded-signs`) desteği
 
 ## Faz 3 — Gerçek İşaret Veritabanı ve Glyph Sağlayıcı
 
@@ -64,3 +64,13 @@ Bu yol haritası, repodaki gerçek kod tabanı taramasına dayanarak JSesh'in **
 - [ ] Windows (`.msi`/NSIS), macOS (`.dmg`/Universal `.app`), Linux (`.deb`/`.AppImage`) Tauri 2 paketleme ve `.gly`/`.hie` dosya ilişkilendirmesi
 - [ ] GitHub Actions CI (`cargo test`, frontend build, 197 korpus regresyon testi)
 - [ ] `CLAUDE.md` manuel UI test kontrol listesinin tüm platformlarda doğrulanması
+
+
+## Güncel durum (Rust port, `jsesh-rust`)
+
+- Faz 0 `[TAMAMLANDI]`.
+- Faz 1 `[TAMAMLANDI]`: tam çift durumlu MdC tarayıcı, konumlu `MdcSyntaxError`, serde Literal AST, 195/197 `.gly`, `jsesh-js` parser-fixture normalize parity, `AstModelBuilder`.
+- Faz 2 `io` `[x]`. Faz 2 kalan (kısmi): tam non-flatten model (`Cadrat`/`HBox`, `TopItemState`, `SubCadrat`/`Ligature`/`Overwrite`/`Insert`/`Stack`/`Kerning`/`Philology`, `Cartouche`...), full `JSESH1`, `.gly` byte-exact round-trip, model `LayoutSettings`. Şu anki `AstModelBuilder::build` **Cadrat-only**; `AstCartouche`→`Cartouche`; `CartoucheType`/`CartouchePart`, `is_grammar`. `parse_mdc` düz (`build_flat`).
+- Faz 3 kısmi: `SignDatabase` `sign-info.json` (~6930, `load_sample_data` kaldırıldı), `FileGlyphProvider` lazy+cache+user+embedded, `embedded-signs`, IPC `search_signs`/`list_sign_families`/`get_sign_info`/`list_sign_info`/`get_glyph_shape`. `SignInfo` shape henüz tam değil.
+- Faz 5 UI kısmi: palet backend IPC + `name_en`; **UI çalıştırılmadı**.
+- Testler yeşil: `cargo test`, `cargo check` (`src-tauri`), `npm test`, `npm run build`. Git: harness otomatik commit; kullanıcı commit/push yapmaz.

@@ -267,6 +267,30 @@ pub struct Cadrat {
     /// Size of the cadrat
     #[serde(default = "default_cadrat_size")]
     pub size: f32,
+    /// `#...` shading bitmask (TOP_START=1, TOP_END=2, BOTTOM_START=4, BOTTOM_END=8). Faz 2.
+    #[serde(default)]
+    pub shading: u8,
+    /// `TopItemState`. Faz 2.
+    #[serde(default)]
+    pub state: TopItemState,
+    /// `HBox` rows (`A1*A2` / `A1*A2:G17`); Faz 2 additive, `children` kept.
+    #[serde(default)]
+    pub h_boxes: Vec<HBox>,
+}
+
+/// One horizontal row inside a `Cadrat` (`jsesh.model.HBox`). Faz 2.
+#[derive(Debug, Clone, PartialEq, Default, serde::Serialize, serde::Deserialize)]
+pub struct HBox {
+    pub elements: Vec<TopItem>,
+}
+
+/// `jsesh.model.TopItemState`. Faz 2 additive.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default, serde::Serialize, serde::Deserialize)]
+pub struct TopItemState {
+    /// `$r`/`$b`: drawn in red.
+    pub is_red: bool,
+    /// `#`/shading toggle: shaded.
+    pub is_shaded: bool,
 }
 
 fn default_cadrat_size() -> f32 {

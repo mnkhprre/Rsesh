@@ -73,6 +73,9 @@ impl AstModelBuilder {
                         id: Uuid::new_v4(),
                         children: inner,
                         size: 1.0,
+                        shading: cadrat.shading.clamp(0, 255) as u8,
+                        state: TopItemState::default(),
+                        h_boxes: ast_hboxes_to_model(cadrat),
                     }));
                 }
             } else {
@@ -188,6 +191,20 @@ fn build_zone(zone: &AstZone) -> Zone {
             line_break: TextOrientation::Horizontal,
         },
     }
+}
+
+fn ast_hboxes_to_model(cadrat: &AstCadrat) -> Vec<HBox> {
+    cadrat
+        .h_boxes
+        .iter()
+        .map(|hbox| {
+            let mut elements = Vec::new();
+            for element in &hbox.elements {
+                flatten_inner_group(&mut elements, element);
+            }
+            HBox { elements }
+        })
+        .collect()
 }
 
 fn flatten_cadrat(out: &mut Vec<TopItem>, cadrat: &AstCadrat) {
