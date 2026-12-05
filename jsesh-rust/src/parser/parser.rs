@@ -275,7 +275,7 @@ impl ParserState {
         })
     }
 
-    /// ```
+    /// ```text
     /// topitems ::= ε | topitems optSeparator topitem
     /// topitem ::= cadrat optShading | TOGGLE | STARTHIEROGLYPHS | TEXT | TEXTSUPER
     ///           | LINEEND optionList? | PAGEEND optionList? | ABSOLUTETAB | TAB optionList?
@@ -437,7 +437,7 @@ impl ParserState {
         })
     }
 
-    /// ```
+    /// ```text
     /// optionList ::= OPENBRACE options CLOSEBRACE
     /// options ::= option | options COMMA option
     /// option ::= IDENTIFIER | IDENTIFIER EQUAL IDENTIFIER | IDENTIFIER EQUAL INTEGER
@@ -503,7 +503,7 @@ impl ParserState {
         Ok(cadrat)
     }
 
-    /// ```
+    /// ```text
     /// cadrat ::= verticalStack
     ///          | CADRAT BPAR verticalStack EPAR
     ///          | CADRAT optionList BPAR verticalStack EPAR
@@ -548,7 +548,7 @@ impl ParserState {
         Ok(AstHBox { elements })
     }
 
-    /// ```
+    /// ```text
     /// horizontalListElement ::= complexLigature | innerGroup | cartouche
     /// complexLigature ::= innerGroup LIGBEFORE hieroglyph LIGAFTER innerGroup
     ///                   | innerGroup LIGBEFORE hieroglyph
@@ -591,7 +591,7 @@ impl ParserState {
         Ok(first)
     }
 
-    /// ```
+    /// ```text
     /// innerGroup ::= ligature | hieroglyph | overwrite | philology
     ///              | subgroup | absoluteGroup | insert | stack | kerning
     /// ```
@@ -680,7 +680,7 @@ impl ParserState {
 
     /// The inner groups which start with a hieroglyph, once it has been read.
     ///
-    /// ```
+    /// ```text
     /// ligature ::= hieroglyph (AMP hieroglyph)+
     /// absoluteGroup ::= hieroglyph (DOUBLEAMP hieroglyph)+
     /// overwrite ::= hieroglyph OVERWRITE hieroglyph
@@ -745,7 +745,7 @@ impl ParserState {
         Ok(AstSubCadrat { content })
     }
 
-    /// ```
+    /// ```text
     /// cartouche ::= BEGINCARTOUCHE basicitems optSeparator ENDCARTOUCHE optOptionList modifiers
     ///             | BEGINOLDCARTOUCHE basicitems optSeparator ENDCARTOUCHE optOptionList
     /// ```
@@ -796,7 +796,7 @@ impl ParserState {
         }
     }
 
-    /// ```
+    /// ```text
     /// basicitems ::= ε | basicitems optSeparator basicitem
     /// basicitem ::= cadrat optShading | TEXT | STARTHIEROGLYPHS | TOGGLE
     /// ```
@@ -842,7 +842,7 @@ impl ParserState {
 
     // ---- Signs --------------------------------------------------------------
 
-    /// ```
+    /// ```text
     /// hieroglyph ::= optGrammar HIEROGLYPH modifiers optPos optWordEnd
     /// optPos ::= ε | DOUBLELEFTCURLY INTEGER COMMA INTEGER COMMA INTEGER DOUBLERIGHTCURLY
     /// optWordEnd ::= ε | WORDEND | SENTENCEEND

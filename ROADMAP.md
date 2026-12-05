@@ -26,9 +26,9 @@ Bu yol haritası, repodaki gerçek kod tabanı taramasına dayanarak JSesh'in **
 ## Faz 1 — MdC Lexer, Recursive-Descent Parser ve Literal AST `[DEVAM EDİYOR]`
 
 - [x] `jsesh-rust/src/parser/` alt modülleri (`symbols.rs`, `lexer.rs`, `ast.rs`, `parser.rs`) — `model` bağımlılığı olmadan
-- [ ] Çift durumlu (`Initial` / `Properties`) tam MdC tarayıcı (`%zone`, `%quadrat`, `%insert`, `%stack`, `%hkern`/`%vkern`, `%tab`, `%haplography`, `%lacuna`, `<-...->`, `[[...]]`, `{l...}`, `{{x,y,s}}`, `$r`/`$b`, `#...`, `+l...+s`, `**`, `..`, `!`)
-- [ ] Konum bilgili `MdcSyntaxError` ve `serde` uyumlu Literal AST düğümleri
-- [ ] `jsesh-texts/` içindeki 197 `.gly` belgesinin tamamında parse testi + `jsesh-js` parser fixture doğrulaması
+- [x] Çift durumlu (`Initial` / `Properties`) tam MdC tarayıcı (`%zone`, `%quadrat`, `%insert`, `%stack`, `%hkern`/`%vkern`, `%tab`, `%haplography`, `%lacuna`, `<-...->`, `[[...]]`, `{l...}`, `{{x,y,s}}`, `$r`/`$b`, `#...`, `+l...+s`, `**`, `..`, `!`)
+- [x] Konum bilgili `MdcSyntaxError` ve `serde` uyumlu Literal AST düğümleri
+- [x] `jsesh-texts/` içindeki 197 `.gly` belgesinin tamamında parse testi + `jsesh-js` parser fixture doğrulaması
 
 ## Faz 2 — Belge Modeli Paritesi, `mdcreader`, Kanonik Writer ve `.gly` Codec'i
 

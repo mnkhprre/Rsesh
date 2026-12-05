@@ -32,12 +32,15 @@ pub enum MdcSymbolCode {
     LineEnd,
     AbsoluteTab,
     Tab,
+    #[serde(rename = "HRULE")]
     HRule,
     Zone,
     Quadrat,
     Insert,
     Stack,
+    #[serde(rename = "HKERN")]
     HKern,
+    #[serde(rename = "VKERN")]
     VKern,
     /// `%haplography`, or the legacy `^-..-^` (the value is then its size).
     Haplography,
