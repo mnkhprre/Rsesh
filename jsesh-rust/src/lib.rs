@@ -15,6 +15,7 @@ pub mod api;
 pub mod writer;
 pub mod render;
 pub mod glyphs;
+pub mod io;
 
 pub use model::*;
 pub use undo::*;
@@ -24,3 +25,4 @@ pub use api::*;
 pub use writer::*;
 pub use render::*;
 pub use glyphs::*;
+pub use io::*;

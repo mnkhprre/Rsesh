@@ -120,6 +120,14 @@ impl GlyphProvider for FileGlyphProvider {
     fn codes(&self) -> Vec<String> {
         self.index.codes()
     }
+    fn size(&self, code: &str) -> Option<(f32, f32)> {
+        let canonical = self.index.canonical_code(code);
+        let entry = self.index.glyphs.get(&canonical)?;
+        let arr = entry.as_array()?;
+        let w = arr.first()?.as_f64()? as f32;
+        let h = arr.get(1)?.as_f64()? as f32;
+        Some((w, h))
+    }
 }
 
 /// Load a `glyph-index.json` file.
