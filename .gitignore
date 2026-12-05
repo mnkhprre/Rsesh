@@ -1,57 +1,65 @@
-.classpath
-.settings
-.project
-nb-configuration.xml
-.vscode
-*.iml
-.idea
-.sts4-cache
-target
-nbactions.xml
-.sdkmanrc
-.DS_Store
-TEMPTEXT.md
-build
-bin
-.DS_Store
-HELP.md
-.gradle
+### Rust & Tauri ###
+target/
+src-tauri/target/
+src-tauri/gen/
+**/*.rs.bk
+
+### Node & Vite ###
+node_modules/
+tauri-app/dist/
+dist/
+*.tsbuildinfo
+.env
+.env.local
+.env.*.local
+
+### Generated JSesh Glyph Assets ###
+jsesh-js/packages/glyphs/data/
+jsesh-js/packages/glyphs/data-authentic/
+
+### Java & Gradle ###
+.gradle/
 build/
+buildSrc/.gradle/
+buildSrc/build/
 bin/
+out/
 !gradle/wrapper/gradle-wrapper.jar
 !**/src/main/**
 !**/src/test/**
+
+### IDEs & OS ###
+.DS_Store
+.vscode/
+.idea/
+*.iml
+*.iws
+*.ipr
+.classpath
+.project
+.settings/
+.factorypath
+.apt_generated
+.springBeans
+.sts4-cache
+nb-configuration.xml
+nbactions.xml
+/nbproject/private/
+/nbbuild/
+/nbdist/
+/.nb-gradle/
+.sdkmanrc
+
+### Local / Scratch ###
+.aistudio/
+public/assets/aistudio/
+debug.keystore
+debug.keystore.base64
+TEMPTEXT.md
+HELP.md
 /*.zip
 /*.html
 /*.test
 temp/
 *.nogit.*
-
-### STS ###
-.apt_generated
-.classpath
-.factorypath
-.project
-.settings
-.springBeans
-.sts4-cache
-
-### IntelliJ IDEA ###
-.idea
-*.iws
-*.iml
-*.ipr
-out/
-
-### NetBeans ###
-/nbproject/private/
-/nbbuild/
-/dist/
-/nbdist/
-/.nb-gradle/
-
-### VS Code ###
-.vscode/
-
-.DS_Store
-
+*.gly

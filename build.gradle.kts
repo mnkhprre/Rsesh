@@ -16,6 +16,18 @@ tasks.named("clean") {
     })
 }
 
+tasks.register<Exec>("assembleDebug") {
+    group = "build"
+    description = "Verify TypeScript types and build the JSesh Tauri/Vite web frontend"
+    commandLine("sh", "-c", "npm run lint && npm run build")
+}
+
+tasks.register<Exec>("lint") {
+    group = "verification"
+    description = "Run TypeScript type checking for the JSesh Tauri/Vite web frontend"
+    commandLine("sh", "-c", "npm run lint")
+}
+
 tasks.register<Sync>("syncGlyphs") {
     group = "maintenance"
     description = "Copy glyphs from the JSesh fonts to the JSesh resources"

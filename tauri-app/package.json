@@ -1,0 +1,13 @@
+{
+  "name": "jsesh-tauri-frontend",
+  "version": "0.4.0",
+  "private": true,
+  "type": "module",
+  "dependencies": {
+    "@jsesh/core": "0.4.0",
+    "@jsesh/editor": "0.4.0",
+    "@jsesh/elements": "0.4.0",
+    "@jsesh/glyphs": "0.4.0",
+    "@jsesh/palette": "0.4.0"
+  }
+}

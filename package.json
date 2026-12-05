@@ -1,0 +1,25 @@
+{
+  "name": "jsesh-tauri",
+  "version": "0.5.0",
+  "private": true,
+  "description": "JSesh hieroglyphic editor ported to Rust + Tauri with the JSesh TypeScript core.",
+  "type": "module",
+  "workspaces": [
+    "jsesh-js/packages/*",
+    "tauri-app"
+  ],
+  "scripts": {
+    "dev": "vite --config tauri-app/vite.config.ts --host 0.0.0.0 --port 3000",
+    "build": "vite build --config tauri-app/vite.config.ts",
+    "preview": "vite preview --config tauri-app/vite.config.ts --host 0.0.0.0 --port 3000",
+    "lint": "tsc --noEmit -p tauri-app/tsconfig.json",
+    "tauri:dev": "tauri dev",
+    "tauri:build": "tauri build",
+    "rust:check": "cargo check --manifest-path src-tauri/Cargo.toml",
+    "rust:test": "cargo test --manifest-path src-tauri/Cargo.toml"
+  },
+  "devDependencies": {
+    "typescript": "^5.9.3",
+    "vite": "^6.2.0"
+  }
+}
