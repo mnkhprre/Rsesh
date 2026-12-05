@@ -25,7 +25,31 @@ use crate::parser::symbols::SignSubType;
 pub fn parse_mdc(mdc: &str) -> ModelResult<HieroglyphicText> {
     let body = strip_jsesh_header(mdc);
     let ast = parse_document(body).map_err(|e| ModelError::ParserError(e.to_string()))?;
-    Ok(build_text(&ast.top_items))
+    Ok(AstModelBuilder::new().build(&ast))
+}
+
+/// AST -> document model bridge (`jsesh.mdcreader.AstModelBuilder`).
+///
+/// Bounded scope: the current model is coarse, so nested AST groups are
+/// flattened; see [`crate::mdcreader`] docs. `is_grammar`, `sub_type`,
+/// modifiers, `scale`, `x`/`y`, structural items are preserved.
+#[derive(Debug, Default, Clone, Copy)]
+pub struct AstModelBuilder;
+
+impl AstModelBuilder {
+    pub fn new() -> Self {
+        AstModelBuilder
+    }
+
+    /// Build a [`HieroglyphicText`] from a literal [`AstDocument`].
+    pub fn build(&self, ast: &AstDocument) -> HieroglyphicText {
+        self.build_top_items(&ast.top_items)
+    }
+
+    /// Build a [`HieroglyphicText`] from an [`AstTopItemList`].
+    pub fn build_top_items(&self, list: &AstTopItemList) -> HieroglyphicText {
+        build_text(list)
+    }
 }
 
 /// Strip a leading JSesh header (`++JSesh_xxx value +s` lines) from a `.gly`
@@ -195,6 +219,7 @@ fn to_model_hieroglyph(h: &AstHieroglyph) -> Hieroglyph {
         orientation: TextOrientation::Horizontal,
         size: h.scale as f32 / 100.0,
         in_ligature: false,
+        is_grammar: h.is_grammar,
         position: HieroglyphPosition::Absolute {
             x: h.x as f32,
             y: h.y as f32,

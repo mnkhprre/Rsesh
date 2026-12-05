@@ -71,6 +71,9 @@ fn write_top_item(parts: &mut Vec<String>, item: &TopItem) {
 
 fn hieroglyph_mdc(h: &Hieroglyph) -> String {
     let mut out = String::new();
+    if h.is_grammar {
+        out.push('=');
+    }
     out.push_str(&h.sign_code.code);
     for m in &h.modifiers {
         out.push('\\');

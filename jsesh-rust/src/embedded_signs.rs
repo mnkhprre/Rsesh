@@ -1,0 +1,161 @@
+//! Embedded signs stored in a document's JSesh header.
+//!
+//! Port of `jsesh-js/packages/core/src/document/embedded-signs.ts`
+//! (`jsesh.document.embeddedsigns.EmbeddedSignList` +
+//! `jsesh.io.document.EmbeddedSignsHeaderCodec`).
+//!
+//! Each sign is a header property
+//! `JSesh_embedded_sign_signN <variantOf|-> v0 <base64(description)|-> <svg> <rendering>`
+//! where `v0` is the storage format version; `JSesh_max_embedded_sign_id` is
+//! the highest number ever used. `svg` and `rendering` are base64-encoded,
+//! not compressed; `rendering` decodes to `EmbeddedSignRendering` JSON.
+//!
+//! Bounded scope: read/write the header; not yet wired into the sign database.
+
+use serde::{Deserialize, Serialize};
+
+const CODE_PREFIX: &str = "sign";
+const MAX_ID: &str = "JSesh_max_embedded_sign_id";
+const SIGN_PREFIX: &str = "JSesh_embedded_sign_";
+const NONE: &str = "-";
+/// The version of the storage format of a sign; a sign in another version is skipped.
+pub const EMBEDDED_SIGN_FORMAT_VERSION: &str = "v0";
+
+/// One embedded sign.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct EmbeddedSign {
+    /// `sign1`, `sign2`...
+    pub code: String,
+    /// The Gardiner code the sign is a variant of, if any.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub variant_of: Option<String>,
+    /// A description, possibly empty.
+    pub description: String,
+    /// The user's SVG file, base64-encoded, as in the header.
+    pub svg: String,
+    /// The drawing as JSesh reads it (`EmbeddedSignRendering` JSON, base64).
+    pub rendering: String,
+}
+
+/// The embedded signs of a document.
+#[derive(Debug, Clone, PartialEq, Eq, Default, Serialize, Deserialize)]
+pub struct EmbeddedSigns {
+    /// The highest number ever given to a sign (numbers are not reused).
+    pub max_id: u32,
+    /// The signs, by increasing number.
+    pub signs: Vec<EmbeddedSign>,
+}
+
+/// The drawing of an embedded sign (`EmbeddedSignRendering`).
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct EmbeddedSignRendering {
+    pub w: f64,
+    pub h: f64,
+    pub d: String,
+    /// x, y, width, height and gravity (`s/c/e` then `t/c/b`), as in `@jsesh/glyphs`.
+    pub zones: Vec<Option<(f64, f64, f64, f64, String)>>,
+}
+
+/// The number of an embedded sign code (`12` for `sign12`), if it is one.
+pub fn embedded_sign_id(code: &str) -> Option<u32> {
+    let num = code.strip_prefix(CODE_PREFIX)?;
+    // `[1-9][0-9]{0,8}`
+    if num.is_empty() || num.len() > 9 || !num.bytes().all(|b| b.is_ascii_digit()) {
+        return None;
+    }
+    if num.starts_with('0') {
+        return None;
+    }
+    num.parse::<u32>().ok()
+}
+
+/// Is `code` of the form `sign<n>`?
+pub fn is_embedded_sign_code(code: &str) -> bool {
+    embedded_sign_id(code).is_some()
+}
+
+fn map_get<'a>(map: &'a [(String, String)], key: &str) -> Option<&'a str> {
+    map.iter().find(|(k, _)| k == key).map(|(_, v)| v.as_str())
+}
+
+/// Reads embedded signs from header properties. Malformed signs and signs in an
+/// unknown format version are skipped. Encoded data is not checked.
+pub fn embedded_signs_from_map(properties: &[(String, String)]) -> EmbeddedSigns {
+    let mut by_id: Vec<(u32, EmbeddedSign)> = Vec::new();
+    let mut max_id = 0u32;
+    for (key, value) in properties {
+        if !key.starts_with(SIGN_PREFIX) {
+            continue;
+        }
+        let code = key[SIGN_PREFIX.len()..].to_string();
+        let Some(id) = embedded_sign_id(&code) else { continue };
+        let parts: Vec<&str> = value.trim().split_whitespace().collect();
+        let malformed = parts.len() != 5 || parts[1] != EMBEDDED_SIGN_FORMAT_VERSION;
+        if malformed {
+            continue; // (reference warns; we skip silently)
+        }
+        let description = if parts[2] == NONE {
+            String::new()
+        } else {
+            crate::base64::decode_to_string(parts[2]).unwrap_or_default()
+        };
+        let sign = EmbeddedSign {
+            code,
+            variant_of: if parts[0] == NONE { None } else { Some(parts[0].to_string()) },
+            description,
+            svg: parts[3].to_string(),
+            rendering: parts[4].to_string(),
+        };
+        by_id.push((id, sign));
+        max_id = max_id.max(id);
+    }
+    let declared = map_get(properties, MAX_ID)
+        .and_then(|s| s.trim().parse::<u32>().ok())
+        .unwrap_or(0);
+    max_id = max_id.max(declared);
+    by_id.sort_by_key(|(id, _)| *id);
+    EmbeddedSigns {
+        max_id,
+        signs: by_id.into_iter().map(|(_, s)| s).collect(),
+    }
+}
+
+/// The header properties of embedded signs (empty if there has never been one).
+pub fn embedded_signs_to_map(signs: &EmbeddedSigns) -> Vec<(String, String)> {
+    let mut result: Vec<(String, String)> = Vec::new();
+    if signs.max_id > 0 {
+        result.push((MAX_ID.to_string(), signs.max_id.to_string()));
+    }
+    for s in &signs.signs {
+        let description = if s.description.is_empty() {
+            NONE.to_string()
+        } else {
+            crate::base64::encode(s.description.as_bytes())
+        };
+        let variant_of = s.variant_of.clone().unwrap_or_else(|| NONE.to_string());
+        result.push((
+            format!("{SIGN_PREFIX}{}", s.code),
+            format!(
+                "{variant_of} {EMBEDDED_SIGN_FORMAT_VERSION} {description} {} {}",
+                s.svg, s.rendering
+            ),
+        ));
+    }
+    result
+}
+
+/// The code the next sign added to `signs` would get.
+pub fn next_embedded_sign_code(signs: &EmbeddedSigns) -> String {
+    format!("{CODE_PREFIX}{}", signs.max_id + 1)
+}
+
+/// The user's SVG file of a sign, byte for byte.
+pub fn embedded_sign_svg(sign: &EmbeddedSign) -> Vec<u8> {
+    crate::base64::decode(&sign.svg).unwrap_or_default()
+}
+
+/// The drawing of a sign, as JSesh reads it.
+pub fn embedded_sign_rendering(sign: &EmbeddedSign) -> Option<EmbeddedSignRendering> {
+    let json = crate::base64::decode_to_string(&sign.rendering)?;
+    serde_json::from_str(&json).ok()
+}

@@ -12,6 +12,7 @@ fn renders_cartouche_frame() {
         orientation: TextOrientation::Horizontal,
         size: 1.0,
         in_ligature: false,
+        is_grammar: false,
         position: HieroglyphPosition::Absolute { x: 0.0, y: 0.0 },
         modifiers: vec![],
     };

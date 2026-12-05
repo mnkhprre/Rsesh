@@ -20,6 +20,8 @@ pub mod glyphs;
 pub mod io;
 pub mod layout_settings;
 pub mod document_preferences;
+pub mod base64;
+pub mod embedded_signs;
 
 pub use model::*;
 pub use undo::*;

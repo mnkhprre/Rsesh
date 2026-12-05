@@ -149,6 +149,9 @@ pub struct Hieroglyph {
     pub size: f32,
     /// Whether the glyph is part of a ligature
     pub in_ligature: bool,
+    /// `=` in MdC: a grammatical (philological) sign.
+    #[serde(default)]
+    pub is_grammar: bool,
     /// Position in the document
     pub position: HieroglyphPosition,
     /// Modifiers (rotation, shading, etc.) - Phase 1 expansion.
