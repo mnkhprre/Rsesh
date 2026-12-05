@@ -7,30 +7,34 @@ use crate::model::*;
 /// Record of a document change for undo/redo functionality.
 #[derive(Debug, Clone)]
 pub enum ChangeRecord {
-    /// A hierarch glyph was added to the document
+    /// A hieroglyph was added to the document
     AddElement {
-        /// The hierarch glyph that was added
+        /// The hieroglyph that was added
         hierarchoglyph: Hieroglyph,
         /// Position where it was inserted
         position: usize,
     },
 
-    /// A hierarch glyph was removed from the document
+    /// A top-level item was removed from the document
     RemoveElement {
-        /// The ID of the hierarch glyph that was removed
-        element_id: uuid::Uuid,
+        /// The complete removed item (so it can be restored)
+        element: TopItem,
         /// Position from which it was removed
         position: usize,
     },
 
-    /// A hierarch glyph's properties were modified
+    /// A hieroglyph's properties were modified
     ModifyElement {
-        /// The ID of the hierarch glyph that was modified
+        /// The ID of the hieroglyph that was modified
         element_id: uuid::Uuid,
         /// The previous orientation
         old_orientation: TextOrientation,
         /// The previous size
         old_size: f32,
+        /// The new orientation
+        new_orientation: TextOrientation,
+        /// The new size
+        new_size: f32,
     },
 
     /// A top-level item was reordered
@@ -49,7 +53,7 @@ pub enum ChangeRecord {
 pub struct ChangeObserver {
     /// Recorded changes for undo
     changes: std::collections::VecDeque<ChangeRecord>,
-    /// Current position in the change history
+    /// Current position in the change history (number of applied changes)
     history_pos: usize,
     /// Maximum number of changes to keep in history
     max_history: usize,
@@ -68,55 +72,61 @@ impl ChangeObserver {
         }
     }
 
-    /// Record an addition of a hierarch glyph.
+    /// Record an addition of a hieroglyph.
     pub fn record_add(&mut self, hierarchoglyph: Hieroglyph, position: usize) {
-        if self.changes.len() >= self.max_history {
-            // Remove oldest change if at capacity
-            self.changes.pop_front();
-            self.history_pos = self.history_pos.saturating_sub(1);
-        }
-        self.changes.push_back(ChangeRecord::AddElement {
+        self.push_change(ChangeRecord::AddElement {
             hierarchoglyph,
             position,
         });
     }
 
-    /// Record a removal of a hierarch glyph.
-    pub fn record_remove(&mut self, element_id: uuid::Uuid, position: usize) {
-        if self.changes.len() >= self.max_history {
-            self.changes.pop_front();
-            self.history_pos = self.history_pos.saturating_sub(1);
-        }
-        self.changes.push_back(ChangeRecord::RemoveElement {
-            element_id,
-            position,
-        });
+    /// Record a removal of a top-level item.
+    ///
+    /// The complete removed `TopItem` must be provided so undo can restore it.
+    pub fn record_remove(&mut self, element: TopItem, position: usize) {
+        self.push_change(ChangeRecord::RemoveElement { element, position });
     }
 
-    /// Record a modification of a hierarch glyph's properties.
-    pub fn record_modify(&mut self, element_id: uuid::Uuid, old_orientation: TextOrientation, old_size: f32) {
-        if self.changes.len() >= self.max_history {
-            self.changes.pop_front();
-            self.history_pos = self.history_pos.saturating_sub(1);
-        }
-        self.changes.push_back(ChangeRecord::ModifyElement {
+    /// Record a modification of a hieroglyph's properties (orientation/size).
+    pub fn record_modify(
+        &mut self,
+        element_id: uuid::Uuid,
+        old_orientation: TextOrientation,
+        old_size: f32,
+        new_orientation: TextOrientation,
+        new_size: f32,
+    ) {
+        self.push_change(ChangeRecord::ModifyElement {
             element_id,
             old_orientation,
             old_size,
+            new_orientation,
+            new_size,
         });
     }
 
-    /// Record a reordering of a hierarch glyph.
+    /// Record a reordering of a top-level item.
     pub fn record_reorder(&mut self, element_id: uuid::Uuid, old_position: usize, new_position: usize) {
-        if self.changes.len() >= self.max_history {
-            self.changes.pop_front();
-            self.history_pos = self.history_pos.saturating_sub(1);
-        }
-        self.changes.push_back(ChangeRecord::ReorderElement {
+        self.push_change(ChangeRecord::ReorderElement {
             element_id,
             old_position,
             new_position,
         });
+    }
+
+    /// Push a change, discarding any redo tail and enforcing `max_history`.
+    fn push_change(&mut self, change: ChangeRecord) {
+        if self.max_history == 0 {
+            return;
+        }
+        // A new change invalidates the redo tail.
+        self.changes.truncate(self.history_pos);
+        // Remove oldest change if at capacity.
+        if self.changes.len() >= self.max_history {
+            self.changes.pop_front();
+        }
+        self.changes.push_back(change);
+        self.history_pos = self.changes.len();
     }
 
     /// Get the recorded changes.
@@ -124,7 +134,7 @@ impl ChangeObserver {
         &self.changes
     }
 
-    /// Get the current history position.
+    /// Get the current history position (number of applied changes).
     pub fn history_position(&self) -> usize {
         self.history_pos
     }
@@ -217,8 +227,9 @@ impl DocumentOperations for DocumentState {
 
 /// Undo the last change in the document.
 ///
-/// Reverts the most recent document modification by reversing the
-/// last ChangeRecord in the history.
+/// Reverts the most recent document modification by applying the inverse of
+/// the change at `history_pos - 1`, then moves the history position back.
+/// Undo does NOT record new changes; it only shifts `history_pos`.
 ///
 /// # Arguments
 /// * `text` - The document to undo changes in
@@ -231,63 +242,25 @@ pub fn undo_change(text: &mut HieroglyphicText, observer: &mut ChangeObserver) -
         return Err(ModelError::ObserverNotFound);
     }
 
-    // Get the last change
-    let changes = observer.changes();
-    let last_change = changes
+    let change = observer
+        .changes()
         .get(observer.history_position() - 1)
         .cloned()
-        .ok_or_else(|| ModelError::ObserverNotFound)?;
+        .ok_or(ModelError::ObserverNotFound)?;
 
-    // Reverse the change
-    match last_change {
-        ChangeRecord::AddElement { hierarchoglyph, position } => {
-            // Remove the element that was added
-            text.top_items.remove(position);
-            observer.record_remove(hierarchoglyph.id, position);
-        }
-        ChangeRecord::RemoveElement { element_id, position } => {
-            // Re-add the element that was removed
-            // We need the hierarchoglyph data - for now, create a placeholder
-            let placeholder = Hieroglyph {
-                id: element_id,
-                sign_code: ManuelDeCodage::parse("A1")?,
-                sub_type: HieroglyphSubType::Regular,
-                orientation: TextOrientation::Horizontal,
-                size: 1.0,
-                in_ligature: false,
-                position: HieroglyphPosition::Absolute { x: 0.0, y: 0.0 },
-                modifiers: Vec::new(),
-            };
-            text.top_items.insert(position, TopItem::Hieroglyph(placeholder.clone()));
-            observer.record_add(placeholder, position);
-        }
-        ChangeRecord::ModifyElement { element_id, old_orientation, old_size } => {
-            // Restore previous orientation and size using element_id
-            for item in &mut text.top_items {
-                if let TopItem::Hieroglyph(hieroglyph) = item {
-                    if hieroglyph.id == element_id {
-                        hieroglyph.orientation = old_orientation;
-                        hieroglyph.size = old_size;
-                        break;
-                    }
-                }
-            }
-        }
-        ChangeRecord::ReorderElement { .. } => {
-            // Reorder the element back to its original position
-            // Implementation depends on the specific reorder operation
-        }
-    }
+    apply_inverse(text, &change)?;
 
-    // Update history position
-    observer.history_pos -= 1;
+    // Move history position back (do not record inverse changes).
+    // `history_pos` is private; we adjust via length bookkeeping.
+    observer.shift_history_pos(-1);
 
     Ok(())
 }
 
 /// Redo the undone change in the document.
 ///
-/// Re-applies the most recently undone change.
+/// Re-applies the change at `history_pos`, then moves the history position
+/// forward. Redo does NOT record new changes; it only shifts `history_pos`.
 ///
 /// # Arguments
 /// * `text` - The document to redo changes in
@@ -300,33 +273,99 @@ pub fn redo_change(text: &mut HieroglyphicText, observer: &mut ChangeObserver) -
         return Err(ModelError::ObserverNotFound);
     }
 
-    // Get the change to redo
-    let changes = observer.changes();
-    let next_change = changes
-        .get(observer.history_pos)
+    let change = observer
+        .changes()
+        .get(observer.history_position())
         .cloned()
-        .ok_or_else(|| ModelError::ObserverNotFound)?;
+        .ok_or(ModelError::ObserverNotFound)?;
 
-    // Apply the change
-    match next_change {
-        ChangeRecord::AddElement { hierarchoglyph, position } => {
-            text.top_items.insert(position, TopItem::Hieroglyph(hierarchoglyph.clone()));
-            observer.history_pos += 1;
-        }
-        ChangeRecord::RemoveElement { element_id: _, position } => {
-            text.top_items.remove(position);
-            observer.history_pos += 1;
-        }
-        ChangeRecord::ModifyElement { .. } => {
-            // Restore modified properties
-            observer.history_pos += 1;
-        }
-        ChangeRecord::ReorderElement { .. } => {
-            // Re-apply the reorder operation
-            observer.history_pos += 1;
-        }
-    }
+    apply_change(text, &change)?;
+
+    observer.shift_history_pos(1);
 
     Ok(())
 }
 
+/// Apply a change forward.
+fn apply_change(text: &mut HieroglyphicText, change: &ChangeRecord) -> ModelResult<()> {
+    match change {
+        ChangeRecord::AddElement { hierarchoglyph, position } => {
+            let pos = (*position).min(text.top_items.len());
+            text.top_items.insert(pos, TopItem::Hieroglyph(hierarchoglyph.clone()));
+        }
+        ChangeRecord::RemoveElement { element: _, position } => {
+            if *position >= text.top_items.len() {
+                return Err(ModelError::ObserverNotFound);
+            }
+            text.top_items.remove(*position);
+        }
+        ChangeRecord::ModifyElement { element_id, new_orientation, new_size, .. } => {
+            let h = find_hieroglyph_mut(text, *element_id)?;
+            h.orientation = *new_orientation;
+            h.size = *new_size;
+        }
+        ChangeRecord::ReorderElement { old_position, new_position, .. } => {
+            move_item(text, *old_position, *new_position)?;
+        }
+    }
+    Ok(())
+}
+
+/// Apply the inverse of a change (undo).
+fn apply_inverse(text: &mut HieroglyphicText, change: &ChangeRecord) -> ModelResult<()> {
+    match change {
+        ChangeRecord::AddElement { position, .. } => {
+            if *position >= text.top_items.len() {
+                return Err(ModelError::ObserverNotFound);
+            }
+            text.top_items.remove(*position);
+        }
+        ChangeRecord::RemoveElement { element, position } => {
+            let pos = (*position).min(text.top_items.len());
+            text.top_items.insert(pos, element.clone());
+        }
+        ChangeRecord::ModifyElement { element_id, old_orientation, old_size, .. } => {
+            let h = find_hieroglyph_mut(text, *element_id)?;
+            h.orientation = *old_orientation;
+            h.size = *old_size;
+        }
+        ChangeRecord::ReorderElement { old_position, new_position, .. } => {
+            // Reverse: move back from new_position to old_position
+            move_item(text, *new_position, *old_position)?;
+        }
+    }
+    Ok(())
+}
+
+fn find_hieroglyph_mut(text: &mut HieroglyphicText, id: uuid::Uuid) -> ModelResult<&mut Hieroglyph> {
+    for item in &mut text.top_items {
+        if let TopItem::Hieroglyph(h) = item {
+            if h.id == id {
+                return Ok(h);
+            }
+        }
+    }
+    Err(ModelError::ObserverNotFound)
+}
+
+fn move_item(text: &mut HieroglyphicText, from: usize, to: usize) -> ModelResult<()> {
+    let len = text.top_items.len();
+    if from >= len || to >= len {
+        return Err(ModelError::ObserverNotFound);
+    }
+    if from == to {
+        return Ok(());
+    }
+    let item = text.top_items.remove(from);
+    text.top_items.insert(to, item);
+    Ok(())
+}
+
+impl ChangeObserver {
+    /// Shift history position by a signed delta, clamped to valid range.
+    fn shift_history_pos(&mut self, delta: isize) {
+        let len = self.changes.len() as isize;
+        let new_pos = (self.history_pos as isize + delta).clamp(0, len);
+        self.history_pos = new_pos as usize;
+    }
+}

@@ -98,7 +98,7 @@ impl ManuelDeCodage {
 }
 
 /// Text orientation for the document.
-#[derive(Debug, Clone, PartialEq, serde::Serialize, serde::Deserialize)]
+#[derive(Debug, Clone, Copy, PartialEq, serde::Serialize, serde::Deserialize)]
 pub enum TextOrientation {
     Horizontal,
     Vertical,

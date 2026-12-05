@@ -27,6 +27,7 @@ fn change_observer_records_add() {
     };
     obs.record_add(h, 0);
     assert!(!obs.changes().is_empty());
+    assert!(obs.can_undo());
 }
 
 

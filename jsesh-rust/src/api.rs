@@ -1,7 +1,6 @@
 use crate::model::*;
 use crate::undo::*;
 use crate::signs::*;
-use uuid::Uuid;
 
 // ============================================================
 // Convenience Functions
@@ -76,16 +75,11 @@ pub fn add_hieroglyph_with_undo(
     code: &str,
 ) -> ModelResult<()> {
     let mut text = state.document_mut().to_owned();
-    let _result = add_hieroglyph_to_document(&mut text, code)?;
-    // Record the change for undo
-    if let Some(hieroglyph) = text.top_items.first().and_then(|item| {
-        if let TopItem::Hieroglyph(h) = item {
-            Some(h.clone())
-        } else {
-            None
-        }
-    }) {
-        state.observer_mut().record_add(hieroglyph, 0);
+    add_hieroglyph_to_document(&mut text, code)?;
+    // The added hieroglyph is pushed at the end; record it at that position.
+    let position = text.top_items.len().saturating_sub(1);
+    if let Some(TopItem::Hieroglyph(hieroglyph)) = text.top_items.last() {
+        state.observer_mut().record_add(hieroglyph.clone(), position);
     }
     state.document_mut().replace_with(&text);
     Ok(())
@@ -97,10 +91,14 @@ pub fn remove_hieroglyph_with_undo(
     id: &uuid::Uuid,
 ) -> ModelResult<()> {
     let mut text = state.document_mut().to_owned();
-    let _result = remove_hieroglyph_by_id(&mut text, id)?;
-    // Record the change for undo
-    let id_to_remove = *id;
-    state.observer_mut().record_remove(id_to_remove, 0);
+    // Find position, remove it, and record the complete removed item for restore.
+    let position = text
+        .top_items
+        .iter()
+        .position(|item| matches!(item, TopItem::Hieroglyph(h) if h.id == *id))
+        .ok_or(ModelError::ObserverNotFound)?;
+    let removed = text.top_items.remove(position);
+    state.observer_mut().record_remove(removed, position);
     state.document_mut().replace_with(&text);
     Ok(())
 }
