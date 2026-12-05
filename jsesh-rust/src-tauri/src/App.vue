@@ -290,9 +290,8 @@ const getSignInfo = async () => {
 
 const addSignToDocument = async (code) => {
   try {
-    if (!currentDocument.value) { currentDocument.value = JSON.parse(await invoke('create_empty_document_command', {})) }
     pushUndoState()
-    const r = await invoke('add_hieroglyph_command', { modelJson: JSON.stringify(currentDocument.value), code })
+    const r = await invoke('add_hieroglyph_command', { code })
     currentDocument.value = JSON.parse(r)
     jsonOutput.value = JSON.stringify(currentDocument.value, null, 2)
     svgOutput.value = ''
@@ -301,6 +300,10 @@ const addSignToDocument = async (code) => {
   } catch (e) { parseResult.value = 'Error adding sign: ' + (e.message || e) }
 }
 
+// Template entry point for the Insert menu ("Insert sign") / palette Insert button
+const addHieroglyph = async (code = signCode.value) => { await addSignToDocument(code) }
+const removeHieroglyph = async () => { await removeLastHieroglyph() }
+
 const removeLastHieroglyph = async () => {
   if (!currentDocument.value?.top_items?.length) { parseResult.value = 'No items to remove'; return }
   try {
@@ -308,7 +311,7 @@ const removeLastHieroglyph = async () => {
     const items = currentDocument.value.top_items
     const last = [...items].reverse().find(i => i.Hieroglyph)
     if (last?.Hieroglyph) {
-      const r = await invoke('remove_hieroglyph_command', { modelJson: JSON.stringify(currentDocument.value), id: last.Hieroglyph.id })
+      const r = await invoke('remove_hieroglyph_command', { id: last.Hieroglyph.id })
       currentDocument.value = JSON.parse(r)
       jsonOutput.value = JSON.stringify(currentDocument.value, null, 2)
       svgOutput.value = ''

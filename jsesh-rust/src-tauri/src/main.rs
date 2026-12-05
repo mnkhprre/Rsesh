@@ -3,9 +3,7 @@
 use uuid::Uuid;
 
 // Import from the main jsesh-rust crate
-use jsesh_rust::{
-    parse_mdc, add_hieroglyph_to_document, remove_hieroglyph_by_id,
-};
+use jsesh_rust::parse_mdc;
 
 // ============================================================
 // Tauri Commands - Rust backend API
@@ -58,22 +56,27 @@ fn create_empty_document_command() -> Result<String, String> {
 
 /// Add a hieroglyph to the document.
 ///
+/// Routes through the managed [`jsesh_rust::DocumentState`] and records the
+/// change in its [`jsesh_rust::ChangeObserver`] history, so undo/redo
+/// (`undo_command` / `redo_command`) can reverse it.
+///
 /// # Arguments
-/// * `model_json` - Current model as JSON string
+/// * `state` - Tauri managed state containing DocumentState
 /// * `code` - Manuel de Codage sign code (e.g., "A1", "G17")
 ///
 /// # Returns
 /// * `Result<String, String>` - Updated model JSON or error message
 #[tauri::command]
-fn add_hieroglyph_command(model_json: String, code: String) -> Result<String, String> {
-    let mut text = match serde_json::from_str::<jsesh_rust::HieroglyphicText>(&model_json) {
-        Ok(t) => t,
-        Err(e) => return Err(format!("Invalid model JSON: {}", e)),
-    };
-    let result = add_hieroglyph_to_document(&mut text, &code);
+fn add_hieroglyph_command(
+    state: tauri::State<std::sync::Mutex<jsesh_rust::DocumentState>>,
+    code: String,
+) -> Result<String, String> {
+    let mut doc_state = state.lock().map_err(|e| format!("Lock error: {}", e))?;
+    let result = jsesh_rust::add_hieroglyph_with_undo(&mut *doc_state, &code);
     match result {
         Ok(_) => {
-            serde_json::to_string(&text).map_err(|e| e.to_string())
+            let doc = doc_state.document().clone();
+            serde_json::to_string(&doc).map_err(|e| e.to_string())
         }
         Err(e) => Err(format!("{:?}", e)),
     }
@@ -81,23 +84,28 @@ fn add_hieroglyph_command(model_json: String, code: String) -> Result<String, St
 
 /// Remove a hieroglyph from the document by ID.
 ///
+/// Routes through the managed [`jsesh_rust::DocumentState`] and records the
+/// removal in its [`jsesh_rust::ChangeObserver`] history, so undo/redo
+/// (`undo_command` / `redo_command`) can restore it.
+///
 /// # Arguments
-/// * `model_json` - Current model as JSON string
+/// * `state` - Tauri managed state containing DocumentState
 /// * `id` - UUID of the hieroglyph to remove
 ///
 /// # Returns
 /// * `Result<String, String>` - Updated model JSON or error message
 #[tauri::command]
-fn remove_hieroglyph_command(model_json: String, id: String) -> Result<String, String> {
-    let mut text = match serde_json::from_str::<jsesh_rust::HieroglyphicText>(&model_json) {
-        Ok(t) => t,
-        Err(e) => return Err(format!("Invalid model JSON: {}", e)),
-    };
+fn remove_hieroglyph_command(
+    state: tauri::State<std::sync::Mutex<jsesh_rust::DocumentState>>,
+    id: String,
+) -> Result<String, String> {
+    let mut doc_state = state.lock().map_err(|e| format!("Lock error: {}", e))?;
     if let Ok(uuid_id) = Uuid::parse_str(&id) {
-        let result = remove_hieroglyph_by_id(&mut text, &uuid_id);
+        let result = jsesh_rust::remove_hieroglyph_with_undo(&mut *doc_state, &uuid_id);
         match result {
             Ok(_) => {
-                serde_json::to_string(&text).map_err(|e| e.to_string())
+                let doc = doc_state.document().clone();
+                serde_json::to_string(&doc).map_err(|e| e.to_string())
             }
             Err(e) => Err(format!("{:?}", e)),
         }

@@ -64,3 +64,5 @@ HELP.md
 temp/
 *.nogit.*
 *.gly
+*.gly
+/jsesh-texts
