@@ -12,18 +12,50 @@
       <header class="sign-editor-header">
         <div>
           <h2 id="sign-editor-title">Sign information editor</h2>
-          <span class="sign-editor-status">{{ dirty ? 'Unsaved changes' : 'Saved' }}</span>
+          <div class="sign-editor-status-row">
+            <span class="sign-editor-status">{{ expertMode ? 'Expert mode' : 'User mode' }} · {{ dirty ? 'Unsaved changes' : 'Saved' }}</span>
+            <label class="sign-editor-expert-toggle">
+              <input :checked="expertMode" type="checkbox" @change="setExpertMode($event)" />
+              Expert mode
+            </label>
+          </div>
         </div>
         <div class="sign-editor-actions">
-          <button class="tb" @click="loadXml">Open XML...</button>
-          <button class="tb primary" @click="saveXml">Save XML...</button>
+          <button class="tb" @click="copySign">Copy sign</button>
+          <button class="tb" :disabled="!copiedRecord" @click="pasteSign">Paste sign</button>
+          <button class="tb" @click="loadXml">{{ expertMode ? 'Open expert file...' : 'Import XML...' }}</button>
+          <button class="tb primary" @click="saveXml">{{ expertMode ? 'Save expert file' : 'Export XML...' }}</button>
+          <button v-if="expertMode" class="tb" @click="saveXmlAs">Save As...</button>
           <button class="sign-editor-close" aria-label="Close sign information editor" @click="requestClose">×</button>
         </div>
       </header>
 
       <p v-if="error" class="sign-editor-error" role="alert">{{ error }}</p>
+      <p v-if="modelSyncError" class="sign-editor-error" role="alert">{{ modelSyncError }}</p>
+      <p v-if="glyphPreviewError" class="sign-editor-preview-warning" role="status">{{ glyphPreviewError }}</p>
 
       <div class="sign-editor-content">
+        <section class="sign-editor-palette" aria-label="Sign palette">
+          <label>
+            Sign palette
+            <input v-model="paletteSearch" type="search" placeholder="Filter by code or name" />
+          </label>
+          <div class="sign-editor-palette-grid">
+            <button
+              v-for="sign in paletteResults"
+              :key="sign.code"
+              class="sign-editor-palette-sign"
+              :title="sign.code + (sign.name_en || sign.name_fr ? ` — ${sign.name_en || sign.name_fr}` : '')"
+              draggable="true"
+              @click="selectCode(sign.code)"
+              @dragstart="startSignCodeDrag($event, sign.code)"
+            >
+              <span>{{ sign.unicode || sign.code }}</span>
+              <small>{{ sign.code }}</small>
+            </button>
+            <span v-if="paletteResults.length === 0" class="sign-editor-empty">No matching signs</span>
+          </div>
+        </section>
         <section class="sign-editor-main">
           <div class="sign-editor-sign-row">
             <label>
@@ -34,6 +66,8 @@
                 autocomplete="off"
                 @keydown.enter.prevent="selectCode(codeInput)"
                 @change="selectCode(codeInput)"
+                @dragover.prevent
+                @drop.stop.prevent="dropCodeToCurrent"
               />
               <datalist id="known-sign-codes">
                 <option v-for="code in codes" :key="code" :value="code" />
@@ -41,7 +75,10 @@
             </label>
             <button class="tb" :disabled="!previousCode" title="Previous sign" @click="navigate(-1)">‹ Previous</button>
             <button class="tb" :disabled="!nextCode" title="Next sign" @click="navigate(1)">Next ›</button>
-            <div class="sign-editor-glyph" :title="currentCode">{{ glyphFor(currentCode) }}</div>
+            <div class="sign-editor-glyph" :title="currentCode" @dragover.prevent @drop.stop.prevent="dropCodeToCurrent">
+              <div v-if="glyphPreviews[currentCode]" class="sign-editor-glyph-svg" aria-hidden="true" v-html="glyphPreviews[currentCode]"></div>
+              <span v-else>{{ glyphFor(currentCode) }}</span>
+            </div>
             <label class="sign-editor-basic">
               <input
                 v-model="currentRecord.alwaysDisplay"
@@ -102,13 +139,17 @@
                 <div class="sign-editor-block-title">
                   <h3>Parts</h3>
                   <form class="sign-editor-add-row" @submit.prevent="addPart">
-                    <input v-model="partInput" list="known-sign-codes" aria-label="Part sign code" placeholder="Sign code" />
+                    <input v-model="partInput" list="known-sign-codes" aria-label="Part sign code" placeholder="Sign code" @dragover.prevent @drop.stop.prevent="dropCodeIntoPartInput" />
                     <button class="tb primary" :disabled="!partInput.trim()">Add</button>
                   </form>
                 </div>
                 <ul class="sign-editor-list">
                   <li v-for="(part, index) in currentRecord.parts" :key="index">
-                    <input v-model="part.code" list="known-sign-codes" aria-label="Part code" :disabled="!part.userDefined" @change="markDirty" />
+                    <div class="sign-editor-row-glyph" @dragover.prevent @drop.stop.prevent="dropCodeToPart($event, part)">
+                      <div v-if="glyphPreviews[part.code]" class="sign-editor-glyph-svg" aria-hidden="true" v-html="glyphPreviews[part.code]"></div>
+                      <span v-else>{{ glyphFor(part.code) }}</span>
+                    </div>
+                    <input v-model="part.code" list="known-sign-codes" aria-label="Part code" :disabled="!part.userDefined" @change="markDirty" @dragover.prevent @drop.stop.prevent="dropCodeToPart($event, part)" />
                     <button class="tb danger" :disabled="!part.userDefined" @click="removeItem(currentRecord.parts, index)">Remove</button>
                   </li>
                   <li v-if="currentRecord.parts.length === 0" class="sign-editor-empty">No parts</li>
@@ -119,7 +160,7 @@
                 <div class="sign-editor-block-title">
                   <h3>Variants</h3>
                   <form class="sign-editor-add-row" @submit.prevent="addVariant">
-                    <input v-model="variantInput" list="known-sign-codes" aria-label="Variant base sign code" placeholder="Base sign" />
+                    <input v-model="variantInput" list="known-sign-codes" aria-label="Variant base sign code" placeholder="Base sign" @dragover.prevent @drop.stop.prevent="dropCodeIntoVariantInput" />
                     <button class="tb primary" :disabled="!variantInput.trim()">Add</button>
                   </form>
                 </div>
@@ -128,7 +169,13 @@
                     <thead><tr><th>Base</th><th>Similar</th><th>Degree</th><th></th></tr></thead>
                     <tbody>
                       <tr v-for="(item, index) in currentRecord.variants" :key="index">
-                        <td><input v-model="item.baseSign" list="known-sign-codes" aria-label="Variant base sign" :disabled="!item.userDefined" @input="markDirty" /></td>
+                        <td class="sign-editor-variant-cell" @dragover.prevent @drop.stop.prevent="dropCodeToVariant($event, item)">
+                          <div class="sign-editor-row-glyph">
+                            <div v-if="glyphPreviews[item.baseSign]" class="sign-editor-glyph-svg" aria-hidden="true" v-html="glyphPreviews[item.baseSign]"></div>
+                            <span v-else>{{ glyphFor(item.baseSign) }}</span>
+                          </div>
+                          <input v-model="item.baseSign" list="known-sign-codes" aria-label="Variant base sign" :disabled="!item.userDefined" @input="markDirty" @dragover.prevent @drop.stop.prevent="dropCodeToVariant($event, item)" />
+                        </td>
                         <td class="sign-editor-checkbox"><input v-model="item.isSimilar" type="checkbox" aria-label="Graphically similar" :disabled="!item.userDefined" @change="markDirty" /></td>
                         <td>
                           <select v-model="item.degree" aria-label="Variant degree" :disabled="!item.userDefined" @change="markDirty">
@@ -274,6 +321,9 @@ const props = defineProps({
 const emit = defineEmits(['close'])
 
 const storageKey = 'jsesh_sign_info_editor_v1'
+const expertStorageKey = 'jsesh_sign_info_editor_expert_v1'
+const modeStorageKey = 'jsesh_sign_info_editor_mode_v1'
+const expertFilePathKey = 'jsesh_sign_info_editor_expert_path_v1'
 const editorDialog = ref(null)
 const languages = ['en', 'ar', 'de', 'es', 'fr', 'he', 'it', 'nl', 'ru']
 const valueTypes = ['phonogram', 'ideogram', 'abbreviation', 'typical']
@@ -300,6 +350,13 @@ const emptyRecord = () => ({
 })
 const state = ref({ signs: {}, tags: [] })
 const baseState = ref({ signs: {}, tags: [] })
+const expertMode = ref(false)
+const expertFilePath = ref('')
+const copiedRecord = ref(null)
+const modelSyncError = ref('')
+const glyphPreviewError = ref('')
+const glyphPreviews = ref({})
+const paletteSearch = ref('')
 const selectedCode = ref('')
 const codeInput = ref('')
 const activeTab = ref('relationships')
@@ -322,6 +379,16 @@ const currentIndex = computed(() => codes.value.indexOf(currentCode.value))
 const previousCode = computed(() => currentIndex.value > 0 ? codes.value[currentIndex.value - 1] : '')
 const nextCode = computed(() => currentIndex.value >= 0 && currentIndex.value < codes.value.length - 1 ? codes.value[currentIndex.value + 1] : '')
 const selectedTagInfo = computed(() => state.value.tags.find(tag => tag.name === selectedTag.value) || null)
+const paletteResults = computed(() => {
+  const source = props.signs.length ? props.signs : codes.value.map(code => ({ code }))
+  const query = paletteSearch.value.trim().toLocaleLowerCase()
+  if (!query) return source.slice(0, 40)
+  return source.filter(sign =>
+    sign.code.toLocaleLowerCase().includes(query)
+    || (sign.name_en || '').toLocaleLowerCase().includes(query)
+    || (sign.name_fr || '').toLocaleLowerCase().includes(query))
+    .slice(0, 80)
+})
 
 const familyTags = computed(() => {
   const family = currentCode.value.match(/^[A-Z]+/)?.[0] || ''
@@ -437,10 +504,62 @@ const mergeStates = (base, user) => {
   return merged
 }
 
+const storedState = (key, useBase) => {
+  const saved = localStorage.getItem(key)
+  if (!saved) return { state: useBase ? cloneState(baseState.value) : { signs: {}, tags: [] }, dirty: false }
+  const parsed = JSON.parse(saved)
+  if (!parsed || typeof parsed !== 'object' || Array.isArray(parsed)) {
+    throw new Error('Stored editor data must be an object.')
+  }
+  const user = {
+    signs: Object.fromEntries(Object.entries(parsed.signs || {}).map(([code, record]) => [code, makeRecord(record, true)])),
+    tags: Array.isArray(parsed.tags)
+      ? parsed.tags.filter(tag => tag && typeof tag.name === 'string').map(tag => ({
+        name: tag.name,
+        userDefined: tag.userDefined !== false,
+        labels: Array.isArray(tag.labels) ? tag.labels.map(label => ({
+          lang: languages.includes(label?.lang) ? label.lang : 'en',
+          label: String(label?.label || ''),
+          userDefined: label?.userDefined !== false,
+        })) : [],
+      }))
+      : [],
+  }
+  return {
+    state: useBase ? mergeStates(baseState.value, user) : cloneState(user),
+    dirty: typeof parsed.isDirty === 'boolean'
+      ? parsed.isDirty
+      : Object.keys(user.signs).length > 0 || user.tags.length > 0,
+  }
+}
+
+let modelSyncTimer
+const syncRustModel = async () => {
+  try {
+    const { invoke } = await import('@tauri-apps/api/core')
+    await invoke('sync_sign_info_editor_model', {
+      snapshot: JSON.stringify(state.value),
+      signCodes: codes.value,
+    })
+    modelSyncError.value = ''
+  } catch (reason) {
+    console.error('Unable to synchronize sign editor data with the Rust model:', reason)
+    modelSyncError.value = `Rust sign-info model could not be updated: ${reason instanceof Error ? reason.message : String(reason)}`
+  }
+}
+
+const queueRustModelSync = () => {
+  if (!window.__TAURI_INTERNALS__) return
+  window.clearTimeout(modelSyncTimer)
+  modelSyncTimer = window.setTimeout(syncRustModel, 180)
+}
+
 const persist = () => {
   try {
-    localStorage.setItem(storageKey, JSON.stringify({ ...userState(), isDirty: dirty.value }))
+    const key = expertMode.value ? expertStorageKey : storageKey
+    localStorage.setItem(key, JSON.stringify({ ...userState(), isDirty: dirty.value }))
     error.value = ''
+    queueRustModelSync()
   } catch (reason) {
     console.error('Unable to persist sign editor data:', reason)
     error.value = 'Sign editor changes could not be saved to application storage.'
@@ -450,6 +569,59 @@ const persist = () => {
 const markDirty = () => {
   dirty.value = true
   persist()
+}
+
+const dropSignCode = (event, update) => {
+  const code = event.dataTransfer?.getData('application/x-jsesh-sign-code')
+    || event.dataTransfer?.getData('text/plain')
+    || ''
+  if (!code) return
+  if (!codes.value.includes(code)) {
+    error.value = `Unknown sign code: ${code}`
+    return
+  }
+  update(code)
+}
+
+const dropCodeToCurrent = event => dropSignCode(event, selectCode)
+const dropCodeIntoPartInput = event => dropSignCode(event, code => { partInput.value = code })
+const dropCodeIntoVariantInput = event => dropSignCode(event, code => { variantInput.value = code })
+const startSignCodeDrag = (event, code) => {
+  if (!event.dataTransfer) return
+  event.dataTransfer.setData('application/x-jsesh-sign-code', code)
+  event.dataTransfer.setData('text/plain', code)
+  event.dataTransfer.effectAllowed = 'copy'
+}
+
+const dropCodeToPart = (event, part) => dropSignCode(event, code => {
+  if (!part.userDefined) return
+  part.code = code
+  markDirty()
+})
+
+const dropCodeToVariant = (event, variant) => dropSignCode(event, code => {
+  if (!variant.userDefined) return
+  variant.baseSign = code
+  markDirty()
+})
+
+const copySign = () => {
+  const record = makeRecord(currentRecord.value)
+  copiedRecord.value = {
+    transliterations: record.transliterations.map(item => ({ ...item, userDefined: true })),
+    parts: record.parts.map(item => ({ ...item, userDefined: true })),
+    variants: record.variants.map(item => ({ ...item, userDefined: true })),
+    descriptions: record.descriptions.map(item => ({ ...item, userDefined: true })),
+    tags: record.tags.map(item => ({ ...item, userDefined: true })),
+  }
+}
+
+const pasteSign = () => {
+  if (!copiedRecord.value) return
+  for (const key of ['transliterations', 'parts', 'variants', 'descriptions', 'tags']) {
+    currentRecord.value[key].push(...copiedRecord.value[key].map(item => ({ ...item, userDefined: true })))
+  }
+  markDirty()
 }
 
 const ensureRecord = code => {
@@ -474,27 +646,30 @@ const navigate = delta => {
   if (index >= 0 && index < codes.value.length) selectCode(codes.value[index])
 }
 
+const consumeInput = input => {
+  const value = input.value.trim()
+  input.value = ''
+  return value
+}
+
 const addTransliteration = () => {
-  const value = transliterationInput.value.trim()
+  const value = consumeInput(transliterationInput)
   if (!value) return
   currentRecord.value.transliterations.push({ value, type: 'phonogram', use: 'palette', userDefined: true })
-  transliterationInput.value = ''
   markDirty()
 }
 
 const addPart = () => {
-  const code = partInput.value.trim()
+  const code = consumeInput(partInput)
   if (!code) return
   currentRecord.value.parts.push({ code, userDefined: true })
-  partInput.value = ''
   markDirty()
 }
 
 const addVariant = () => {
-  const baseSign = variantInput.value.trim()
+  const baseSign = consumeInput(variantInput)
   if (!baseSign) return
   currentRecord.value.variants.push({ baseSign, isSimilar: true, degree: 'unspecified', userDefined: true })
-  variantInput.value = ''
   markDirty()
 }
 
@@ -524,6 +699,7 @@ const updateDescriptionLanguage = lang => {
 }
 
 const removeItem = (list, index) => {
+  if (!list[index]?.userDefined) return
   list.splice(index, 1)
   markDirty()
 }
@@ -548,26 +724,25 @@ const removeTagCategory = tag => {
 }
 
 const addTagCategory = () => {
-  const name = tagInput.value.trim()
+  const name = consumeInput(tagInput)
   if (!name || state.value.tags.some(tag => tag.name === name)) return
   state.value.tags.push({ name, userDefined: true, labels: [] })
   state.value.tags.sort((left, right) => left.name.localeCompare(right.name))
   selectedTag.value = name
-  tagInput.value = ''
   markDirty()
 }
 
 const isTagUsed = tag => Object.values(state.value.signs).some(record => record.tags.some(item => item.name === tag))
 
 const addTagLabel = () => {
-  const label = labelInput.value.trim()
+  const label = consumeInput(labelInput)
   if (!selectedTagInfo.value || !label) return
   selectedTagInfo.value.labels.push({ lang: labelLanguage.value, label, userDefined: true })
-  labelInput.value = ''
   markDirty()
 }
 
 const removeTagLabel = index => {
+  if (!selectedTagInfo.value?.labels[index]?.userDefined) return
   selectedTagInfo.value?.labels.splice(index, 1)
   markDirty()
 }
@@ -582,6 +757,57 @@ const copyPreviousSignTags = () => {
 }
 
 const glyphFor = code => props.signs.find(sign => sign.code === code)?.unicode || code || '—'
+
+let glyphProviderPromise
+const getGlyphPreviewRenderer = async () => {
+  const core = await import('@jsesh/core')
+  if (!glyphProviderPromise) {
+    glyphProviderPromise = (async () => {
+      const glyphs = await import('@jsesh/glyphs')
+      const candidates = [
+        new URL('glyphs-data/', window.location.origin + import.meta.env.BASE_URL).href,
+      ]
+      try {
+        const indexUrl = new URL('../../../jsesh-js/packages/glyphs/data/glyph-index.json', import.meta.url).href
+        candidates.push(indexUrl.replace(/glyph-index\.json$/, ''))
+      } catch {}
+      candidates.push(undefined)
+
+      let lastError
+      for (const base of candidates) {
+        try {
+          return await glyphs.loadGlyphProvider(base)
+        } catch (reason) {
+          lastError = reason
+        }
+      }
+      throw lastError || new Error('Could not load glyph data.')
+    })()
+  }
+  return { renderToSvg: core.renderToSvg, glyphs: await glyphProviderPromise }
+}
+
+const previewCodes = computed(() => [...new Set([
+  currentCode.value,
+  ...currentRecord.value.parts.map(item => item.code),
+  ...currentRecord.value.variants.map(item => item.baseSign),
+].filter(Boolean))])
+
+const loadGlyphPreviews = async codesToRender => {
+  for (const code of codesToRender) {
+    if (Object.prototype.hasOwnProperty.call(glyphPreviews.value, code)) continue
+    try {
+      const { renderToSvg, glyphs } = await getGlyphPreviewRenderer()
+      const svg = await renderToSvg(code, { glyphs, cadratHeight: 34 })
+      glyphPreviews.value = { ...glyphPreviews.value, [code]: svg }
+      glyphPreviewError.value = ''
+    } catch (reason) {
+      console.error(`Unable to render sign glyph preview for ${code}:`, reason)
+      glyphPreviews.value = { ...glyphPreviews.value, [code]: '' }
+      glyphPreviewError.value = `Glyph preview unavailable: ${reason instanceof Error ? reason.message : String(reason)}`
+    }
+  }
+}
 
 const escapeXml = value => String(value)
   .replaceAll('&', '&amp;')
@@ -737,10 +963,11 @@ const parseXml = (text, userDefined = true) => {
 const loadXml = async () => {
   try {
     let text
+    let path = ''
     if (window.__TAURI_INTERNALS__) {
       const { open } = await import('@tauri-apps/plugin-dialog')
       const { readTextFile } = await import('@tauri-apps/plugin-fs')
-      const path = await open({ multiple: false, filters: [{ name: 'Sign description XML', extensions: ['xml'] }] })
+      path = await open({ multiple: false, filters: [{ name: 'Sign description XML', extensions: ['xml'] }] })
       if (!path) return
       text = await readTextFile(path)
     } else {
@@ -754,12 +981,16 @@ const loadXml = async () => {
       if (!file) return
       text = await file.text()
     }
+    const imported = parseXml(text)
     if (dirty.value && !window.confirm('Discard the current unsaved changes and open this file?')) return
-    state.value = mergeStates(baseState.value, parseXml(text))
+    state.value = expertMode.value ? imported : mergeStates(baseState.value, imported)
+    if (expertMode.value && path) {
+      expertFilePath.value = path
+      localStorage.setItem(expertFilePathKey, path)
+    }
     dirty.value = false
+    if (codes.value.length) selectCode(codes.value[0])
     persist()
-    selectCode(codes.value[0] || '')
-    error.value = ''
   } catch (reason) {
     console.error('Unable to open sign description XML:', reason)
     error.value = `Could not open sign description XML: ${reason instanceof Error ? reason.message : String(reason)}`
@@ -770,31 +1001,93 @@ const saveXml = async () => {
   try {
     const text = toXml()
     if (window.__TAURI_INTERNALS__) {
-      const { save } = await import('@tauri-apps/plugin-dialog')
       const { writeTextFile } = await import('@tauri-apps/plugin-fs')
-      const path = await save({ defaultPath: 'sign-description.xml', filters: [{ name: 'Sign description XML', extensions: ['xml'] }] })
-      if (!path) return
+      let path = expertMode.value ? expertFilePath.value : ''
+      if (!path) {
+        const { save } = await import('@tauri-apps/plugin-dialog')
+        path = await save({
+          defaultPath: expertMode.value ? 'sign-description-expert.xml' : 'sign-description.xml',
+          filters: [{ name: 'Sign description XML', extensions: ['xml'] }],
+        })
+        if (!path) return
+      }
       await writeTextFile(path, text)
+      if (expertMode.value) {
+        expertFilePath.value = path
+        localStorage.setItem(expertFilePathKey, path)
+      }
     } else {
       const url = URL.createObjectURL(new Blob([text], { type: 'application/xml;charset=utf-8' }))
       const anchor = document.createElement('a')
       anchor.href = url
-      anchor.download = 'sign-description.xml'
+      anchor.download = expertMode.value ? 'sign-description-expert.xml' : 'sign-description.xml'
       anchor.click()
       URL.revokeObjectURL(url)
     }
     dirty.value = false
     persist()
-    error.value = ''
   } catch (reason) {
     console.error('Unable to save sign description XML:', reason)
     error.value = `Could not save sign description XML: ${reason instanceof Error ? reason.message : String(reason)}`
   }
 }
 
+const saveXmlAs = async () => {
+  try {
+    const text = toXml()
+    if (window.__TAURI_INTERNALS__) {
+      const { save } = await import('@tauri-apps/plugin-dialog')
+      const { writeTextFile } = await import('@tauri-apps/plugin-fs')
+      const path = await save({
+        defaultPath: expertFilePath.value || 'sign-description-expert.xml',
+        filters: [{ name: 'Sign description XML', extensions: ['xml'] }],
+      })
+      if (!path) return
+      await writeTextFile(path, text)
+      expertFilePath.value = path
+      localStorage.setItem(expertFilePathKey, path)
+    } else {
+      const url = URL.createObjectURL(new Blob([text], { type: 'application/xml;charset=utf-8' }))
+      const anchor = document.createElement('a')
+      anchor.href = url
+      anchor.download = 'sign-description-expert.xml'
+      anchor.click()
+      URL.revokeObjectURL(url)
+    }
+    dirty.value = false
+    persist()
+  } catch (reason) {
+    console.error('Unable to save sign description XML as a new file:', reason)
+    error.value = `Could not save sign description XML: ${reason instanceof Error ? reason.message : String(reason)}`
+  }
+}
+
+const setExpertMode = event => {
+  const enabled = event.target.checked
+  if (enabled === expertMode.value) return
+  if (dirty.value && !window.confirm('Discard the current unsaved changes and switch editor modes?')) {
+    event.target.checked = expertMode.value
+    return
+  }
+  try {
+    const restored = storedState(enabled ? expertStorageKey : storageKey, !enabled)
+    expertMode.value = enabled
+    localStorage.setItem(modeStorageKey, enabled ? 'expert' : 'user')
+    state.value = restored.state
+    dirty.value = restored.dirty
+    const nextCode = codes.value.includes(selectedCode.value) ? selectedCode.value : codes.value[0]
+    if (nextCode) selectCode(nextCode)
+    persist()
+  } catch (reason) {
+    event.target.checked = expertMode.value
+    console.error('Unable to switch sign editor mode:', reason)
+    error.value = `Could not switch editor mode: ${reason instanceof Error ? reason.message : String(reason)}`
+  }
+}
+
 const resetEdits = () => {
   if (!window.confirm('Clear the locally stored sign editor data?')) return
-  state.value = cloneState(baseState.value)
+  state.value = expertMode.value ? { signs: {}, tags: [] } : cloneState(baseState.value)
   dirty.value = true
   descriptionIndex.value = -1
   persist()
@@ -808,43 +1101,31 @@ const requestClose = () => {
 onMounted(async () => {
   await nextTick()
   editorDialog.value?.focus()
+  let loadError = ''
   try {
     if (window.__TAURI_INTERNALS__) {
       const { invoke } = await import('@tauri-apps/api/core')
       const systemXml = await invoke('get_system_sign_descriptions_xml')
       baseState.value = parseXml(systemXml, false)
     }
-    const saved = localStorage.getItem(storageKey)
-    if (saved) {
-      const parsed = JSON.parse(saved)
-      if (!parsed || typeof parsed !== 'object' || Array.isArray(parsed)) throw new Error('Stored editor data must be an object.')
-      const user = {
-        signs: Object.fromEntries(Object.entries(parsed.signs || {}).map(([code, record]) => [code, makeRecord(record, true)])),
-        tags: Array.isArray(parsed.tags)
-          ? parsed.tags.filter(tag => tag && typeof tag.name === 'string').map(tag => ({
-            name: tag.name,
-            userDefined: tag.userDefined !== false,
-            labels: Array.isArray(tag.labels) ? tag.labels.map(label => ({
-              lang: languages.includes(label?.lang) ? label.lang : 'en',
-              label: String(label?.label || ''),
-              userDefined: label?.userDefined !== false,
-            })) : [],
-          }))
-          : [],
-      }
-      state.value = mergeStates(baseState.value, user)
-      dirty.value = typeof parsed.isDirty === 'boolean'
-        ? parsed.isDirty
-        : Object.keys(user.signs).length > 0 || user.tags.length > 0
-    } else {
-      state.value = cloneState(baseState.value)
-    }
+    expertMode.value = localStorage.getItem(modeStorageKey) === 'expert'
+    expertFilePath.value = localStorage.getItem(expertFilePathKey) || ''
+    const restored = storedState(expertMode.value ? expertStorageKey : storageKey, !expertMode.value)
+    state.value = restored.state
+    dirty.value = restored.dirty
   } catch (reason) {
     console.error('Unable to load sign editor data:', reason)
-    error.value = `Sign editor data could not be loaded: ${reason instanceof Error ? reason.message : String(reason)}`
+    loadError = `Sign editor data could not be loaded: ${reason instanceof Error ? reason.message : String(reason)}`
+    state.value = expertMode.value ? { signs: {}, tags: [] } : cloneState(baseState.value)
   }
   if (codes.value.length) selectCode(codes.value[0])
+  if (loadError) error.value = loadError
+  if (window.__TAURI_INTERNALS__) await syncRustModel()
 })
+
+watch(previewCodes, codesToRender => {
+  void loadGlyphPreviews(codesToRender)
+}, { immediate: true })
 
 watch(codes, available => {
   if (!available.length) {
@@ -853,6 +1134,7 @@ watch(codes, available => {
   } else if (!available.includes(selectedCode.value)) {
     selectCode(available[0])
   }
+  queueRustModelSync()
 })
 
 watch(selectedTag, tag => {
@@ -896,7 +1178,11 @@ watch(selectedTag, tag => {
   margin: 0;
   font-size: 18px;
 }
+.sign-editor-status-row { display: flex; align-items: center; gap: 12px; }
 .sign-editor-status { color: #64748b; font-size: 12px; }
+.sign-editor-expert-toggle { display: inline-flex; align-items: center; gap: 4px; color: #475569; font-size: 12px; }
+.sign-editor-expert-toggle input { margin: 0; }
+.sign-editor-preview-warning { margin: 0; padding: 6px 16px; color: #854d0e; background: #fefce8; font-size: 12px; }
 .sign-editor-actions { display: flex; align-items: center; gap: 8px; }
 .sign-editor-close {
   border: 0;
@@ -907,6 +1193,13 @@ watch(selectedTag, tag => {
   cursor: pointer;
 }
 .sign-editor-content { overflow: auto; padding: 14px 16px; }
+.sign-editor-palette { display: grid; gap: 6px; margin-bottom: 12px; }
+.sign-editor-palette > label { display: flex; align-items: center; gap: 8px; color: #475569; font-size: 12px; }
+.sign-editor-palette > label input { flex: 1; }
+.sign-editor-palette-grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(64px, 1fr)); gap: 4px; max-height: 92px; overflow: auto; }
+.sign-editor-palette-sign { display: grid; min-height: 40px; place-content: center; gap: 1px; border: 1px solid #dbe2ea; border-radius: 5px; color: #263248; background: #f8fafc; cursor: grab; }
+.sign-editor-palette-sign span { font-size: 16px; }
+.sign-editor-palette-sign small { color: #64748b; font-size: 10px; }
 .sign-editor-main { display: flex; flex-direction: column; gap: 12px; }
 .sign-editor-sign-row {
   display: flex;
@@ -932,6 +1225,12 @@ watch(selectedTag, tag => {
   font-size: 22px;
   background: #f8fafc;
 }
+.sign-editor-glyph-svg { display: grid; width: 42px; height: 42px; place-items: center; }
+.sign-editor-glyph-svg svg { display: block; max-width: 100%; max-height: 100%; }
+.sign-editor-row-glyph { display: grid; flex: 0 0 38px; width: 38px; height: 34px; place-items: center; color: #263248; font-size: 11px; }
+.sign-editor-row-glyph .sign-editor-glyph-svg { width: 32px; height: 30px; }
+.sign-editor-variant-cell { display: flex; align-items: center; gap: 5px; }
+.sign-editor-variant-cell input { flex: 1; min-width: 70px; }
 .sign-editor-basic { display: flex !important; align-items: center; padding-bottom: 8px; color: #172033 !important; font-size: 14px !important; }
 .sign-editor-block { min-width: 0; border: 1px solid #dbe2ea; border-radius: 8px; background: #fff; }
 .sign-editor-block-title {
@@ -995,12 +1294,12 @@ watch(selectedTag, tag => {
 .sign-editor-select-tag { flex: 1; border: 0; padding: 7px; color: inherit; text-align: left; background: transparent; cursor: pointer; }
 .sign-editor button:disabled { opacity: .48; cursor: not-allowed; }
 .theme-dark .sign-editor, .theme-dark .sign-editor-manager { color: #e2e8f0; border-color: #475569; background: #1e293b; }
-.theme-dark .sign-editor-block, .theme-dark .sign-editor-glyph { color: #e2e8f0; border-color: #475569; background: #253449; }
+.theme-dark .sign-editor-block, .theme-dark .sign-editor-glyph, .theme-dark .sign-editor-palette-sign { color: #e2e8f0; border-color: #475569; background: #253449; }
 .theme-dark .sign-editor input, .theme-dark .sign-editor select, .theme-dark .sign-editor textarea,
 .theme-dark .sign-editor-manager input, .theme-dark .sign-editor-manager select { color: #e2e8f0; border-color: #475569; background: #0f172a; }
 .theme-dark .sign-editor-header, .theme-dark .sign-editor-footer, .theme-dark .sign-editor-manager-header,
 .theme-dark .sign-editor-block-title, .theme-dark .sign-editor-tabs { border-color: #475569; }
-.theme-dark .sign-editor-empty, .theme-dark .sign-editor-status { color: #94a3b8; }
+.theme-dark .sign-editor-empty, .theme-dark .sign-editor-status, .theme-dark .sign-editor-expert-toggle, .theme-dark .sign-editor-palette-sign small { color: #94a3b8; }
 @media (max-width: 760px) {
   .sign-editor-backdrop { padding: 6px; }
   .sign-editor { width: 100%; max-height: 98vh; }

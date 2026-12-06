@@ -1,5 +1,6 @@
 #![cfg_attr(not(debug_assertions), windows_subsystem = "windows")]
 
+use std::collections::{BTreeMap, BTreeSet};
 use std::path::{Path, PathBuf};
 use std::sync::Mutex;
 use tauri::Manager;
@@ -13,10 +14,221 @@ struct GlossaryState {
     glossary: Mutex<jsesh_rust::Glossary>,
 }
 
+#[derive(serde::Deserialize)]
+#[serde(rename_all = "camelCase")]
+struct SignInfoEditorSnapshot {
+    #[serde(default)]
+    signs: BTreeMap<String, SignInfoEditorSign>,
+    #[serde(default)]
+    tags: Vec<SignInfoEditorTag>,
+}
+
+#[derive(Default, serde::Deserialize)]
+#[serde(rename_all = "camelCase")]
+struct SignInfoEditorSign {
+    #[serde(default)]
+    always_display: bool,
+    #[serde(default)]
+    always_display_user_defined: bool,
+    #[serde(default)]
+    transliterations: Vec<SignInfoEditorTransliteration>,
+    #[serde(default)]
+    parts: Vec<SignInfoEditorPart>,
+    #[serde(default)]
+    variants: Vec<SignInfoEditorVariant>,
+    #[serde(default)]
+    descriptions: Vec<SignInfoEditorDescription>,
+    #[serde(default)]
+    tags: Vec<SignInfoEditorSignTag>,
+}
+
+#[derive(serde::Deserialize)]
+#[serde(rename_all = "camelCase")]
+struct SignInfoEditorTransliteration {
+    value: String,
+    #[serde(rename = "type")]
+    value_type: String,
+    #[serde(rename = "use")]
+    use_kind: String,
+    user_defined: bool,
+}
+
+#[derive(serde::Deserialize)]
+#[serde(rename_all = "camelCase")]
+struct SignInfoEditorPart {
+    code: String,
+    user_defined: bool,
+}
+
+#[derive(serde::Deserialize)]
+#[serde(rename_all = "camelCase")]
+struct SignInfoEditorVariant {
+    base_sign: String,
+    is_similar: bool,
+    degree: String,
+    user_defined: bool,
+}
+
+#[derive(serde::Deserialize)]
+#[serde(rename_all = "camelCase")]
+struct SignInfoEditorDescription {
+    lang: String,
+    content: String,
+    user_defined: bool,
+}
+
+#[derive(serde::Deserialize)]
+#[serde(rename_all = "camelCase")]
+struct SignInfoEditorSignTag {
+    name: String,
+    user_defined: bool,
+}
+
+#[derive(serde::Deserialize)]
+#[serde(rename_all = "camelCase")]
+struct SignInfoEditorTag {
+    name: String,
+    #[serde(default)]
+    user_defined: bool,
+    #[serde(default)]
+    labels: Vec<SignInfoEditorTagLabel>,
+}
+
+#[derive(serde::Deserialize)]
+#[serde(rename_all = "camelCase")]
+struct SignInfoEditorTagLabel {
+    lang: String,
+    label: String,
+    user_defined: bool,
+}
+
+fn build_sign_info_editor_model(
+    snapshot: SignInfoEditorSnapshot,
+    sign_codes: Vec<String>,
+) -> Result<jsesh_rust::SignInfoModel, String> {
+    let codes = sign_codes
+        .into_iter()
+        .chain(snapshot.signs.keys().cloned())
+        .collect::<BTreeSet<_>>();
+    let mut model = jsesh_rust::SignInfoModel::from_codes(codes.into_iter().collect::<Vec<_>>());
+
+    for tag in snapshot.tags {
+        model.add_tag_category(tag.name.clone(), tag.user_defined);
+        for label in tag.labels {
+            let mut property = jsesh_rust::XMLInfoProperty::named(
+                jsesh_rust::property_names::TAG_LABEL,
+                label.user_defined,
+            );
+            property.set_attribute(jsesh_rust::property_names::TAG, &tag.name);
+            property.set_attribute("lang", label.lang);
+            property.set_attribute("label", label.label);
+            model
+                .add_tag_label(property)
+                .map_err(|error| error.to_string())?;
+        }
+    }
+
+    for (code, record) in snapshot.signs {
+        for item in record.transliterations {
+            let mut property = sign_info_property("hasTransliteration", &code, item.user_defined);
+            property.set_attribute("transliteration", item.value);
+            property.set_attribute("type", item.value_type);
+            property.set_attribute("use", item.use_kind);
+            model.add(property).map_err(|error| error.to_string())?;
+        }
+        for item in record.parts {
+            let mut property = sign_info_property("contains", &code, item.user_defined);
+            property.set_attribute("partCode", item.code);
+            model.add(property).map_err(|error| error.to_string())?;
+        }
+        for item in record.variants {
+            let mut property = sign_info_property("variantOf", &code, item.user_defined);
+            property.set_attribute("baseSign", item.base_sign);
+            property.set_attribute("isSimilar", if item.is_similar { "y" } else { "n" });
+            property.set_attribute("linguistic", item.degree);
+            model.add(property).map_err(|error| error.to_string())?;
+        }
+        for item in record.descriptions {
+            let mut property = jsesh_rust::XMLInfoProperty::new(
+                "signDescription",
+                item.content,
+                item.user_defined,
+            );
+            property.set_attribute("sign", &code);
+            property.set_attribute("lang", item.lang);
+            model.add(property).map_err(|error| error.to_string())?;
+        }
+        for item in record.tags {
+            let mut property = sign_info_property("hasTag", &code, item.user_defined);
+            property.set_attribute("tag", item.name);
+            model.add(property).map_err(|error| error.to_string())?;
+        }
+
+        if let Some(sign) = model.sign_mut(&code) {
+            sign.set_always_display(record.always_display);
+            sign.set_always_display_provided_by_user(record.always_display_user_defined);
+        }
+    }
+
+    model.clear_dirty_flag();
+    Ok(model)
+}
+
+fn sign_info_property(name: &str, code: &str, user_defined: bool) -> jsesh_rust::XMLInfoProperty {
+    let mut property = jsesh_rust::XMLInfoProperty::named(name, user_defined);
+    property.set_attribute("sign", code);
+    property
+}
+
+#[tauri::command]
+fn sync_sign_info_editor_model(
+    state: tauri::State<Mutex<jsesh_rust::SignInfoModel>>,
+    snapshot: String,
+    sign_codes: Vec<String>,
+) -> Result<(), String> {
+    let snapshot = serde_json::from_str(&snapshot)
+        .map_err(|error| format!("Invalid sign-info editor snapshot: {error}"))?;
+    let updated = build_sign_info_editor_model(snapshot, sign_codes)?;
+    let mut model = state
+        .lock()
+        .map_err(|error| format!("Sign-info model lock error: {error}"))?;
+    *model = updated;
+    Ok(())
+}
+
+#[tauri::command]
+fn get_sign_info_editor_model(
+    state: tauri::State<Mutex<jsesh_rust::SignInfoModel>>,
+) -> Result<String, String> {
+    let model = state
+        .lock()
+        .map_err(|error| format!("Sign-info model lock error: {error}"))?;
+    let tags = model
+        .tags()
+        .into_iter()
+        .map(|tag| {
+            serde_json::json!({
+                "name": tag,
+                "userDefined": model.is_user_tag(tag).unwrap_or(false),
+                "labels": model.labels_for_tag(tag).unwrap_or(&[]),
+            })
+        })
+        .collect::<Vec<_>>();
+    serde_json::to_string(&serde_json::json!({
+        "codes": model.codes(),
+        "signs": model.sign_info_list(),
+        "tags": tags,
+    }))
+    .map_err(|error| error.to_string())
+}
+
 fn legacy_glossary_path(home: &Path) -> PathBuf {
     #[cfg(target_os = "macos")]
     {
-        home.join("Library").join("Preferences").join("JSesh").join("glossary.txt")
+        home.join("Library")
+            .join("Preferences")
+            .join("JSesh")
+            .join("glossary.txt")
     }
     #[cfg(target_os = "windows")]
     {
@@ -107,9 +319,7 @@ fn remove_glossary_entry(
 fn parse_mdc_command(mdc: String) -> Result<String, String> {
     let text = parse_mdc(&mdc);
     match text {
-        Ok(model) => {
-            serde_json::to_string(&model).map_err(|e| e.to_string())
-        }
+        Ok(model) => serde_json::to_string(&model).map_err(|e| e.to_string()),
         Err(e) => Err(format!("{:?}", e)),
     }
 }
@@ -237,7 +447,8 @@ fn list_sign_info() -> Result<String, String> {
         Ok(db) => {
             let signs = db.list_signs().unwrap_or_default();
             let count = signs.len();
-            serde_json::to_string(&serde_json::json!({"sign_count": count, "signs": signs})).map_err(|e| e.to_string())
+            serde_json::to_string(&serde_json::json!({"sign_count": count, "signs": signs}))
+                .map_err(|e| e.to_string())
         }
         Err(e) => Err(format!("{:?}", e)),
     }
@@ -271,7 +482,7 @@ fn render_to_svg(model_json: String) -> Result<String, String> {
         Ok(t) => t,
         Err(e) => return Err(format!("Invalid model JSON: {}", e)),
     };
-    
+
     // Generate SVG from the hieroglyphic text
     let svg = generate_svg_from_model(&text);
     Ok(svg)
@@ -318,9 +529,11 @@ fn get_element_type(element_type: String) -> Result<String, String> {
 /// # Returns
 /// * `Result<String, String>` - Undone model JSON or error message
 #[tauri::command]
-fn undo_command(state: tauri::State<std::sync::Mutex<jsesh_rust::DocumentState>>) -> Result<String, String> {
+fn undo_command(
+    state: tauri::State<std::sync::Mutex<jsesh_rust::DocumentState>>,
+) -> Result<String, String> {
     let mut doc_state = state.lock().map_err(|e| format!("Lock error: {}", e))?;
-    
+
     // Use DocumentOperations::undo
     match <jsesh_rust::DocumentState as jsesh_rust::DocumentOperations>::undo(&mut *doc_state) {
         Ok(_) => {
@@ -342,9 +555,11 @@ fn undo_command(state: tauri::State<std::sync::Mutex<jsesh_rust::DocumentState>>
 /// # Returns
 /// * `Result<String, String>` - Redone model JSON or error message
 #[tauri::command]
-fn redo_command(state: tauri::State<std::sync::Mutex<jsesh_rust::DocumentState>>) -> Result<String, String> {
+fn redo_command(
+    state: tauri::State<std::sync::Mutex<jsesh_rust::DocumentState>>,
+) -> Result<String, String> {
     let mut doc_state = state.lock().map_err(|e| format!("Lock error: {}", e))?;
-    
+
     // Use DocumentOperations::redo
     match <jsesh_rust::DocumentState as jsesh_rust::DocumentOperations>::redo(&mut *doc_state) {
         Ok(_) => {
@@ -357,14 +572,18 @@ fn redo_command(state: tauri::State<std::sync::Mutex<jsesh_rust::DocumentState>>
 
 /// Check if undo is available.
 #[tauri::command]
-fn can_undo_command(state: tauri::State<std::sync::Mutex<jsesh_rust::DocumentState>>) -> Result<bool, String> {
+fn can_undo_command(
+    state: tauri::State<std::sync::Mutex<jsesh_rust::DocumentState>>,
+) -> Result<bool, String> {
     let doc_state = state.lock().map_err(|e| format!("Lock error: {}", e))?;
     Ok(<jsesh_rust::DocumentState as jsesh_rust::DocumentOperations>::can_undo(&*doc_state))
 }
 
 /// Check if redo is available.
 #[tauri::command]
-fn can_redo_command(state: tauri::State<std::sync::Mutex<jsesh_rust::DocumentState>>) -> Result<bool, String> {
+fn can_redo_command(
+    state: tauri::State<std::sync::Mutex<jsesh_rust::DocumentState>>,
+) -> Result<bool, String> {
     let doc_state = state.lock().map_err(|e| format!("Lock error: {}", e))?;
     Ok(<jsesh_rust::DocumentState as jsesh_rust::DocumentOperations>::can_redo(&*doc_state))
 }
@@ -372,7 +591,6 @@ fn can_redo_command(state: tauri::State<std::sync::Mutex<jsesh_rust::DocumentSta
 // ============================================================
 // Tauri Runtime
 // ============================================================
-
 
 // ============================================================
 // Sign palette / glyph IPC (Faz 3)
@@ -443,6 +661,9 @@ fn main() {
             Ok(())
         })
         .manage(std::sync::Mutex::new(jsesh_rust::DocumentState::new()))
+        .manage(Mutex::new(
+            jsesh_rust::SignInfoModel::from_codes(Vec::new()),
+        ))
         .invoke_handler(tauri::generate_handler![
             get_glossary_entries,
             add_glossary_entry,
@@ -457,6 +678,8 @@ fn main() {
             search_signs,
             list_sign_families,
             get_glyph_shape,
+            sync_sign_info_editor_model,
+            get_sign_info_editor_model,
             get_element_type,
             undo_command,
             redo_command,
@@ -466,4 +689,75 @@ fn main() {
         ])
         .run(tauri::generate_context!())
         .expect("error while running tauri application")
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn editor_snapshot_populates_the_rust_model() {
+        let snapshot = serde_json::from_str(
+            r#"{
+                "signs": {
+                    "A1": {
+                        "alwaysDisplay": false,
+                        "alwaysDisplayUserDefined": true,
+                        "transliterations": [{
+                            "value": "wr",
+                            "type": "ideogram",
+                            "use": "informative",
+                            "userDefined": true
+                        }],
+                        "parts": [{"code": "A2", "userDefined": true}],
+                        "variants": [{
+                            "baseSign": "A3",
+                            "isSimilar": true,
+                            "degree": "partial",
+                            "userDefined": true
+                        }],
+                        "descriptions": [{
+                            "lang": "en",
+                            "content": "description",
+                            "userDefined": true
+                        }],
+                        "tags": [{"name": "animal", "userDefined": true}]
+                    }
+                },
+                "tags": [{
+                    "name": "animal",
+                    "userDefined": true,
+                    "labels": [{"lang": "en", "label": "Animal", "userDefined": true}]
+                }]
+            }"#,
+        )
+        .expect("snapshot JSON should deserialize");
+        let model = build_sign_info_editor_model(snapshot, vec!["A1".into(), "A2".into()])
+            .expect("snapshot should build a sign-info model");
+
+        let sign = model.sign("A1").expect("A1 should be present");
+        assert!(!sign.is_always_display());
+        assert!(sign.is_always_display_provided_by_user());
+        assert_eq!(
+            sign.properties_named("hasTransliteration")[0].attribute("type"),
+            Some("ideogram")
+        );
+        assert_eq!(
+            sign.properties_named("contains")[0].attribute("partCode"),
+            Some("A2")
+        );
+        assert_eq!(
+            sign.properties_named("variantOf")[0].attribute("linguistic"),
+            Some("partial")
+        );
+        assert_eq!(
+            sign.properties_named("signDescription")[0].content(),
+            "description"
+        );
+        assert_eq!(
+            model.labels_for_tag("animal").expect("tag labels")[0].attribute("label"),
+            Some("Animal")
+        );
+        assert!(!model.is_dirty());
+    }
 }

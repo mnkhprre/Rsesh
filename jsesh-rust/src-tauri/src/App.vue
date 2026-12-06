@@ -114,7 +114,9 @@
             :key="s.code"
             class="sign-btn"
             :title="s.code + (s.unicode ? ' ' + s.unicode : '') + ((s.name_en || s.name_fr) ? ' - ' + (s.name_en || s.name_fr) : '')"
+            draggable="true"
             @click="selectSign(s.code)"
+            @dragstart="startSignDrag($event, s.code)"
           >
             <span class="sign-glyph">{{ s.unicode || s.code }}</span>
             <span class="sign-code">{{ s.code }}</span>
@@ -837,6 +839,13 @@ const selectSign = (code) => {
   getSignInfo()
 }
 
+const startSignDrag = (event, code) => {
+  if (!event.dataTransfer) return
+  event.dataTransfer.setData('application/x-jsesh-sign-code', code)
+  event.dataTransfer.setData('text/plain', code)
+  event.dataTransfer.effectAllowed = 'copy'
+}
+
 const searchSigns = async () => {
   const ptn = (searchPattern.value || '').trim().toLowerCase()
   if (!ptn) { selectCategory(selectedFamily.value); return }
@@ -1437,6 +1446,7 @@ const openMdcText = async (text, name, path = '') => {
 const onDragOver = () => {}
 
 const onDrop = async (event) => {
+  if (event.dataTransfer?.getData('application/x-jsesh-sign-code')) return
   const file = event.dataTransfer?.files?.[0]
   if (!file) return
   try {
