@@ -386,7 +386,9 @@ const paletteResults = computed(() => {
   return source.filter(sign =>
     sign.code.toLocaleLowerCase().includes(query)
     || (sign.name_en || '').toLocaleLowerCase().includes(query)
-    || (sign.name_fr || '').toLocaleLowerCase().includes(query))
+    || (sign.name_fr || '').toLocaleLowerCase().includes(query)
+    || (Array.isArray(sign.values) && sign.values.some(value => value.toLocaleLowerCase().includes(query)))
+    || (Array.isArray(sign.tags) && sign.tags.some(tag => tag.toLocaleLowerCase().includes(query))))
     .slice(0, 80)
 })
 

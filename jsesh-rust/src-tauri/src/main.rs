@@ -1,17 +1,186 @@
 #![cfg_attr(not(debug_assertions), windows_subsystem = "windows")]
 
-use std::collections::{BTreeMap, BTreeSet};
+use std::collections::{BTreeMap, BTreeSet, HashMap};
 use std::path::{Path, PathBuf};
-use std::sync::Mutex;
+use std::sync::{Arc, Mutex, OnceLock};
 use tauri::Manager;
 use uuid::Uuid;
 
 // Import from the main jsesh-rust crate
-use jsesh_rust::parse_mdc;
+use jsesh_rust::{parse_mdc, GlyphProvider, SignDatabase};
 
 struct GlossaryState {
     path: PathBuf,
     glossary: Mutex<jsesh_rust::Glossary>,
+}
+
+struct SignDatabaseState(Arc<dyn SignDatabase>);
+
+#[derive(Default)]
+struct GlyphProviderCache {
+    providers: HashMap<(PathBuf, Option<PathBuf>), Arc<jsesh_rust::FileGlyphProvider>>,
+}
+
+struct GlyphProviderState(Mutex<GlyphProviderCache>);
+
+fn shared_sign_database() -> Result<Arc<dyn SignDatabase>, String> {
+    static DB: OnceLock<Arc<dyn SignDatabase>> = OnceLock::new();
+    if let Some(db) = DB.get() {
+        return Ok(Arc::clone(db));
+    }
+    let boxed = jsesh_rust::create_sign_database().map_err(|e| format!("{e:?}"))?;
+    let arc: Arc<dyn SignDatabase> = Arc::from(boxed);
+    let _ = DB.set(Arc::clone(&arc));
+    Ok(Arc::clone(DB.get().unwrap_or(&arc)))
+}
+
+fn default_glyph_data_dir(app: Option<&tauri::AppHandle>) -> PathBuf {
+    if let Some(handle) = app {
+        if let Ok(resource_dir) = handle.path().resource_dir() {
+            let candidate = resource_dir.join("glyphs-data");
+            if candidate.join("glyph-index.json").is_file() {
+                return candidate;
+            }
+        }
+    }
+    Path::new(env!("CARGO_MANIFEST_DIR"))
+        .join("..")
+        .join("public")
+        .join("glyphs-data")
+}
+
+fn normalize_optional_dir(dir: Option<String>) -> Option<PathBuf> {
+    dir.map(|s| s.trim().to_string())
+        .filter(|s| !s.is_empty())
+        .map(PathBuf::from)
+}
+
+impl GlyphProviderCache {
+    fn get_or_load(
+        &mut self,
+        data_dir: PathBuf,
+        user_dir: Option<PathBuf>,
+    ) -> Result<Arc<jsesh_rust::FileGlyphProvider>, String> {
+        let key = (data_dir.clone(), user_dir.clone());
+        if let Some(provider) = self.providers.get(&key) {
+            return Ok(Arc::clone(provider));
+        }
+        let data_dir_str = data_dir
+            .to_str()
+            .ok_or_else(|| "Invalid glyph data directory path".to_string())?;
+        let mut provider =
+            jsesh_rust::FileGlyphProvider::new(data_dir_str).map_err(|e| format!("{e:?}"))?;
+        if let Some(user_path) = user_dir {
+            let user_str = user_path
+                .to_str()
+                .ok_or_else(|| "Invalid user font directory path".to_string())?;
+            provider = provider.with_user_font_directory(user_str);
+        }
+        let arc = Arc::new(provider);
+        self.providers.insert(key, Arc::clone(&arc));
+        Ok(arc)
+    }
+}
+
+/// JSON payload for `SignInfo` sent over Tauri IPC (`code` serialized as a string).
+#[derive(Debug, Clone, serde::Serialize)]
+struct SignInfoPayload {
+    code: String,
+    name_en: String,
+    name_fr: Option<String>,
+    unicode: Option<String>,
+    category: jsesh_rust::SignCategory,
+    sign_type: jsesh_rust::SignType,
+    family: Option<String>,
+    always_displayed: bool,
+    values: Vec<String>,
+    tags: Vec<String>,
+    variants: Vec<jsesh_rust::SignVariant>,
+    contains: Vec<String>,
+    description: String,
+}
+
+impl From<jsesh_rust::SignInfo> for SignInfoPayload {
+    fn from(info: jsesh_rust::SignInfo) -> Self {
+        Self {
+            code: info.code.code,
+            name_en: info.name_en,
+            name_fr: info.name_fr,
+            unicode: info.unicode,
+            category: info.category,
+            sign_type: info.sign_type,
+            family: info.family,
+            always_displayed: info.always_displayed,
+            values: info.values,
+            tags: info.tags,
+            variants: info.variants,
+            contains: info.contains,
+            description: info.description,
+        }
+    }
+}
+
+fn get_sign_info_json(db: &dyn SignDatabase, code: &str) -> Result<String, String> {
+    let mdc_code = jsesh_rust::ManuelDeCodage::parse(code.trim()).map_err(|e| format!("{e:?}"))?;
+    let sign = db.get_sign_by_code(&mdc_code).map_err(|e| format!("{e:?}"))?;
+    serde_json::to_string(&SignInfoPayload::from(sign)).map_err(|e| e.to_string())
+}
+
+fn list_sign_info_json(db: &dyn SignDatabase) -> Result<String, String> {
+    let signs: Vec<SignInfoPayload> = db
+        .list_signs()
+        .map_err(|e| format!("{e:?}"))?
+        .into_iter()
+        .map(SignInfoPayload::from)
+        .collect();
+    let count = signs.len();
+    serde_json::to_string(&serde_json::json!({ "sign_count": count, "signs": signs }))
+        .map_err(|e| e.to_string())
+}
+
+fn search_signs_json(db: &dyn SignDatabase, pattern: &str) -> Result<String, String> {
+    let signs: Vec<SignInfoPayload> = db
+        .search_signs(pattern)
+        .map_err(|e| format!("{e:?}"))?
+        .into_iter()
+        .map(SignInfoPayload::from)
+        .collect();
+    serde_json::to_string(&signs).map_err(|e| e.to_string())
+}
+
+fn list_sign_families_json(db: &dyn SignDatabase) -> Result<String, String> {
+    let families = db.list_sign_families().map_err(|e| format!("{e:?}"))?;
+    serde_json::to_string(&families).map_err(|e| e.to_string())
+}
+
+fn list_signs_for_family_json(
+    db: &dyn SignDatabase,
+    family: &str,
+    include_variants: bool,
+) -> Result<String, String> {
+    let signs: Vec<SignInfoPayload> = db
+        .signs_for_family(family, include_variants)
+        .map_err(|e| format!("{e:?}"))?
+        .into_iter()
+        .map(SignInfoPayload::from)
+        .collect();
+    serde_json::to_string(&signs).map_err(|e| e.to_string())
+}
+
+fn get_glyph_shape_json(
+    cache: &Mutex<GlyphProviderCache>,
+    code: &str,
+    data_dir: PathBuf,
+    user_dir: Option<PathBuf>,
+) -> Result<String, String> {
+    let provider = {
+        let mut guard = cache
+            .lock()
+            .map_err(|e| format!("Glyph provider lock error: {e}"))?;
+        guard.get_or_load(data_dir, user_dir)?
+    };
+    let shape = provider.shape(code).map_err(|e| format!("{e:?}"))?;
+    serde_json::to_string(&shape).map_err(|e| e.to_string())
 }
 
 #[derive(serde::Deserialize)]
@@ -408,50 +577,18 @@ fn remove_hieroglyph_command(
 // ============================================================
 
 /// Get sign information for a given MDC code.
-///
-/// # Arguments
-/// * `code` - Manuel de Codage sign code (e.g., "A1", "G17")
-///
-/// # Returns
-/// * `Result<String, String>` - Sign information JSON or error message
 #[tauri::command]
-fn get_sign_info(code: String) -> Result<String, String> {
-    // Use the sign database
-    let db_result = jsesh_rust::get_sign_database();
-    match db_result {
-        Ok(db) => {
-            let mdc_code = jsesh_rust::ManuelDeCodage::parse(&code);
-            match mdc_code {
-                Ok(code_obj) => {
-                    let info = db.get_sign_by_code(&code_obj);
-                    match info {
-                        Ok(sign) => serde_json::to_string(&sign).map_err(|e| e.to_string()),
-                        Err(e) => Err(format!("{:?}", e)),
-                    }
-                }
-                Err(e) => Err(format!("{:?}", e)),
-            }
-        }
-        Err(e) => Err(format!("{:?}", e)),
-    }
+fn get_sign_info(
+    state: tauri::State<SignDatabaseState>,
+    code: String,
+) -> Result<String, String> {
+    get_sign_info_json(&*state.0, &code)
 }
 
-/// List available sign info (simplified).
-///
-/// # Returns
-/// * `Result<String, String>` - Sign information or error message
+/// List available sign info (`{"sign_count": N, "signs": [...]}`).
 #[tauri::command]
-fn list_sign_info() -> Result<String, String> {
-    let db_result = jsesh_rust::get_sign_database();
-    match db_result {
-        Ok(db) => {
-            let signs = db.list_signs().unwrap_or_default();
-            let count = signs.len();
-            serde_json::to_string(&serde_json::json!({"sign_count": count, "signs": signs}))
-                .map_err(|e| e.to_string())
-        }
-        Err(e) => Err(format!("{:?}", e)),
-    }
+fn list_sign_info(state: tauri::State<SignDatabaseState>) -> Result<String, String> {
+    list_sign_info_json(&*state.0)
 }
 
 /// Return the bundled JSesh sign-description source while its XML reader is
@@ -596,38 +733,51 @@ fn can_redo_command(
 // Sign palette / glyph IPC (Faz 3)
 // ============================================================
 
-/// Search signs by pattern in code, name or category (JSON `Vec<SignInfo>`).
+/// Search signs by pattern in code, values, tags, variants, parts or description.
 #[tauri::command]
-fn search_signs(pattern: String) -> Result<String, String> {
-    let db = jsesh_rust::get_sign_database().map_err(|e| format!("{e:?}"))?;
-    let signs = db.search_signs(&pattern).map_err(|e| format!("{e:?}"))?;
-    serde_json::to_string(&signs).map_err(|e| e.to_string())
+fn search_signs(
+    state: tauri::State<SignDatabaseState>,
+    pattern: String,
+) -> Result<String, String> {
+    search_signs_json(&*state.0, &pattern)
 }
 
 /// List sign families `(letter, name)` (JSON).
 #[tauri::command]
-fn list_sign_families() -> Result<String, String> {
-    let db = jsesh_rust::get_sign_database().map_err(|e| format!("{e:?}"))?;
-    let families = db.list_sign_families().map_err(|e| format!("{e:?}"))?;
-    serde_json::to_string(&families).map_err(|e| e.to_string())
+fn list_sign_families(state: tauri::State<SignDatabaseState>) -> Result<String, String> {
+    list_sign_families_json(&*state.0)
 }
 
-/// Get a glyph shape (`{d}` SVG path) for a sign code.
-///
-/// `dataDir` is the glyph data root (containing `glyph-index.json` + `glyphs/`);
-/// defaults to `jsesh-rust/public/glyphs-data`.
+/// List signs belonging to a Gardiner family (`A`, `Aa`, `NL`, etc.).
 #[tauri::command]
-fn get_glyph_shape(code: String, data_dir: Option<String>) -> Result<String, String> {
-    let dir = data_dir.unwrap_or_else(|| {
-        concat!(env!("CARGO_MANIFEST_DIR"), "/../public/glyphs-data").to_string()
-    });
-    let provider = jsesh_rust::FileGlyphProvider::new(&dir).map_err(|e| format!("{e:?}"))?;
-    use jsesh_rust::GlyphProvider;
-    let shape = provider.shape(&code).map_err(|e| format!("{e:?}"))?;
-    serde_json::to_string(&shape).map_err(|e| e.to_string())
+fn list_signs_for_family(
+    state: tauri::State<SignDatabaseState>,
+    family: String,
+    include_variants: Option<bool>,
+) -> Result<String, String> {
+    list_signs_for_family_json(&*state.0, &family, include_variants.unwrap_or(true))
+}
+
+/// Get a glyph shape (`{d, evenOdd}` SVG path) for a sign code.
+///
+/// Uses a managed `FileGlyphProvider` cache; `dataDir` defaults to
+/// bundled `glyphs-data` and `userDir` optionally overrides glyphs from a user font folder.
+#[tauri::command]
+fn get_glyph_shape(
+    app: tauri::AppHandle,
+    state: tauri::State<GlyphProviderState>,
+    code: String,
+    data_dir: Option<String>,
+    user_dir: Option<String>,
+) -> Result<String, String> {
+    let data_path = normalize_optional_dir(data_dir)
+        .unwrap_or_else(|| default_glyph_data_dir(Some(&app)));
+    let user_path = normalize_optional_dir(user_dir);
+    get_glyph_shape_json(&state.0, &code, data_path, user_path)
 }
 
 fn main() {
+    let sign_db = shared_sign_database().expect("failed to initialize sign database");
     tauri::Builder::default()
         .plugin(tauri_plugin_dialog::init())
         .plugin(tauri_plugin_fs::init())
@@ -660,6 +810,8 @@ fn main() {
             });
             Ok(())
         })
+        .manage(SignDatabaseState(sign_db))
+        .manage(GlyphProviderState(Mutex::new(GlyphProviderCache::default())))
         .manage(std::sync::Mutex::new(jsesh_rust::DocumentState::new()))
         .manage(Mutex::new(
             jsesh_rust::SignInfoModel::from_codes(Vec::new()),
@@ -677,6 +829,7 @@ fn main() {
             get_system_sign_descriptions_xml,
             search_signs,
             list_sign_families,
+            list_signs_for_family,
             get_glyph_shape,
             sync_sign_info_editor_model,
             get_sign_info_editor_model,
@@ -759,5 +912,59 @@ mod tests {
             Some("Animal")
         );
         assert!(!model.is_dirty());
+    }
+
+    #[test]
+    fn palette_and_glyph_ipc_helpers_return_full_payloads_and_reuse_cache() {
+        let db = shared_sign_database().expect("shared sign database");
+        let a1_json: serde_json::Value =
+            serde_json::from_str(&get_sign_info_json(&*db, "A1").expect("get_sign_info"))
+                .expect("valid JSON");
+        assert_eq!(a1_json["code"], "A1");
+        assert_eq!(a1_json["family"], "A");
+        assert_eq!(a1_json["always_displayed"], true);
+        assert!(a1_json["values"].as_array().unwrap().iter().any(|v| v == "i"));
+        assert!(a1_json["tags"].as_array().unwrap().iter().any(|v| v == "seated"));
+
+        let list_json: serde_json::Value =
+            serde_json::from_str(&list_sign_info_json(&*db).expect("list_sign_info"))
+                .expect("valid JSON");
+        assert!(list_json["sign_count"].as_u64().unwrap() > 6000);
+        assert_eq!(list_json["signs"][0]["code"], "A1");
+
+        let fam_signs: serde_json::Value = serde_json::from_str(
+            &list_signs_for_family_json(&*db, "A", false).expect("family A"),
+        )
+        .expect("valid JSON");
+        let fam_codes: Vec<&str> = fam_signs
+            .as_array()
+            .unwrap()
+            .iter()
+            .filter_map(|s| s["code"].as_str())
+            .collect();
+        assert!(fam_codes.contains(&"A1"));
+        assert!(!fam_codes.contains(&"A1A"));
+        assert!(!fam_codes.contains(&"Aa1"));
+
+        let search_json: serde_json::Value =
+            serde_json::from_str(&search_signs_json(&*db, "nfr").expect("search_signs"))
+                .expect("valid JSON");
+        assert_eq!(search_json[0]["code"], "F35");
+
+        let families_json: serde_json::Value =
+            serde_json::from_str(&list_sign_families_json(&*db).expect("families"))
+                .expect("valid JSON");
+        assert_eq!(families_json[0][0], "A");
+
+        let cache = Mutex::new(GlyphProviderCache::default());
+        let data_dir = default_glyph_data_dir(None);
+        let shape_json: serde_json::Value = serde_json::from_str(
+            &get_glyph_shape_json(&cache, "O29V", data_dir.clone(), None).expect("shape"),
+        )
+        .expect("valid JSON");
+        assert!(!shape_json["d"].as_str().unwrap().is_empty());
+        let guard = cache.lock().unwrap();
+        let provider = guard.providers.get(&(data_dir, None)).unwrap();
+        assert_eq!(provider.cached_len(), 1);
     }
 }

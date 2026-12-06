@@ -113,7 +113,7 @@
             v-for="s in searchResults"
             :key="s.code"
             class="sign-btn"
-            :title="s.code + (s.unicode ? ' ' + s.unicode : '') + ((s.name_en || s.name_fr) ? ' - ' + (s.name_en || s.name_fr) : '')"
+            :title="signTooltip(s)"
             draggable="true"
             @click="selectSign(s.code)"
             @dragstart="startSignDrag($event, s.code)"
@@ -785,6 +785,26 @@ const families = ref([
   ['X','Loaves'],['Y','Writing'],['Z','Strokes'],
 ])
 
+const normalizeSignEntry = (sign) => ({
+  ...sign,
+  code: typeof sign?.code === 'string' ? sign.code : (sign?.code?.code || ''),
+})
+
+const signFamilyOf = (sign) => {
+  if (sign?.family) return String(sign.family).toUpperCase()
+  const match = String(sign?.code || '').match(/^(?:US[0-9]+)?(Aa|Ff|NL|NU|[A-Z])[0-9]/i)
+  return match ? match[1].toUpperCase() : ''
+}
+
+const signTooltip = (sign) => {
+  const parts = [sign.code]
+  if (sign.unicode) parts.push(sign.unicode)
+  const label = sign.name_en || sign.name_fr
+  if (label && label !== sign.code) parts.push(`- ${label}`)
+  if (Array.isArray(sign.values) && sign.values.length) parts.push(`[${sign.values.join(', ')}]`)
+  return parts.join(' ')
+}
+
 const loadSignPalette = async () => {
   // Prefer the Rust sign database IPC (`sign-info.json` ~6930 signs + families).
   try {
@@ -795,7 +815,8 @@ const loadSignPalette = async () => {
   try {
     const json = await invoke('list_sign_info')
     const data = JSON.parse(json)
-    const signs = Array.isArray(data) ? data : (data.signs || [])
+    const rawSigns = Array.isArray(data) ? data : (data.signs || [])
+    const signs = rawSigns.map(normalizeSignEntry).filter(s => s.code)
     allSigns.value = signs
     allSignCodes.value = signs.map(s => s.code).sort((a, b) => a.localeCompare(b, undefined, { numeric: true, sensitivity: 'base' }))
     selectCategory(selectedFamily.value)
@@ -822,8 +843,8 @@ const loadSignPalette = async () => {
 const signsForFamily = (family) => {
   const f = (family || '').toUpperCase()
   const source = allSigns.value.length ? allSigns.value : allSignCodes.value.map(code => ({ code }))
-  return source
-    .filter(s => (s.code || '').toUpperCase().startsWith(f))
+  if (!f) return source
+  return source.filter(s => signFamilyOf(s) === f)
 }
 
 const selectCategory = (cat) => {
@@ -847,12 +868,13 @@ const startSignDrag = (event, code) => {
 }
 
 const searchSigns = async () => {
-  const ptn = (searchPattern.value || '').trim().toLowerCase()
+  const rawPattern = (searchPattern.value || '').trim()
+  const ptn = rawPattern.toLowerCase()
   if (!ptn) { selectCategory(selectedFamily.value); return }
   // Prefer Rust `search_signs` IPC; fall back to client-side filter.
   try {
-    const r = await invoke('search_signs', { pattern: ptn })
-    const results = JSON.parse(r)
+    const r = await invoke('search_signs', { pattern: rawPattern })
+    const results = JSON.parse(r).map(normalizeSignEntry)
     searchCount.value = results.length
     searchResults.value = results.slice(0, 120)
     return
@@ -861,7 +883,10 @@ const searchSigns = async () => {
   const filtered = source.filter(s =>
     (s.code || '').toLowerCase().includes(ptn) ||
     (s.name_en || '').toLowerCase().includes(ptn) ||
-    (s.name_fr || '').toLowerCase().includes(ptn))
+    (s.name_fr || '').toLowerCase().includes(ptn) ||
+    (Array.isArray(s.values) && s.values.some(v => v.toLowerCase().includes(ptn))) ||
+    (Array.isArray(s.tags) && s.tags.some(t => t.toLowerCase().includes(ptn))) ||
+    (s.description || '').toLowerCase().includes(ptn))
   searchCount.value = filtered.length
   searchResults.value = filtered.slice(0, 120)
 }
@@ -888,11 +913,24 @@ const parseMDC = async () => {
   } catch (e) { parseResult.value = 'Error: ' + (e.message || e); jsonOutput.value = ''; currentDocument.value = null; svgOutput.value = '' }
 }
 
+const formatSignSummary = (info) => {
+  const code = typeof info.code === 'string' ? info.code : (info.code?.code || signCode.value)
+  const lines = [`${code}${info.family ? ` [${info.family}]` : ''}${info.always_displayed ? ' · basic' : ''}`]
+  if (Array.isArray(info.values) && info.values.length) lines.push(`Values: ${info.values.join(', ')}`)
+  if (Array.isArray(info.tags) && info.tags.length) lines.push(`Tags: ${info.tags.join(', ')}`)
+  if (Array.isArray(info.variants) && info.variants.length) {
+    lines.push(`Variants: ${info.variants.map(v => `${v.code} (${v.type})`).join(', ')}`)
+  }
+  if (Array.isArray(info.contains) && info.contains.length) lines.push(`Contains: ${info.contains.join(', ')}`)
+  if (lines.length === 1) return `${info.name_en} (${info.category})`
+  return lines.join('\n')
+}
+
 const getSignInfo = async () => {
   try {
     const r = await invoke('get_sign_info', { code: signCode.value })
-    const info = JSON.parse(r)
-    signResult.value = info.name_en + ' (' + info.category + ')'
+    const info = normalizeSignEntry(JSON.parse(r))
+    signResult.value = formatSignSummary(info)
     jsonOutput.value = JSON.stringify(info, null, 2)
   } catch (e) { signResult.value = 'Error: ' + (e.message || e); jsonOutput.value = '' }
 }

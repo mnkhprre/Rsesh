@@ -37,6 +37,59 @@ pub struct SignInfo {
     pub category: SignCategory,
     /// Whether the sign is a determinative, phonetic, etc.
     pub sign_type: SignType,
+    /// Gardiner family code (e.g., "A", "Aa", "Ff", "NL", "NU").
+    #[serde(default)]
+    pub family: Option<String>,
+    /// Listed when variants are hidden (`b == 1` in `sign-info.json`).
+    #[serde(default)]
+    pub always_displayed: bool,
+    /// Phonetic or semantic values (`v` in `sign-info.json`).
+    #[serde(default)]
+    pub values: Vec<String>,
+    /// Descriptive tags (`t` in `sign-info.json`).
+    #[serde(default)]
+    pub tags: Vec<String>,
+    /// Directly recorded variants (`var` in `sign-info.json`).
+    #[serde(default)]
+    pub variants: Vec<SignVariant>,
+    /// Codes of signs contained within this sign (`in` in `sign-info.json`).
+    #[serde(default)]
+    pub contains: Vec<String>,
+    /// MdC sign description (`d` in `sign-info.json`).
+    #[serde(default)]
+    pub description: String,
+}
+
+/// How much a variant shares the uses of its base sign (`SignVariantType`).
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default, serde::Serialize, serde::Deserialize)]
+#[serde(rename_all = "UPPERCASE")]
+pub enum SignVariantType {
+    Full,
+    Partial,
+    Other,
+    No,
+    #[default]
+    Unspecified,
+}
+
+impl SignVariantType {
+    pub fn parse(value: &str) -> Self {
+        match value.trim().to_ascii_uppercase().as_str() {
+            "FULL" => Self::Full,
+            "PARTIAL" => Self::Partial,
+            "OTHER" => Self::Other,
+            "NO" => Self::No,
+            _ => Self::Unspecified,
+        }
+    }
+}
+
+/// A sign variant recorded for a `SignInfo` (`[code, type]`).
+#[derive(Debug, Clone, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
+pub struct SignVariant {
+    pub code: String,
+    #[serde(rename = "type")]
+    pub variant_type: SignVariantType,
 }
 
 /// The category of an Egyptian sign.
