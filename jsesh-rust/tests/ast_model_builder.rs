@@ -35,6 +35,43 @@ fn vertical_stack_cadrat_becomes_cadrat() {
 }
 
 #[test]
+fn zone_keeps_cadrat_structure() {
+    let doc = build("%zone[name=top](A1*A2)");
+    match &doc.top_items[0] {
+        TopItem::Zone(zone) => match &zone.content.items[0] {
+            TopItem::Cadrat(cadrat) => {
+                assert_eq!(cadrat.h_boxes.len(), 1);
+                assert_eq!(cadrat.h_boxes[0].elements.len(), 2);
+            }
+            other => panic!("expected zone cadrat, got {other:?}"),
+        },
+        other => panic!("expected Zone, got {other:?}"),
+    }
+}
+
+#[test]
+fn cartouche_keeps_inner_cadrat_structure() {
+    let doc = build("<s1 A1*A2 s2>");
+    match &doc.top_items[0] {
+        TopItem::Cartouche(cartouche) => {
+            assert!(matches!(cartouche.text.top_items[0], TopItem::Cadrat(_)));
+        }
+        other => panic!("expected Cartouche, got {other:?}"),
+    }
+}
+
+#[test]
+fn subcadrat_keeps_nested_cadrat_structure() {
+    let doc = build("(A1*A2)");
+    match &doc.top_items[0] {
+        TopItem::SubCadrat(subcadrat) => {
+            assert!(matches!(subcadrat.content[0], TopItem::Cadrat(_)));
+        }
+        other => panic!("expected SubCadrat, got {other:?}"),
+    }
+}
+
+#[test]
 fn shaded_single_sign_is_not_simplified_away() {
     let doc = build("A1#1234");
     // shading `#1234` -> cadrat shading; not unnecessary -> kept as Cadrat

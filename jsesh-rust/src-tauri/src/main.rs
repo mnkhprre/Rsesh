@@ -49,6 +49,7 @@ fn create_empty_document_command() -> Result<String, String> {
             author: None,
             creation_date: None,
             commentary: None,
+            header_properties: Vec::new(),
         },
     };
     serde_json::to_string(&text).map_err(|e| e.to_string())
