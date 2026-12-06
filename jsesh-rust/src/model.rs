@@ -134,6 +134,16 @@ pub enum HieroglyphSubType {
     Phonetic,
 }
 
+/// MdC word-ending marker attached to a sign.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default, serde::Serialize, serde::Deserialize)]
+#[serde(rename_all = "SCREAMING_SNAKE_CASE")]
+pub enum ModelWordEnding {
+    #[default]
+    None,
+    WordEnd,
+    SentenceEnd,
+}
+
 /// A single Egyptian hieroglyph.
 #[derive(Debug, Clone, PartialEq, serde::Serialize, serde::Deserialize)]
 pub struct Hieroglyph {
@@ -157,6 +167,9 @@ pub struct Hieroglyph {
     /// Modifiers (rotation, shading, etc.) - Phase 1 expansion.
     #[serde(default)]
     pub modifiers: Vec<Modifier>,
+    /// Word or sentence ending marker following this sign.
+    #[serde(default)]
+    pub ending_code: ModelWordEnding,
 }
 
 /// A top-level item in a hieroglyphic document.
@@ -167,7 +180,7 @@ pub enum TopItem {
     Cartouche(Cartouche),
     Zone(Zone),
     AbsoluteTab(u32),
-    Tab(Option<TabStop>),
+    Tab(DynamicTab),
     HRule,
     LineBreak,
     PageBreak,
@@ -400,6 +413,27 @@ pub enum TabAlignment {
     Right,
 }
 
+/// A dynamic `%tab`, including its requested stop and preceding-cell alignment.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default, serde::Serialize, serde::Deserialize)]
+pub struct DynamicTab {
+    /// Requested stop index; zero means the next stop.
+    #[serde(default)]
+    pub index: u32,
+    #[serde(default)]
+    pub alignment: LineAlignment,
+}
+
+/// Alignment of the text cell preceding a dynamic tab.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default, serde::Serialize, serde::Deserialize)]
+#[serde(rename_all = "SCREAMING_SNAKE_CASE")]
+pub enum LineAlignment {
+    #[default]
+    Start,
+    End,
+    Center,
+    Justify,
+}
+
 /// A running annotation (haplography or lacuna).
 #[derive(Debug, Clone, PartialEq, serde::Serialize, serde::Deserialize)]
 pub struct RunningAnnotation {
@@ -411,6 +445,16 @@ pub struct RunningAnnotation {
     pub annotation_kind: RunningAnnotationKind,
     /// Position type
     pub position: AnnotationPosition,
+    /// Annotation length in percent of a quadrat.
+    #[serde(default = "default_running_annotation_percent")]
+    pub percent: i32,
+    /// Whether the annotation fills its tab cell or line.
+    #[serde(default)]
+    pub fill: bool,
+}
+
+fn default_running_annotation_percent() -> i32 {
+    100
 }
 
 /// Kind of running annotation.

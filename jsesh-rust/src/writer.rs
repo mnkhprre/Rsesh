@@ -11,11 +11,18 @@ use crate::layout_settings::{format_layout_setting, SettingValue, LAYOUT_SETTING
 
 /// Serialize a hieroglyphic text back to MDC.
 pub fn to_mdc(text: &HieroglyphicText) -> String {
-    let mut parts: Vec<String> = Vec::new();
-    for item in &text.top_items {
+    let mut out = String::new();
+    let mut wants_minus = true;
+    for (index, item) in text.top_items.iter().enumerate() {
+        if index > 0 && wants_minus {
+            out.push('-');
+        }
+        let mut parts = Vec::new();
         write_top_item(&mut parts, item);
+        out.push_str(&parts.join(" "));
+        wants_minus = !matches!(item, TopItem::LineBreak | TopItem::PageBreak);
     }
-    parts.join(" ")
+    out
 }
 
 /// Serialize as a full `.gly` document: JSesh header + `+s` + body.
@@ -66,15 +73,48 @@ fn write_top_item(parts: &mut Vec<String>, item: &TopItem) {
             }
         }
         TopItem::AbsoluteTab(n) => parts.push(format!("?{n}")),
-        TopItem::Tab(_) => parts.push("%tab".to_string()),
+        TopItem::Tab(tab) => {
+            let mut options = Vec::new();
+            if tab.index > 0 {
+                options.push(format!("n={}", tab.index));
+            }
+            let alignment = match tab.alignment {
+                LineAlignment::Start => None,
+                LineAlignment::End => Some("end"),
+                LineAlignment::Center => Some("center"),
+                LineAlignment::Justify => Some("justify"),
+            };
+            if let Some(alignment) = alignment {
+                options.push(format!("align={alignment}"));
+            }
+            if options.is_empty() {
+                parts.push("%tab".to_string());
+            } else {
+                parts.push(format!("%tab[{}]", options.join(",")));
+            }
+        }
         TopItem::HRule => parts.push("{l0,100}".to_string()),
         TopItem::AlphabeticText(t) => parts.push(alphabetic_mdc(t)),
         TopItem::Superscript(s) => parts.push(format!("|{}", s.text)),
-        TopItem::RunningAnnotation(a) => parts.push(match a.annotation_kind {
-            RunningAnnotationKind::Haplography => "%haplography".to_string(),
-            RunningAnnotationKind::Lacuna => "%lacuna".to_string(),
-            RunningAnnotationKind::Other => String::new(),
-        }),
+        TopItem::RunningAnnotation(a) => {
+            let kind = match a.annotation_kind {
+                RunningAnnotationKind::Haplography => "haplography",
+                RunningAnnotationKind::Lacuna => "lacuna",
+                RunningAnnotationKind::Other => "",
+            };
+            if !kind.is_empty() {
+                let size = if a.fill {
+                    "fill".to_string()
+                } else {
+                    if a.percent > 0 {
+                        a.percent.to_string()
+                    } else {
+                        "100".to_string()
+                    }
+                };
+                parts.push(format!("%{kind}[size={size}]"));
+            }
+        }
         TopItem::ComplexLigature(l) => {
             let mut out = String::new();
             if let Some(before) = &l.before_group {
@@ -171,6 +211,11 @@ fn hieroglyph_mdc(h: &Hieroglyph) -> String {
         if let Some(v) = &m.value {
             out.push_str(v);
         }
+    }
+    match h.ending_code {
+        ModelWordEnding::None => {}
+        ModelWordEnding::WordEnd => out.push('_'),
+        ModelWordEnding::SentenceEnd => out.push_str("__"),
     }
     out
 }

@@ -53,6 +53,79 @@ fn round_trip_preserves_sign_modifiers() {
 }
 
 #[test]
+fn round_trip_preserves_word_and_sentence_endings() {
+    let doc = parse_mdc(r"A1\R90_-A2__-A3").expect("parse");
+    let out = to_mdc(&doc);
+    assert_eq!(out, r"A1\R90_-A2__-A3");
+
+    let reparsed = parse_mdc(&out).expect("re-parse");
+    let endings: Vec<_> = reparsed
+        .top_items
+        .iter()
+        .filter_map(|item| match item {
+            TopItem::Hieroglyph(h) => Some(h.ending_code),
+            _ => None,
+        })
+        .collect();
+    assert_eq!(
+        endings,
+        vec![
+            jsesh_rust::ModelWordEnding::WordEnd,
+            jsesh_rust::ModelWordEnding::SentenceEnd,
+            jsesh_rust::ModelWordEnding::None,
+        ]
+    );
+}
+
+#[test]
+fn running_annotations_preserve_size_and_fill_options() {
+    let doc = parse_mdc(
+        "%haplography[size=250]-%lacuna[size=fill]-%haplography",
+    )
+    .expect("parse");
+    let annotations: Vec<_> = doc
+        .top_items
+        .iter()
+        .filter_map(|item| match item {
+            TopItem::RunningAnnotation(annotation) => Some(annotation),
+            _ => None,
+        })
+        .collect();
+    assert_eq!(annotations.len(), 3);
+    assert_eq!(annotations[0].percent, 250);
+    assert!(!annotations[0].fill);
+    assert!(annotations[1].fill);
+    assert_eq!(annotations[2].percent, 100);
+    assert!(!annotations[2].fill);
+    assert_eq!(
+        to_mdc(&doc),
+        "%haplography[size=250]-%lacuna[size=fill]-%haplography[size=100]"
+    );
+}
+
+#[test]
+fn dynamic_tabs_preserve_index_and_cell_alignment() {
+    let doc = parse_mdc("%tab[n=3,align=end]-%tab[align=center]-%tab").expect("parse");
+    let tabs: Vec<_> = doc
+        .top_items
+        .iter()
+        .filter_map(|item| match item {
+            TopItem::Tab(tab) => Some(tab),
+            _ => None,
+        })
+        .collect();
+    assert_eq!(tabs.len(), 3);
+    assert_eq!(tabs[0].index, 3);
+    assert_eq!(tabs[0].alignment, jsesh_rust::LineAlignment::End);
+    assert_eq!(tabs[1].alignment, jsesh_rust::LineAlignment::Center);
+    assert_eq!(tabs[2], &jsesh_rust::DynamicTab::default());
+    assert_eq!(
+        to_mdc(&doc),
+        "%tab[n=3,align=end]-%tab[align=center]-%tab"
+    );
+}
+
+#[test]
 fn structural_writer_preserves_complex_ligature_groups() {
     let ast = jsesh_rust::parse_document("A1^^^A2&&&A3").expect("parse AST");
     let doc = jsesh_rust::AstModelBuilder::new().build(&ast);
@@ -98,7 +171,7 @@ fn to_mdc_document_emits_header_and_start_marker() {
     let doc = parse_mdc("A1 A2").expect("parse");
     let out = to_mdc_document(&doc);
     assert!(out.starts_with("++JSesh_Info 2.0 +s"), "{out}");
-    assert!(out.contains("+s A1 A2"), "{out}");
+    assert!(out.contains("+s A1_-A2"), "{out}");
     // re-parse the emitted document
     let re = parse_mdc(&out).expect("re-parse document");
     assert_eq!(hieroglyphs(&re), vec!["A1", "A2"]);

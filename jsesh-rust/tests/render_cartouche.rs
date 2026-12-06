@@ -16,6 +16,7 @@ fn renders_cartouche_frame() {
         is_grammar: false,
         position: HieroglyphPosition::Absolute { x: 0.0, y: 0.0 },
         modifiers: vec![],
+        ending_code: jsesh_rust::ModelWordEnding::None,
     };
     let inner = HieroglyphicText { top_items: vec![TopItem::Hieroglyph(inner_h)], metadata: ModelMetadata::default() };
     let doc = HieroglyphicText {

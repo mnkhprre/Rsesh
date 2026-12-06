@@ -122,10 +122,11 @@ fn append_top_item(out: &mut Vec<TopItem>, item: &AstTopItem) {
         AstTopItem::AbsoluteTab(tab) => {
             out.push(TopItem::AbsoluteTab(tab.stop_width.max(0) as u32))
         }
-        AstTopItem::Tab(_) => out.push(TopItem::Tab(None)),
+        AstTopItem::Tab(tab) => out.push(TopItem::Tab(build_tab(tab))),
         AstTopItem::HRule(_) => out.push(TopItem::HRule),
         AstTopItem::Zone(zone) => out.push(TopItem::Zone(build_zone(zone))),
         AstTopItem::RunningAnnotation(a) => {
+            let (percent, fill) = running_annotation_size(&a.options);
             out.push(TopItem::RunningAnnotation(RunningAnnotation {
                 id: Uuid::new_v4(),
                 text: String::new(),
@@ -134,9 +135,49 @@ fn append_top_item(out: &mut Vec<TopItem>, item: &AstTopItem) {
                     AstRunningAnnotationKind::Lacuna => RunningAnnotationKind::Lacuna,
                 },
                 position: AnnotationPosition::Full,
+                percent,
+                fill,
             }))
         }
     }
+}
+
+fn build_tab(tab: &AstTab) -> DynamicTab {
+    let alignment = match tab.options.option_string("align", None).as_deref() {
+        Some("end") => LineAlignment::End,
+        Some("center") => LineAlignment::Center,
+        Some("justify") => LineAlignment::Justify,
+        _ => LineAlignment::Start,
+    };
+    DynamicTab {
+        index: tab.options.option_int("n", 0).max(0) as u32,
+        alignment,
+    }
+}
+
+fn running_annotation_size(options: &AstOptionList) -> (i32, bool) {
+    let mut percent = 100;
+    let mut fill = false;
+    for option in &options.options {
+        if option.name != "size" {
+            continue;
+        }
+        match &option.value {
+            AstOptionValue::Int { value } => {
+                percent = if *value > 0 { *value } else { 100 };
+                fill = false;
+            }
+            AstOptionValue::Text { value } => {
+                percent = 100;
+                fill = value == "fill";
+            }
+            AstOptionValue::Flag => {
+                percent = 100;
+                fill = false;
+            }
+        }
+    }
+    (percent, fill)
 }
 
 fn build_zone(zone: &AstZone) -> Zone {
@@ -538,6 +579,11 @@ fn to_model_hieroglyph(h: &AstHieroglyph) -> Hieroglyph {
         position: HieroglyphPosition::Absolute {
             x: h.x as f32,
             y: h.y as f32,
+        },
+        ending_code: match h.ending_code {
+            WordEnding::None => ModelWordEnding::None,
+            WordEnding::WordEnd => ModelWordEnding::WordEnd,
+            WordEnding::SentenceEnd => ModelWordEnding::SentenceEnd,
         },
         modifiers: h
             .modifiers
