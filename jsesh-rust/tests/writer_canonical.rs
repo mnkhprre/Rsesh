@@ -219,7 +219,7 @@ fn to_mdc_document_emits_header_and_body() {
 #[test]
 fn state_toggles_round_trip_across_breaks_and_zones() {
     let ast = jsesh_rust::parse_document(
-        "$r-A1-#b-A2-$b-A3-#e-A4 ! $r-A5-%zone(A6)",
+        "$r-A1-#b-A2-$b-A3-#e-A4-! $r-A5-%zone(A6)",
     )
     .expect("parse AST");
     let doc = jsesh_rust::AstModelBuilder::new().build(&ast);
