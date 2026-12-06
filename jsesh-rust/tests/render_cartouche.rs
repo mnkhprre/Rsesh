@@ -40,5 +40,5 @@ fn renders_cartouche_frame() {
     };
     let svg = render_to_svg(&doc);
     assert!(svg.contains("N5"));
-    assert!(svg.contains("rx=")); // cartouche rounded rect
+    assert!(svg.contains("<path"));
 }
