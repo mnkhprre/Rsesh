@@ -192,13 +192,19 @@ impl GlyphIndex {
         code.to_string()
     }
 
-    /// Native glyph size `(width, height)` for a canonical code, if known.
-    pub fn size(&self, code: &str) -> Option<(f32, f32)> {
+    /// Native glyph size `(width, height)` for a canonical code, if known (`f64`).
+    pub fn size_f64(&self, code: &str) -> Option<(f64, f64)> {
         let entry = self.glyphs.get(code)?;
         let arr = entry.as_array()?;
-        let w = arr.first()?.as_f64()? as f32;
-        let h = arr.get(1)?.as_f64()? as f32;
+        let w = arr.first()?.as_f64()?;
+        let h = arr.get(1)?.as_f64()?;
         Some((w, h))
+    }
+
+    /// Native glyph size `(width, height)` for a canonical code, if known.
+    pub fn size(&self, code: &str) -> Option<(f32, f32)> {
+        let (w, h) = self.size_f64(code)?;
+        Some((w as f32, h as f32))
     }
 
     /// Ligature zone `index` (`0`: before, `1`: after, `2`: below) for a canonical code.
@@ -303,6 +309,10 @@ pub trait GlyphProvider {
     /// Native glyph size (width, height) if known.
     fn size(&self, _code: &str) -> Option<(f32, f32)> {
         None
+    }
+    /// Native glyph size (width, height) at full `f64` precision, if known.
+    fn size_f64(&self, code: &str) -> Option<(f64, f64)> {
+        self.size(code).map(|(w, h)| (w as f64, h as f64))
     }
     /// Ligature zone `index` (`0`: before, `1`: after, `2`: below) if known.
     fn ligature_zone(&self, _code: &str, _index: usize) -> Option<LigatureZone> {
@@ -456,13 +466,17 @@ impl GlyphProvider for FileGlyphProvider {
         codes
     }
 
-    fn size(&self, code: &str) -> Option<(f32, f32)> {
+    fn size_f64(&self, code: &str) -> Option<(f64, f64)> {
         let canonical = self.canonical_code(code);
         if let Some(sign) = self.find_embedded(&canonical) {
             let rendering = crate::embedded_signs::embedded_sign_rendering(sign)?;
-            return Some((rendering.w as f32, rendering.h as f32));
+            return Some((rendering.w, rendering.h));
         }
-        self.index.size(&canonical)
+        self.index.size_f64(&canonical)
+    }
+
+    fn size(&self, code: &str) -> Option<(f32, f32)> {
+        self.size_f64(code).map(|(w, h)| (w as f32, h as f32))
     }
 
     fn ligature_zone(&self, code: &str, index: usize) -> Option<LigatureZone> {

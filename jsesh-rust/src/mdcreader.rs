@@ -28,6 +28,17 @@ pub fn parse_mdc(mdc: &str) -> ModelResult<HieroglyphicText> {
     Ok(AstModelBuilder::new().build_flat(&ast))
 }
 
+/// Parse a Manuel de Codage string into a structural [`HieroglyphicText`] document
+/// preserving cadrats, rows, cartouches, zones, and inner groups (matching
+/// [`AstModelBuilder::build`] and `read_gly`).
+pub fn parse_mdc_structural(mdc: &str) -> ModelResult<HieroglyphicText> {
+    let (properties, body) = crate::io::parse_jsesh_header(mdc);
+    let ast = parse_document(body).map_err(|e| ModelError::ParserError(e.to_string()))?;
+    let mut text = AstModelBuilder::new().build(&ast);
+    text.metadata.header_properties = properties;
+    Ok(text)
+}
+
 /// AST -> document model bridge (`jsesh.mdcreader.AstModelBuilder`).
 ///
 /// Bounded scope: the current model is coarse, so nested AST groups are
