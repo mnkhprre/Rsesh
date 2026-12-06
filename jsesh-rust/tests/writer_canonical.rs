@@ -53,6 +53,47 @@ fn round_trip_preserves_sign_modifiers() {
 }
 
 #[test]
+fn structural_writer_preserves_complex_ligature_groups() {
+    let ast = jsesh_rust::parse_document("A1^^^A2&&&A3").expect("parse AST");
+    let doc = jsesh_rust::AstModelBuilder::new().build(&ast);
+    let out = to_mdc(&doc);
+    assert!(out.contains("A1^^^A2&&&A3"), "{out}");
+
+    let reparsed = jsesh_rust::parse_document(&out).expect("re-parse MdC");
+    let item = &reparsed.top_items.items[0];
+    let jsesh_rust::AstTopItem::Cadrat(cadrat) = item else {
+        panic!("expected Cadrat, got {item:?}");
+    };
+    assert!(matches!(
+        cadrat.h_boxes[0].elements[0],
+        jsesh_rust::AstInnerGroup::ComplexLigature(_)
+    ));
+}
+
+#[test]
+fn structural_writer_preserves_zone_parameters() {
+    let ast = jsesh_rust::parse_document(
+        "%zone[name=note,layout=columns,dir=rl,linegap=12,linegap=37,scale=50,width=120,height=80,tabgap=5,separator=2,frame,fill=no,fill=yes](A1)",
+    )
+    .expect("parse AST");
+    let doc = jsesh_rust::AstModelBuilder::new().build(&ast);
+    let out = to_mdc(&doc);
+    assert_eq!(
+        out,
+        "%zone[name=note,layout=columns,dir=rl,linegap=37,scale=50,width=120,height=80,tabgap=5,separator=2,frame,fill=yes](A1)"
+    );
+
+    let reparsed = parse_mdc(&out).expect("re-parse MdC");
+    let TopItem::Zone(zone) = &reparsed.top_items[0] else {
+        panic!("expected Zone");
+    };
+    assert_eq!(zone.properties.scale, Some(50));
+    assert_eq!(zone.properties.layout_settings.len(), 3);
+    assert!(zone.properties.frame);
+    assert!(zone.properties.fill);
+}
+
+#[test]
 fn to_mdc_document_emits_header_and_start_marker() {
     let doc = parse_mdc("A1 A2").expect("parse");
     let out = to_mdc_document(&doc);

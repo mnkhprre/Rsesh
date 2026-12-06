@@ -248,28 +248,17 @@ pub struct Modifier {
     pub value: Option<String>,
 }
 
-/// Properties of a complex ligature.
-#[derive(Debug, Clone, PartialEq, serde::Serialize, serde::Deserialize)]
-pub struct ComplexLigatureProperties {
-    /// Text orientation
-    pub orientation: TextOrientation,
-    /// Spacing factor
-    pub spacing: f32,
-    /// Whether the ligature is composite (multiple signs)
-    pub is_composite: bool,
-}
-
 /// A complex ligature of multiple signs.
 #[derive(Debug, Clone, PartialEq, serde::Serialize, serde::Deserialize)]
 pub struct ComplexLigature {
     /// Unique identifier
     pub id: uuid::Uuid,
-    /// The individual sign codes
-    pub signs: Vec<String>,
-    /// The resulting code representation
-    pub result_code: ManuelDeCodage,
-    /// Properties of the ligature
-    pub properties: ComplexLigatureProperties,
+    /// Element placed before the central sign (`^^^`).
+    pub before_group: Option<Box<TopItem>>,
+    /// The central sign of the complex ligature.
+    pub hieroglyph: Hieroglyph,
+    /// Element placed after the central sign (`&&&`).
+    pub after_group: Option<Box<TopItem>>,
 }
 
 /// A cadrat (filling block / quadrat group).
@@ -371,6 +360,27 @@ pub struct ZoneProperties {
     pub tab_stops: Vec<TabStop>,
     /// Line break configuration
     pub line_break: TextOrientation,
+    /// Layout settings inherited from enclosing zones or the document.
+    #[serde(default)]
+    pub layout_settings: Vec<(String, crate::layout_settings::SettingValue)>,
+    /// Scale of the zone contents, in percent; unset when `None`.
+    #[serde(default)]
+    pub scale: Option<i32>,
+    /// Fixed zone dimensions, in percent; unset when `None`.
+    #[serde(default)]
+    pub width: Option<i32>,
+    #[serde(default)]
+    pub height: Option<i32>,
+    /// Minimum tab cell spacing, in percent; unset when `None`.
+    #[serde(default)]
+    pub tab_gap: Option<i32>,
+    /// Rule thickness between lines or columns, in percent; unset when `None`.
+    #[serde(default)]
+    pub separator: Option<i32>,
+    #[serde(default)]
+    pub frame: bool,
+    #[serde(default)]
+    pub fill: bool,
 }
 
 /// A tab stop in a zone.

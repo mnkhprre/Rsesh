@@ -7,6 +7,7 @@
 /// Full `JSESH1` output and `.gly`-exact round-trip are a follow-up.
 
 use crate::model::*;
+use crate::layout_settings::{format_layout_setting, SettingValue, LAYOUT_SETTINGS};
 
 /// Serialize a hieroglyphic text back to MDC.
 pub fn to_mdc(text: &HieroglyphicText) -> String {
@@ -54,15 +55,14 @@ fn write_top_item(parts: &mut Vec<String>, item: &TopItem) {
         }
         TopItem::Zone(z) => {
             let inner = render_children(&z.content.items);
-            let name = if z.name.is_empty() {
-                String::new()
-            } else {
-                format!("name={}", z.name)
-            };
-            if name.is_empty() {
+            let mut options = zone_mdc_options(z);
+            if !z.name.is_empty() {
+                options.insert(0, format!("name={}", z.name));
+            }
+            if options.is_empty() {
                 parts.push(format!("%zone({inner})"));
             } else {
-                parts.push(format!("%zone[{name}]({inner})"));
+                parts.push(format!("%zone[{}]({inner})", options.join(",")));
             }
         }
         TopItem::AbsoluteTab(n) => parts.push(format!("?{n}")),
@@ -75,7 +75,19 @@ fn write_top_item(parts: &mut Vec<String>, item: &TopItem) {
             RunningAnnotationKind::Lacuna => "%lacuna".to_string(),
             RunningAnnotationKind::Other => String::new(),
         }),
-        TopItem::ComplexLigature(l) => parts.push(l.signs.join("*")),
+        TopItem::ComplexLigature(l) => {
+            let mut out = String::new();
+            if let Some(before) = &l.before_group {
+                out.push_str(&render_top_item_inline(before));
+                out.push_str("^^^");
+            }
+            out.push_str(&hieroglyph_mdc(&l.hieroglyph));
+            if let Some(after) = &l.after_group {
+                out.push_str("&&&");
+                out.push_str(&render_top_item_inline(after));
+            }
+            parts.push(out);
+        }
         TopItem::SubCadrat(s) => parts.push(format!("({})", render_children(&s.content))),
         TopItem::Ligature(l) => parts.push(
             l.hieroglyphs
@@ -104,6 +116,47 @@ fn write_top_item(parts: &mut Vec<String>, item: &TopItem) {
         TopItem::Philology(p) => parts.push(render_philology(p)),
         TopItem::Other => {}
     }
+}
+
+fn zone_mdc_options(zone: &Zone) -> Vec<String> {
+    let mut options = Vec::new();
+    for definition in LAYOUT_SETTINGS {
+        if let Some((_, value)) = zone
+            .properties
+            .layout_settings
+            .iter()
+            .find(|(name, _)| name == definition.name)
+        {
+            let value = match value {
+                SettingValue::Length(length) => SettingValue::Length(length.round()),
+                other => *other,
+            };
+            options.push(format!(
+                "{}={}",
+                definition.name,
+                format_layout_setting(definition.name, value)
+            ));
+        }
+    }
+
+    for (name, value) in [
+        ("scale", zone.properties.scale),
+        ("width", zone.properties.width),
+        ("height", zone.properties.height),
+        ("tabgap", zone.properties.tab_gap),
+        ("separator", zone.properties.separator),
+    ] {
+        if let Some(value) = value {
+            options.push(format!("{name}={value}"));
+        }
+    }
+    if zone.properties.frame {
+        options.push("frame".to_string());
+    }
+    if zone.properties.fill {
+        options.push("fill=yes".to_string());
+    }
+    options
 }
 
 fn hieroglyph_mdc(h: &Hieroglyph) -> String {

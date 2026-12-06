@@ -13,6 +13,7 @@
 use uuid::Uuid;
 
 use crate::model::*;
+use crate::layout_settings::{is_layout_setting_name, parse_flag, parse_layout_setting};
 use crate::parser::ast::*;
 use crate::parser::parser::parse_document;
 use crate::parser::symbols::SignSubType;
@@ -151,10 +152,7 @@ fn build_zone(zone: &AstZone) -> Zone {
             .unwrap_or_default(),
         orientation: TextOrientation::Horizontal,
         content: ZoneContent { items },
-        properties: ZoneProperties {
-            tab_stops: Vec::new(),
-            line_break: TextOrientation::Horizontal,
-        },
+        properties: build_zone_properties(&zone.options),
     }
 }
 
@@ -212,11 +210,64 @@ fn build_zone_preserving(zone: &AstZone) -> Zone {
             .unwrap_or_default(),
         orientation: TextOrientation::Horizontal,
         content: ZoneContent { items },
-        properties: ZoneProperties {
-            tab_stops: Vec::new(),
-            line_break: TextOrientation::Horizontal,
-        },
+        properties: build_zone_properties(&zone.options),
     }
+}
+
+fn build_zone_properties(options: &AstOptionList) -> ZoneProperties {
+    let mut layout_settings = Vec::new();
+    let mut fill = false;
+    for option in &options.options {
+        if option.name == "fill" {
+            fill = match &option.value {
+                AstOptionValue::Flag => true,
+                AstOptionValue::Text { value } => parse_flag(value).unwrap_or(false),
+                AstOptionValue::Int { value } => parse_flag(&value.to_string()).unwrap_or(false),
+            };
+        }
+        if !is_layout_setting_name(&option.name) {
+            continue;
+        }
+        let value = match &option.value {
+            AstOptionValue::Flag => continue,
+            AstOptionValue::Text { value } => value.clone(),
+            AstOptionValue::Int { value } => value.to_string(),
+        };
+        if let Some(setting) = parse_layout_setting(&option.name, &value) {
+            if let Some((_, current)) = layout_settings
+                .iter_mut()
+                .find(|(name, _)| name == &option.name)
+            {
+                *current = setting;
+            } else {
+                layout_settings.push((option.name.clone(), setting));
+            }
+        }
+    }
+    let scale = positive_zone_option(options, "scale").filter(|value| *value != 100);
+
+    ZoneProperties {
+        tab_stops: Vec::new(),
+        line_break: TextOrientation::Horizontal,
+        layout_settings,
+        scale,
+        width: positive_zone_option(options, "width"),
+        height: positive_zone_option(options, "height"),
+        tab_gap: non_negative_zone_option(options, "tabgap"),
+        separator: positive_zone_option(options, "separator"),
+        frame: options.has_option("frame"),
+        fill,
+    }
+}
+
+fn positive_zone_option(options: &AstOptionList, name: &str) -> Option<i32> {
+    let value = options.option_int(name, -1);
+    (value > 0).then_some(value)
+}
+
+fn non_negative_zone_option(options: &AstOptionList, name: &str) -> Option<i32> {
+    let value = options.option_int(name, -1);
+    (value >= 0).then_some(value)
 }
 
 fn convert_inner_group(group: &AstInnerGroup) -> Vec<TopItem> {
@@ -257,16 +308,28 @@ fn convert_inner_group(group: &AstInnerGroup) -> Vec<TopItem> {
             options: ast_options_to_pairs(&k.options),
         })],
         AstInnerGroup::ComplexLigature(c) => {
-            let mut items = Vec::new();
-            if let Some(before) = &c.before_group {
-                items.extend(convert_inner_group(before));
-            }
-            items.push(TopItem::Hieroglyph(to_model_hieroglyph(&c.hieroglyph)));
-            if let Some(after) = &c.after_group {
-                items.extend(convert_inner_group(after));
-            }
-            items
+            vec![TopItem::ComplexLigature(ComplexLigature {
+                id: Uuid::new_v4(),
+                before_group: c
+                    .before_group
+                    .as_deref()
+                    .map(convert_single_inner_group)
+                    .map(Box::new),
+                hieroglyph: to_model_hieroglyph(&c.hieroglyph),
+                after_group: c
+                    .after_group
+                    .as_deref()
+                    .map(convert_single_inner_group)
+                    .map(Box::new),
+            })]
         }
+    }
+}
+
+fn convert_single_inner_group(group: &AstInnerGroup) -> TopItem {
+    match convert_inner_group(group).as_slice() {
+        [item] => item.clone(),
+        _ => unreachable!("an inner group must map to exactly one model item"),
     }
 }
 

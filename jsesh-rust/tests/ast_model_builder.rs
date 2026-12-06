@@ -50,6 +50,58 @@ fn zone_keeps_cadrat_structure() {
 }
 
 #[test]
+fn zone_keeps_layout_and_size_options() {
+    let doc = build(
+        "%zone[layout=columns,dir=rl,linegap=12,linegap=37,scale=50,width=120,height=80,tabgap=5,separator=2,frame,fill=no,fill=yes](A1)",
+    );
+    let TopItem::Zone(zone) = &doc.top_items[0] else {
+        panic!("expected Zone");
+    };
+    assert_eq!(
+        zone.properties.layout_settings,
+        vec![
+            (
+                "layout".to_string(),
+                jsesh_rust::layout_settings::SettingValue::Orientation(
+                    jsesh_rust::layout_settings::LayoutOrientation::Vertical
+                )
+            ),
+            (
+                "dir".to_string(),
+                jsesh_rust::layout_settings::SettingValue::Direction(
+                    jsesh_rust::layout_settings::LayoutDirection::RightToLeft
+                )
+            ),
+            (
+                "linegap".to_string(),
+                jsesh_rust::layout_settings::SettingValue::Length(37.0)
+            ),
+        ]
+    );
+    assert_eq!(zone.properties.scale, Some(50));
+    assert_eq!(zone.properties.width, Some(120));
+    assert_eq!(zone.properties.height, Some(80));
+    assert_eq!(zone.properties.tab_gap, Some(5));
+    assert_eq!(zone.properties.separator, Some(2));
+    assert!(zone.properties.frame);
+    assert!(zone.properties.fill);
+}
+
+#[test]
+fn zone_normalizes_unset_dimensions_and_boolean_options() {
+    let doc = build("%zone[scale=100,width=0,height=0,tabgap=0,separator=0,fill=no](A1)");
+    let TopItem::Zone(zone) = &doc.top_items[0] else {
+        panic!("expected Zone");
+    };
+    assert_eq!(zone.properties.scale, None);
+    assert_eq!(zone.properties.width, None);
+    assert_eq!(zone.properties.height, None);
+    assert_eq!(zone.properties.tab_gap, Some(0));
+    assert_eq!(zone.properties.separator, None);
+    assert!(!zone.properties.fill);
+}
+
+#[test]
 fn cartouche_keeps_inner_cadrat_structure() {
     let doc = build("<s1 A1*A2 s2>");
     match &doc.top_items[0] {
@@ -69,6 +121,28 @@ fn subcadrat_keeps_nested_cadrat_structure() {
         }
         other => panic!("expected SubCadrat, got {other:?}"),
     }
+}
+
+#[test]
+fn complex_ligature_keeps_before_central_and_after_groups() {
+    let doc = build("A1^^^A2&&&A3");
+    let ligature = match &doc.top_items[0] {
+        TopItem::ComplexLigature(ligature) => ligature,
+        TopItem::Cadrat(cadrat) => match &cadrat.h_boxes[0].elements[0] {
+            TopItem::ComplexLigature(ligature) => ligature,
+            other => panic!("expected ComplexLigature, got {other:?}"),
+        },
+        other => panic!("expected ComplexLigature or Cadrat, got {other:?}"),
+    };
+    assert!(matches!(
+        ligature.before_group.as_deref(),
+        Some(TopItem::Hieroglyph(h)) if h.sign_code.code == "A1"
+    ));
+    assert_eq!(ligature.hieroglyph.sign_code.code, "A2");
+    assert!(matches!(
+        ligature.after_group.as_deref(),
+        Some(TopItem::Hieroglyph(h)) if h.sign_code.code == "A3"
+    ));
 }
 
 #[test]
