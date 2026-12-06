@@ -8,7 +8,7 @@ use crate::base64;
 use crate::document_preferences::document_preferences_from_map;
 use crate::embedded_signs::embedded_signs_from_map;
 use crate::glyphs::GlyphProvider;
-use crate::io::parse_jsesh_header;
+use crate::io::{parse_jsesh_header, write_jsesh_header};
 use crate::mdcreader::parse_mdc_structural;
 use crate::model::{
     HieroglyphicText, RunningAnnotationKind, TextDirection, TextOrientation, TopItem,
@@ -36,7 +36,7 @@ use crate::render::text::{
 use crate::render::view::{MDCView, Rect, ViewModel};
 use crate::render::{default_glyph_provider, lay_out_model, LaidOutText, RenderOptions};
 use crate::unicode::{MdCToUnicodeConverter, MdCToUnicodeOptions};
-use crate::writer::to_mdc_top_item;
+use crate::writer::{to_mdc, to_mdc_top_item};
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum ExportFormat {
@@ -159,6 +159,10 @@ pub struct PdfExportOptions {
     pub background: bool,
     pub padding: f64,
     pub style: Option<JSeshStyle>,
+    /// Embed original MdC source in the PDF `/Subject` metadata (`Content-type: application/jsesh2007\n\n...`).
+    pub embed_mdc: bool,
+    /// Optional explicit MdC override for `/Subject` metadata (falls back to input MdC when `None`).
+    pub mdc_source: Option<String>,
 }
 
 impl Default for PdfExportOptions {
@@ -171,6 +175,8 @@ impl Default for PdfExportOptions {
             background: false,
             padding: 2.0,
             style: None,
+            embed_mdc: true,
+            mdc_source: None,
         }
     }
 }
@@ -344,7 +350,7 @@ pub fn export_to_pdf_with_glyphs(
     let (properties, _) = parse_jsesh_header(mdc);
     let text = parse_mdc_structural(mdc).map_err(|e| format!("{e:?}"))?;
     with_laid_out_text_with_glyphs(&text, &properties, options.style.as_ref(), glyphs, |laid_out| {
-        Ok(render_laid_out_to_pdf(laid_out, options))
+        Ok(render_laid_out_to_pdf(laid_out, options, Some(mdc)))
     })
 }
 
@@ -360,12 +366,26 @@ pub fn export_model_to_pdf_with_glyphs(
     options: &PdfExportOptions,
     glyphs: Option<&dyn GlyphProvider>,
 ) -> Result<Vec<u8>, String> {
+    let default_mdc = if options.embed_mdc && options.mdc_source.is_none() {
+        let body = to_mdc(text);
+        if text.metadata.header_properties.is_empty() {
+            Some(body)
+        } else {
+            Some(format!(
+                "{}{}",
+                write_jsesh_header(&text.metadata.header_properties),
+                body
+            ))
+        }
+    } else {
+        None
+    };
     with_laid_out_text_with_glyphs(
         text,
         &text.metadata.header_properties,
         options.style.as_ref(),
         glyphs,
-        |laid_out| Ok(render_laid_out_to_pdf(laid_out, options)),
+        |laid_out| Ok(render_laid_out_to_pdf(laid_out, options, default_mdc.as_deref())),
     )
 }
 
@@ -1961,7 +1981,13 @@ fn crc32_update(mut crc: u32, bytes: &[u8]) -> u32 {
 // Pure-Rust PDF 1.4 Writer
 // ============================================================
 
-fn render_laid_out_to_pdf(laid_out: &LaidOutText<'_>, options: &PdfExportOptions) -> Vec<u8> {
+const PDF_SUBJECT_CONTENT_TYPE_HEADER: &str = "Content-type: application/jsesh2007\n\n";
+
+fn render_laid_out_to_pdf(
+    laid_out: &LaidOutText<'_>,
+    options: &PdfExportOptions,
+    default_mdc: Option<&str>,
+) -> Vec<u8> {
     let scene = SceneCollector::collect(laid_out);
     let scale = match options.cadrat_height {
         Some(h) if laid_out.style.geometry.standard_sign_height > 0.0 => {
@@ -2009,7 +2035,20 @@ fn render_laid_out_to_pdf(laid_out: &LaidOutText<'_>, options: &PdfExportOptions
         (pw, ph, vec![stream])
     };
 
-    assemble_pdf(page_w, page_h, &page_streams, options.title.as_deref())
+    let subject = options
+        .embed_mdc
+        .then(|| options.mdc_source.as_deref().or(default_mdc))
+        .flatten()
+        .filter(|mdc| !mdc.is_empty())
+        .map(|mdc| format!("{PDF_SUBJECT_CONTENT_TYPE_HEADER}{mdc}"));
+
+    assemble_pdf(
+        page_w,
+        page_h,
+        &page_streams,
+        options.title.as_deref(),
+        subject.as_deref(),
+    )
 }
 
 fn build_pdf_page_stream(
@@ -2215,6 +2254,7 @@ fn assemble_pdf(
     page_h: f64,
     page_streams: &[(Vec<u8>, Vec<(String, f64)>)],
     title: Option<&str>,
+    subject: Option<&str>,
 ) -> Vec<u8> {
     let mut pdf = Vec::new();
     pdf.extend_from_slice(b"%PDF-1.4\n%\xE2\xE3\xCF\xD3\n");
@@ -2233,14 +2273,8 @@ fn assemble_pdf(
     };
 
     // Reserve IDs: 1 = Catalog, 2 = Pages, 3..=6 = Type1 Fonts, optional 7 = Info
-    // Simplest: push Fonts first, build pages, then push Pages and Catalog at known order, or pre-collect!
-    // Pre-assign IDs cleanly:
-    // 1: Catalog
-    // 2: Pages
-    // 3..6: F1..F4
-    // 7..: (Page obj, Content obj) per page
     let num_pages = page_streams.len().max(1);
-    let has_info = title.is_some();
+    let has_info = title.is_some() || subject.is_some();
     let first_page_id = if has_info { 8 } else { 7 };
     let page_ids: Vec<usize> = (0..num_pages).map(|i| first_page_id + i * 2).collect();
     let kids = page_ids
@@ -2270,12 +2304,20 @@ fn assemble_pdf(
         b"<< /Type /Font /Subtype /Type1 /BaseFont /Times-Italic >>",
         &mut pdf,
     );
-    let info_id = title.map(|t| {
-        push_obj(
-            format!("<< /Title ({}) /Producer (jsesh-rust) >>", pdf_escape_text(t)).as_bytes(),
-            &mut pdf,
-        )
-    });
+    let info_id = if has_info {
+        let mut entries = Vec::new();
+        if let Some(t) = title {
+            entries.push(format!("/Title {}", pdf_encode_info_string(t)));
+        }
+        if let Some(s) = subject {
+            entries.push(format!("/Subject {}", pdf_encode_info_string(s)));
+        }
+        entries.push("/Producer (jsesh-rust)".to_string());
+        let info_dict = format!("<< {} >>", entries.join(" "));
+        Some(push_obj(info_dict.as_bytes(), &mut pdf))
+    } else {
+        None
+    };
 
     for (idx, (stream, gs_entries)) in page_streams.iter().enumerate() {
         let content_id = first_page_id + idx * 2 + 1;
@@ -2352,6 +2394,36 @@ fn pdf_escape_text(text: &str) -> String {
         }
     }
     out
+}
+
+fn pdf_encode_info_string(text: &str) -> String {
+    let is_printable_ascii = text.chars().all(|ch| {
+        matches!(ch, '\n' | '\r' | '\t') || (ch.is_ascii() && (ch as u32) >= 0x20 && (ch as u32) <= 0x7E)
+    });
+    if is_printable_ascii {
+        let mut out = String::with_capacity(text.len() + 2);
+        out.push('(');
+        for ch in text.chars() {
+            match ch {
+                '(' => out.push_str("\\("),
+                ')' => out.push_str("\\)"),
+                '\\' => out.push_str("\\\\"),
+                '\n' => out.push_str("\\n"),
+                '\r' => out.push_str("\\r"),
+                '\t' => out.push_str("\\t"),
+                _ => out.push(ch),
+            }
+        }
+        out.push(')');
+        out
+    } else {
+        let mut out = String::from("<FEFF");
+        for unit in text.encode_utf16() {
+            out.push_str(&format!("{unit:04X}"));
+        }
+        out.push('>');
+        out
+    }
 }
 
 // ============================================================

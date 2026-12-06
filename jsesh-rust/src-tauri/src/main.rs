@@ -962,6 +962,48 @@ fn read_gly_file_content(path: String) -> Result<GlyFileContentPayload, String> 
     })
 }
 
+#[derive(Debug, Clone, serde::Serialize)]
+struct ImportedDocumentPayload {
+    format: String,
+    raw_text: String,
+    body: String,
+    properties: Vec<(String, String)>,
+}
+
+fn imported_document_to_payload(doc: jsesh_rust::ImportedDocument) -> ImportedDocumentPayload {
+    let format = match doc.format {
+        jsesh_rust::ImportedDocumentFormat::Pdf => "pdf",
+        jsesh_rust::ImportedDocumentFormat::Rtf => "rtf",
+    }
+    .to_string();
+    let (properties, body) = jsesh_rust::parse_jsesh_header(&doc.mdc);
+    ImportedDocumentPayload {
+        format,
+        raw_text: doc.mdc.clone(),
+        body: body.to_string(),
+        properties,
+    }
+}
+
+fn import_document_file_helper(path: &Path) -> Result<ImportedDocumentPayload, String> {
+    let doc = jsesh_rust::import_mdc_from_file(path)?;
+    Ok(imported_document_to_payload(doc))
+}
+
+#[tauri::command]
+fn import_document_file_command(path: String) -> Result<ImportedDocumentPayload, String> {
+    import_document_file_helper(Path::new(&path))
+}
+
+#[tauri::command]
+fn import_document_bytes_command(
+    bytes: Vec<u8>,
+    extension: Option<String>,
+) -> Result<ImportedDocumentPayload, String> {
+    let doc = jsesh_rust::import_mdc_from_bytes(&bytes, extension.as_deref())?;
+    Ok(imported_document_to_payload(doc))
+}
+
 fn parse_document_settings_helper(
     mdc: &str,
 ) -> jsesh_rust::document_preferences::DocumentPreferences {
@@ -2247,6 +2289,8 @@ fn main() {
             export_document_file,
             open_new_window,
             read_gly_file_content,
+            import_document_file_command,
+            import_document_bytes_command,
             parse_document_settings_command,
             apply_document_settings_command,
             list_embedded_signs_command,
@@ -2732,5 +2776,58 @@ mod tests {
         );
         assert!(embedded_hit.found);
         assert_eq!(embedded_hit.item_index, Some(2));
+    }
+
+    #[test]
+    fn pdf_and_rtf_import_helpers_extract_mdc_round_trip() {
+        let cache = Mutex::new(GlyphProviderCache::default());
+        let data_dir = default_glyph_data_dir(None);
+        let provider = {
+            let mut guard = cache.lock().unwrap();
+            guard.get_or_load(data_dir, None).expect("load provider")
+        };
+
+        let temp_dir = std::env::temp_dir().join(format!("jsesh-import-ipc-{}", std::process::id()));
+        std::fs::create_dir_all(&temp_dir).expect("mkdir");
+        let pdf_path = temp_dir.join("exported.pdf");
+        let source_mdc = "++JSesh_Info 2.0 +s\nA1-G17-R4:X1*Q3\n";
+        export_document_file_helper(
+            &*provider,
+            source_mdc,
+            &pdf_path,
+            Some("pdf".to_string()),
+            None,
+            None,
+            None,
+            None,
+            None,
+            None,
+        )
+        .expect("export pdf");
+
+        let pdf_payload = import_document_file_command(pdf_path.to_string_lossy().to_string())
+            .expect("import pdf");
+        assert_eq!(pdf_payload.format, "pdf");
+        assert_eq!(pdf_payload.raw_text, source_mdc);
+        assert_eq!(pdf_payload.body, "A1-G17-R4:X1*Q3\n");
+
+        // Build minimal RTF with hex-encoded EMF containing UTF-16LE "JSesh\0A1-N35\0"
+        let desc: Vec<u16> = "JSesh\0A1-N35\0".encode_utf16().collect();
+        let mut emf = vec![0u8; 88 + desc.len() * 2];
+        emf[0..4].copy_from_slice(&1u32.to_le_bytes());
+        emf[60..64].copy_from_slice(&(desc.len() as u32).to_le_bytes());
+        emf[64..68].copy_from_slice(&88u32.to_le_bytes());
+        for (i, u) in desc.iter().enumerate() {
+            emf[88 + i * 2..88 + i * 2 + 2].copy_from_slice(&u.to_le_bytes());
+        }
+        let hex: String = emf.iter().map(|b| format!("{b:02x}")).collect();
+        let rtf = format!("{{\\rtf1\\ansi{{\\pict\\emfblip {hex}}}}}");
+        let rtf_payload =
+            import_document_bytes_command(rtf.into_bytes(), Some("rtf".to_string()))
+                .expect("import rtf");
+        assert_eq!(rtf_payload.format, "rtf");
+        assert_eq!(rtf_payload.raw_text, "A1-N35-!\n");
+
+        let _ = std::fs::remove_dir_all(&temp_dir);
     }
 }

@@ -134,6 +134,7 @@ pub fn build_app_menu(app: &tauri::AppHandle) -> tauri::Result<Menu<Wry>> {
         .item(&MenuItemBuilder::with_id("file.new_from_template", "New from Template…").build(app)?)
         .item(&MenuItemBuilder::with_id("file.open", "Open…").accelerator("CmdOrCtrl+O").build(app)?)
         .item(&open_recent)
+        .item(&MenuItemBuilder::with_id("file.import_pdf_rtf", "Import PDF / RTF…").build(app)?)
         .separator()
         .item(&MenuItemBuilder::with_id("file.close", "Close").accelerator("CmdOrCtrl+W").build(app)?)
         .item(&MenuItemBuilder::with_id("file.save", "Save").accelerator("CmdOrCtrl+S").build(app)?)

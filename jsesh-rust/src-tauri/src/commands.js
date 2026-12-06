@@ -3,6 +3,7 @@ export const COMMAND_CATALOG = [
   { id: 'file.new', label: 'New', menuPath: 'File ▸ New', shortcut: 'Mod+N', oldPaths: ['File ▸ New'], keywords: ['empty', 'create', 'document'] },
   { id: 'file.new_from_template', label: 'New from Template…', menuPath: 'File ▸ New from Template…', shortcut: '', oldPaths: ['File ▸ New from Template'], keywords: ['template', 'columns', 'rtl', 'numbered'] },
   { id: 'file.open', label: 'Open…', menuPath: 'File ▸ Open…', shortcut: 'Mod+O', oldPaths: ['File ▸ Open'], keywords: ['gly', 'hie', 'load', 'file'] },
+  { id: 'file.import_pdf_rtf', label: 'Import PDF / RTF…', menuPath: 'File ▸ Import PDF / RTF…', shortcut: '', oldPaths: ['File ▸ Import ▸ Import PDF / Import RTF'], keywords: ['pdf', 'rtf', 'emf', 'import', 'subject', 'mdc'] },
   { id: 'file.close', label: 'Close', menuPath: 'File ▸ Close', shortcut: 'Mod+W', oldPaths: ['File ▸ Close'], keywords: ['close', 'clear'] },
   { id: 'file.save', label: 'Save', menuPath: 'File ▸ Save', shortcut: 'Mod+S', oldPaths: ['File ▸ Save'], keywords: ['write', 'gly'] },
   { id: 'file.save_as', label: 'Save As…', menuPath: 'File ▸ Save As…', shortcut: 'Mod+Shift+S', oldPaths: ['File ▸ Save As'], keywords: ['write', 'gly'] },
@@ -189,6 +190,7 @@ export const ROTATION_ANGLES = [
 ]
 
 export const OLD_TO_NEW_MENU_GUIDE = [
+  ['File ▸ Import ▸ Import PDF / Import RTF', 'File ▸ Import PDF / RTF…'],
   ['File ▸ Export ▸ Export as PDF / RTF / SVG / PNG / JPEG', 'File ▸ Export…'],
   ['File ▸ Export ▸ Quick PDF Export', 'File ▸ Export Again'],
   ['File ▸ Document Properties / Pagination / Format', 'File ▸ Document Settings…'],

@@ -15,6 +15,7 @@ use crate::embedded_signs::{embedded_signs_from_map, EmbeddedSigns};
 use crate::io::{decode_gly_bytes, parse_jsesh_header};
 use crate::mdcreader::parse_mdc_structural;
 use crate::model::*;
+use crate::shared_vocabulary::WordEnding;
 use crate::signs::{SignDatabase, SignVariantSearchType};
 use crate::writer::to_mdc;
 use std::collections::{BTreeSet, HashMap, HashSet};

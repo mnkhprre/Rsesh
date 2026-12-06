@@ -7,6 +7,7 @@
     @click="closeTransientPopups"
   >
     <input ref="glyFileInput" type="file" accept=".gly,.hie,.txt,.mdc" style="display:none" @change="onGlyFileSelected" />
+    <input ref="importDocInput" type="file" accept=".pdf,.rtf" style="display:none" @change="onImportFileSelected" />
 
     <!-- Fallback 8-menu bar when running outside native Tauri window -->
     <div v-if="!inTauri" class="menubar">
@@ -24,6 +25,7 @@
               <button @click="clearRecentFiles" :disabled="recentFiles.length === 0">Clear Recent Files</button>
             </div>
           </div>
+          <button @click="executeCommand('file.import_pdf_rtf')">Import PDF / RTF…</button>
           <button @click="executeCommand('file.close')">Close</button>
           <button @click="executeCommand('file.save')">Save</button>
           <button @click="executeCommand('file.save_as')">Save As…</button>
@@ -1181,6 +1183,7 @@ const svgOutput = ref('')
 const isRendering = ref(false)
 const zoom = ref(1.0)
 const glyFileInput = ref(null)
+const importDocInput = ref(null)
 const paletteSearchInput = ref(null)
 
 const searchPattern = ref('')
@@ -2084,6 +2087,48 @@ function decodeTextFile(buffer) {
   return new TextDecoder('utf-8').decode(buffer)
 }
 
+const importPdfRtfFile = async () => {
+  if (isTauri()) {
+    try {
+      const { open } = await import('@tauri-apps/plugin-dialog')
+      const selected = await open({
+        defaultPath: await getWorkingDirectoryForDialog(),
+        multiple: false,
+        filters: [{ name: 'PDF / RTF with JSesh MdC', extensions: ['pdf', 'rtf'] }],
+      })
+      if (!selected) return
+      const path = typeof selected === 'string' ? selected : selected.path
+      const payload = await invoke('import_document_file_command', { path })
+      const opened = await openMdcText(payload.raw_text, recentFileLabel(path), '')
+      if (opened) {
+        await rememberWorkingDirectory(path)
+        parseResult.value = `Imported ${payload.format.toUpperCase()}: ${recentFileLabel(path)}`
+      }
+      return
+    } catch (e) {
+      console.error('Tauri import failed:', e)
+      parseResult.value = 'Unable to import PDF/RTF: ' + (e.message || e)
+      return
+    }
+  }
+  if (importDocInput.value) importDocInput.value.click()
+}
+
+const importBrowserFile = async (file) => {
+  if (!isTauri()) {
+    parseResult.value = 'PDF / RTF import requires the Tauri desktop app.'
+    return
+  }
+  const extMatch = (file.name || '').match(/\.([^.]+)$/)
+  const extension = extMatch ? extMatch[1].toLowerCase() : null
+  const bytes = Array.from(new Uint8Array(await file.arrayBuffer()))
+  const payload = await invoke('import_document_bytes_command', { bytes, extension })
+  const opened = await openMdcText(payload.raw_text, file.name, '')
+  if (opened) {
+    parseResult.value = `Imported ${payload.format.toUpperCase()}: ${file.name}`
+  }
+}
+
 const onDragOver = () => {}
 
 const onDrop = async (event) => {
@@ -2091,8 +2136,12 @@ const onDrop = async (event) => {
   const file = event.dataTransfer?.files?.[0]
   if (!file) return
   try {
-    const buffer = await file.arrayBuffer()
-    await openMdcText(decodeTextFile(buffer), file.name)
+    if (/\.(pdf|rtf)$/i.test(file.name || '')) {
+      await importBrowserFile(file)
+    } else {
+      const buffer = await file.arrayBuffer()
+      await openMdcText(decodeTextFile(buffer), file.name)
+    }
   } catch (e) {
     parseResult.value = 'Error opening dropped file: ' + (e.message || e)
   }
@@ -2106,6 +2155,18 @@ const onGlyFileSelected = async (event) => {
     await openMdcText(decodeTextFile(buffer), file.name)
   } catch (e) {
     parseResult.value = 'Error opening file: ' + (e.message || e)
+  } finally {
+    event.target.value = ''
+  }
+}
+
+const onImportFileSelected = async (event) => {
+  const file = event.target.files && event.target.files[0]
+  if (!file) return
+  try {
+    await importBrowserFile(file)
+  } catch (e) {
+    parseResult.value = 'Unable to import PDF/RTF: ' + (e.message || e)
   } finally {
     event.target.value = ''
   }
@@ -2804,6 +2865,7 @@ const executeCommand = async (id) => {
     case 'file.new': await newDocument(); break
     case 'file.new_from_template': await openTemplatesDialog(); break
     case 'file.open': await openGlyFile(); break
+    case 'file.import_pdf_rtf': await importPdfRtfFile(); break
     case 'file.close':
       if (isTauri() && getCurrentWindow().label !== 'main') {
         await getCurrentWindow().close()
