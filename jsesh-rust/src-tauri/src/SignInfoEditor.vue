@@ -934,6 +934,39 @@ const parseXml = (text, userDefined = true) => {
   return imported
 }
 
+const normalizeSnapshot = (source, defaultUserDefined = false) => ({
+  signs: Object.fromEntries(
+    Object.entries(source?.signs || {}).map(([code, record]) => [code, makeRecord(record, defaultUserDefined)]),
+  ),
+  tags: Array.isArray(source?.tags)
+    ? source.tags
+      .filter(tag => tag && typeof tag.name === 'string')
+      .map(tag => ({
+        name: tag.name,
+        userDefined: tag.userDefined === true,
+        labels: Array.isArray(tag.labels)
+          ? tag.labels.map(label => ({
+            lang: languages.includes(label?.lang) ? label.lang : 'en',
+            label: String(label?.label || ''),
+            userDefined: label?.userDefined === true || defaultUserDefined,
+          }))
+          : [],
+      }))
+      .sort((left, right) => left.name.localeCompare(right.name))
+    : [],
+})
+
+const serializeXml = async () => {
+  if (window.__TAURI_INTERNALS__) {
+    const { invoke } = await import('@tauri-apps/api/core')
+    return await invoke('export_sign_info_xml_command', {
+      snapshot: JSON.stringify(state.value),
+      signCodes: codes.value,
+    })
+  }
+  return toXml()
+}
+
 const loadXml = async () => {
   try {
     let text
@@ -955,7 +988,14 @@ const loadXml = async () => {
       if (!file) return
       text = await file.text()
     }
-    const imported = parseXml(text)
+    let imported
+    if (window.__TAURI_INTERNALS__) {
+      const { invoke } = await import('@tauri-apps/api/core')
+      const rawSnapshot = await invoke('parse_sign_info_xml_command', { xml: text, userDefined: true })
+      imported = normalizeSnapshot(JSON.parse(rawSnapshot), false)
+    } else {
+      imported = parseXml(text)
+    }
     if (dirty.value && !window.confirm('Discard the current unsaved changes and open this file?')) return
     state.value = expertMode.value ? imported : mergeStates(baseState.value, imported)
     if (expertMode.value && path) {
@@ -973,7 +1013,7 @@ const loadXml = async () => {
 
 const saveXml = async () => {
   try {
-    const text = toXml()
+    const text = await serializeXml()
     if (window.__TAURI_INTERNALS__) {
       const { writeTextFile } = await import('@tauri-apps/plugin-fs')
       let path = expertMode.value ? expertFilePath.value : ''
@@ -1008,7 +1048,7 @@ const saveXml = async () => {
 
 const saveXmlAs = async () => {
   try {
-    const text = toXml()
+    const text = await serializeXml()
     if (window.__TAURI_INTERNALS__) {
       const { save } = await import('@tauri-apps/plugin-dialog')
       const { writeTextFile } = await import('@tauri-apps/plugin-fs')
@@ -1079,8 +1119,8 @@ onMounted(async () => {
   try {
     if (window.__TAURI_INTERNALS__) {
       const { invoke } = await import('@tauri-apps/api/core')
-      const systemXml = await invoke('get_system_sign_descriptions_xml')
-      baseState.value = parseXml(systemXml, false)
+      const rawSnapshot = await invoke('load_system_sign_info_snapshot')
+      baseState.value = normalizeSnapshot(JSON.parse(rawSnapshot), false)
     }
     expertMode.value = localStorage.getItem(modeStorageKey) === 'expert'
     expertFilePath.value = localStorage.getItem(expertFilePathKey) || ''

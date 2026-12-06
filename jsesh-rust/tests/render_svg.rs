@@ -35,7 +35,7 @@ fn render_mdc_to_svg_draws_show_marks_when_enabled() {
     )
     .expect("render marks");
 
-    assert!(!base.contains("#007700"));
-    assert!(with_marks.contains("#007700"));
+    assert!(!base.contains("#1e64e6"));
+    assert!(with_marks.contains("#1e64e6"));
     assert!(with_marks.len() > base.len());
 }

@@ -68,6 +68,24 @@ pub fn is_well_formed_gardiner_code(code: &str) -> bool {
         .all(|b| b.is_ascii_alphabetic())
 }
 
+/// Variant types considered during sign searches (`VariantTypeForSearches`).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum SignVariantSearchType {
+    /// Only full variants (`SignVariantType::Full`) match.
+    Full,
+    /// Any variant relationship matches.
+    Unspecified,
+}
+
+impl SignVariantSearchType {
+    pub fn matches(self, variant_type: SignVariantType) -> bool {
+        match self {
+            Self::Unspecified => true,
+            Self::Full => variant_type == SignVariantType::Full,
+        }
+    }
+}
+
 /// SignDatabase trait
 pub trait SignDatabase: Send + Sync {
     /// Get sign information by Gardiner code (e.g., "A1", "G17")
@@ -163,6 +181,39 @@ pub trait SignDatabase: Send + Sync {
             .and_then(|c| self.get_sign_by_code(&c).ok())
             .map(|s| s.variants)
             .unwrap_or_default()
+    }
+
+    /// Direct variant codes filtered for search (`HieroglyphDatabase.getVariants(code, VariantTypeForSearches)`).
+    fn variants_for_search(
+        &self,
+        code: &str,
+        variant_type: SignVariantSearchType,
+    ) -> std::collections::HashSet<String> {
+        self.variants_for(code)
+            .into_iter()
+            .filter(|v| variant_type.matches(v.variant_type))
+            .map(|v| v.code)
+            .collect()
+    }
+
+    /// Transitive closure of `code` and its matching variants (`HieroglyphDatabase.getTransitiveVariants`).
+    fn transitive_variants(
+        &self,
+        code: &str,
+        variant_type: SignVariantSearchType,
+    ) -> std::collections::HashSet<String> {
+        let mut result = std::collections::HashSet::new();
+        let mut stack = vec![code.to_string()];
+        while let Some(to_expand) = stack.pop() {
+            if result.insert(to_expand.clone()) {
+                for variant in self.variants_for_search(&to_expand, variant_type) {
+                    if !result.contains(&variant) {
+                        stack.push(variant);
+                    }
+                }
+            }
+        }
+        result
     }
 
     /// Signs contained inside `code`.

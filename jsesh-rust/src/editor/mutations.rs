@@ -970,7 +970,29 @@ pub fn find_in_document(
     last_found_index: Option<usize>,
     continue_from_last: bool,
 ) -> (FindOutcome, String) {
-    let needle = query.trim().to_ascii_lowercase();
+    let empty_embedded = crate::embedded_signs::EmbeddedSigns::default();
+    let empty_db = crate::signs::InMemorySignDatabase::new();
+    find_in_document_with_options(
+        session,
+        query,
+        last_found_index,
+        continue_from_last,
+        crate::search::SearchQueryMode::Auto,
+        &empty_embedded,
+        &empty_db,
+    )
+}
+
+pub fn find_in_document_with_options(
+    session: &mut EditorSession,
+    query: &str,
+    last_found_index: Option<usize>,
+    continue_from_last: bool,
+    mode: crate::search::SearchQueryMode,
+    embedded: &crate::embedded_signs::EmbeddedSigns,
+    db: &dyn crate::signs::SignDatabase,
+) -> (FindOutcome, String) {
+    let needle = query.trim();
     if needle.is_empty() {
         return (
             FindOutcome {
@@ -981,8 +1003,8 @@ pub fn find_in_document(
             String::new(),
         );
     }
-    let items = &session.text().top_items;
-    if items.is_empty() {
+    let items_len = session.text().top_items.len();
+    if items_len == 0 {
         return (
             FindOutcome {
                 found: false,
@@ -992,51 +1014,56 @@ pub fn find_in_document(
             "Document is empty".to_string(),
         );
     }
-    let item_mdcs: Vec<String> = items
-        .iter()
-        .map(|it| {
-            to_mdc(&HieroglyphicText {
-                top_items: vec![it.clone()],
-                ..Default::default()
-            })
-            .to_ascii_lowercase()
-        })
-        .collect();
+    let matches = match crate::search::run_document_search(session.text(), embedded, db, needle, mode)
+    {
+        Ok(matches) => matches,
+        Err(err) => {
+            return (
+                FindOutcome {
+                    found: false,
+                    item_index: None,
+                    span: 0,
+                },
+                err,
+            );
+        }
+    };
+    if matches.is_empty() {
+        return (
+            FindOutcome {
+                found: false,
+                item_index: None,
+                span: 0,
+            },
+            format!("Not found: \"{query}\""),
+        );
+    }
     let start_idx = match last_found_index {
-        Some(prev) if continue_from_last => (prev + 1) % items.len(),
+        Some(prev) if continue_from_last => (prev + 1) % items_len,
         _ => 0,
     };
-    for offset in 0..items.len() {
-        let idx = (start_idx + offset) % items.len();
-        let max_span = 8.min(items.len() - idx);
-        let mut combined = String::new();
-        for span in 1..=max_span {
-            if span > 1 {
-                combined.push('-');
-            }
-            let part = item_mdcs[idx + span - 1].trim_end_matches('-');
-            combined.push_str(part);
-            if combined.contains(&needle) && (span == 1 || !part.contains(&needle)) {
-                session.move_caret(idx, false);
-                session.move_caret(idx + span, true);
-                return (
-                    FindOutcome {
-                        found: true,
-                        item_index: Some(idx),
-                        span,
-                    },
-                    format!("Found \"{query}\" at quadrat {}", idx + 1),
-                );
-            }
-        }
-    }
+    let chosen = matches
+        .iter()
+        .find(|m| m.start_pos >= start_idx)
+        .or_else(|| matches.first())
+        .copied()
+        .expect("matches verified non-empty");
+    let span = chosen.span().max(1);
+    let sel_end = (chosen.start_pos + span).min(items_len);
+    session.move_caret(chosen.start_pos, false);
+    session.move_caret(sel_end, true);
     (
         FindOutcome {
-            found: false,
-            item_index: None,
-            span: 0,
+            found: true,
+            item_index: Some(chosen.start_pos),
+            span,
         },
-        format!("Not found: \"{query}\""),
+        format!(
+            "Found \"{query}\" at quadrat {} ({} {})",
+            chosen.start_pos + 1,
+            matches.len(),
+            if matches.len() == 1 { "match" } else { "matches" }
+        ),
     )
 }
 

@@ -353,7 +353,7 @@ impl SignInfoModel {
         label: &str,
         user_defined: bool,
     ) -> Result<(), SignInfoEditorError> {
-        let mut property = XMLInfoProperty::named(property_names::TAG_CATEGORY, user_defined);
+        let mut property = XMLInfoProperty::named(property_names::TAG_LABEL, user_defined);
         property.set_attribute(property_names::TAG, tag);
         property.set_attribute("lang", language);
         property.set_attribute("label", label);

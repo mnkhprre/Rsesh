@@ -30,12 +30,7 @@ fn parse_startup_file_arg<I: Iterator<Item = String>>(args: I) -> Option<String>
             continue;
         }
         let path = Path::new(trimmed);
-        let is_doc_ext = path
-            .extension()
-            .and_then(|e| e.to_str())
-            .map(|e| matches!(e.to_ascii_lowercase().as_str(), "gly" | "hie" | "mdc" | "txt"))
-            .unwrap_or(false);
-        if path.is_file() || is_doc_ext {
+        if path.is_file() {
             let resolved = std::fs::canonicalize(path)
                 .map(|p| p.to_string_lossy().to_string())
                 .unwrap_or_else(|_| trimmed.to_string());
@@ -212,170 +207,11 @@ fn get_glyph_shape_json(
     serde_json::to_string(&shape).map_err(|e| e.to_string())
 }
 
-#[derive(serde::Deserialize)]
-#[serde(rename_all = "camelCase")]
-struct SignInfoEditorSnapshot {
-    #[serde(default)]
-    signs: BTreeMap<String, SignInfoEditorSign>,
-    #[serde(default)]
-    tags: Vec<SignInfoEditorTag>,
-}
-
-#[derive(Default, serde::Deserialize)]
-#[serde(rename_all = "camelCase")]
-struct SignInfoEditorSign {
-    #[serde(default)]
-    always_display: bool,
-    #[serde(default)]
-    always_display_user_defined: bool,
-    #[serde(default)]
-    transliterations: Vec<SignInfoEditorTransliteration>,
-    #[serde(default)]
-    parts: Vec<SignInfoEditorPart>,
-    #[serde(default)]
-    variants: Vec<SignInfoEditorVariant>,
-    #[serde(default)]
-    descriptions: Vec<SignInfoEditorDescription>,
-    #[serde(default)]
-    tags: Vec<SignInfoEditorSignTag>,
-}
-
-#[derive(serde::Deserialize)]
-#[serde(rename_all = "camelCase")]
-struct SignInfoEditorTransliteration {
-    value: String,
-    #[serde(rename = "type")]
-    value_type: String,
-    #[serde(rename = "use")]
-    use_kind: String,
-    user_defined: bool,
-}
-
-#[derive(serde::Deserialize)]
-#[serde(rename_all = "camelCase")]
-struct SignInfoEditorPart {
-    code: String,
-    user_defined: bool,
-}
-
-#[derive(serde::Deserialize)]
-#[serde(rename_all = "camelCase")]
-struct SignInfoEditorVariant {
-    base_sign: String,
-    is_similar: bool,
-    degree: String,
-    user_defined: bool,
-}
-
-#[derive(serde::Deserialize)]
-#[serde(rename_all = "camelCase")]
-struct SignInfoEditorDescription {
-    lang: String,
-    content: String,
-    user_defined: bool,
-}
-
-#[derive(serde::Deserialize)]
-#[serde(rename_all = "camelCase")]
-struct SignInfoEditorSignTag {
-    name: String,
-    user_defined: bool,
-}
-
-#[derive(serde::Deserialize)]
-#[serde(rename_all = "camelCase")]
-struct SignInfoEditorTag {
-    name: String,
-    #[serde(default)]
-    user_defined: bool,
-    #[serde(default)]
-    labels: Vec<SignInfoEditorTagLabel>,
-}
-
-#[derive(serde::Deserialize)]
-#[serde(rename_all = "camelCase")]
-struct SignInfoEditorTagLabel {
-    lang: String,
-    label: String,
-    user_defined: bool,
-}
-
 fn build_sign_info_editor_model(
-    snapshot: SignInfoEditorSnapshot,
+    snapshot: jsesh_rust::SignInfoEditorSnapshot,
     sign_codes: Vec<String>,
 ) -> Result<jsesh_rust::SignInfoModel, String> {
-    let codes = sign_codes
-        .into_iter()
-        .chain(snapshot.signs.keys().cloned())
-        .collect::<BTreeSet<_>>();
-    let mut model = jsesh_rust::SignInfoModel::from_codes(codes.into_iter().collect::<Vec<_>>());
-
-    for tag in snapshot.tags {
-        model.add_tag_category(tag.name.clone(), tag.user_defined);
-        for label in tag.labels {
-            let mut property = jsesh_rust::XMLInfoProperty::named(
-                jsesh_rust::property_names::TAG_LABEL,
-                label.user_defined,
-            );
-            property.set_attribute(jsesh_rust::property_names::TAG, &tag.name);
-            property.set_attribute("lang", label.lang);
-            property.set_attribute("label", label.label);
-            model
-                .add_tag_label(property)
-                .map_err(|error| error.to_string())?;
-        }
-    }
-
-    for (code, record) in snapshot.signs {
-        for item in record.transliterations {
-            let mut property = sign_info_property("hasTransliteration", &code, item.user_defined);
-            property.set_attribute("transliteration", item.value);
-            property.set_attribute("type", item.value_type);
-            property.set_attribute("use", item.use_kind);
-            model.add(property).map_err(|error| error.to_string())?;
-        }
-        for item in record.parts {
-            let mut property = sign_info_property("contains", &code, item.user_defined);
-            property.set_attribute("partCode", item.code);
-            model.add(property).map_err(|error| error.to_string())?;
-        }
-        for item in record.variants {
-            let mut property = sign_info_property("variantOf", &code, item.user_defined);
-            property.set_attribute("baseSign", item.base_sign);
-            property.set_attribute("isSimilar", if item.is_similar { "y" } else { "n" });
-            property.set_attribute("linguistic", item.degree);
-            model.add(property).map_err(|error| error.to_string())?;
-        }
-        for item in record.descriptions {
-            let mut property = jsesh_rust::XMLInfoProperty::new(
-                "signDescription",
-                item.content,
-                item.user_defined,
-            );
-            property.set_attribute("sign", &code);
-            property.set_attribute("lang", item.lang);
-            model.add(property).map_err(|error| error.to_string())?;
-        }
-        for item in record.tags {
-            let mut property = sign_info_property("hasTag", &code, item.user_defined);
-            property.set_attribute("tag", item.name);
-            model.add(property).map_err(|error| error.to_string())?;
-        }
-
-        if let Some(sign) = model.sign_mut(&code) {
-            sign.set_always_display(record.always_display);
-            sign.set_always_display_provided_by_user(record.always_display_user_defined);
-        }
-    }
-
-    model.clear_dirty_flag();
-    Ok(model)
-}
-
-fn sign_info_property(name: &str, code: &str, user_defined: bool) -> jsesh_rust::XMLInfoProperty {
-    let mut property = jsesh_rust::XMLInfoProperty::named(name, user_defined);
-    property.set_attribute("sign", code);
-    property
+    jsesh_rust::model_from_snapshot(snapshot, sign_codes)
 }
 
 #[tauri::command]
@@ -384,7 +220,7 @@ fn sync_sign_info_editor_model(
     snapshot: String,
     sign_codes: Vec<String>,
 ) -> Result<(), String> {
-    let snapshot = serde_json::from_str(&snapshot)
+    let snapshot: jsesh_rust::SignInfoEditorSnapshot = serde_json::from_str(&snapshot)
         .map_err(|error| format!("Invalid sign-info editor snapshot: {error}"))?;
     let updated = build_sign_info_editor_model(snapshot, sign_codes)?;
     let mut model = state
@@ -620,12 +456,49 @@ fn list_sign_info(state: tauri::State<SignDatabaseState>) -> Result<String, Stri
     list_sign_info_json(&*state.0)
 }
 
-/// Return the bundled JSesh sign-description source while its XML reader is
-/// being ported to the Rust model.
+static SYSTEM_SIGN_INFO_SNAPSHOT_JSON: OnceLock<Result<String, String>> = OnceLock::new();
+
+fn system_sign_info_snapshot_json() -> Result<String, String> {
+    SYSTEM_SIGN_INFO_SNAPSHOT_JSON
+        .get_or_init(|| {
+            let model = jsesh_rust::system_sign_info_model().map_err(|error| error.to_string())?;
+            let snapshot = jsesh_rust::snapshot_from_model(model);
+            serde_json::to_string(&snapshot).map_err(|error| error.to_string())
+        })
+        .clone()
+}
+
+/// Return the bundled JSesh sign-description XML source.
 #[tauri::command]
 fn get_system_sign_descriptions_xml() -> String {
-    include_str!("../../../jsesh/src/main/resources/jsesh/glyphs/resources/signs_description.xml")
-        .to_owned()
+    jsesh_rust::system_sign_descriptions_xml().to_owned()
+}
+
+/// Return the system sign-description snapshot parsed in Rust from `signs_description.xml`.
+#[tauri::command]
+fn load_system_sign_info_snapshot() -> Result<String, String> {
+    system_sign_info_snapshot_json()
+}
+
+/// Parse a sign-description XML string into the editor snapshot JSON format using Rust's XML reader.
+#[tauri::command]
+fn parse_sign_info_xml_command(xml: String, user_defined: Option<bool>) -> Result<String, String> {
+    let model = jsesh_rust::sign_info_model_from_xml(&xml, user_defined.unwrap_or(true))
+        .map_err(|error| error.to_string())?;
+    let snapshot = jsesh_rust::snapshot_from_model(&model);
+    serde_json::to_string(&snapshot).map_err(|error| error.to_string())
+}
+
+/// Serialize a sign-info editor JSON snapshot to JSesh `signs_description.xml` format via Rust.
+#[tauri::command]
+fn export_sign_info_xml_command(
+    snapshot: String,
+    sign_codes: Vec<String>,
+) -> Result<String, String> {
+    let snapshot: jsesh_rust::SignInfoEditorSnapshot = serde_json::from_str(&snapshot)
+        .map_err(|error| format!("Invalid sign-info editor snapshot: {error}"))?;
+    let model = jsesh_rust::model_from_snapshot(snapshot, sign_codes)?;
+    Ok(jsesh_rust::sign_info_model_to_xml(&model))
 }
 
 // ============================================================
@@ -1052,6 +925,8 @@ struct TemplateItemPayload {
 struct FolderSearchHit {
     path: String,
     file_name: String,
+    position: usize,
+    span: usize,
     line_number: usize,
     snippet: String,
 }
@@ -1287,72 +1162,39 @@ fn list_templates_command(app: tauri::AppHandle) -> Result<Vec<TemplateItemPaylo
 fn search_mdc_in_folder_helper(
     folder: &Path,
     query: &str,
+    mode: jsesh_rust::SearchQueryMode,
+    db: &dyn SignDatabase,
     max_results: usize,
 ) -> Result<Vec<FolderSearchHit>, String> {
-    let needle = query.trim();
-    if needle.is_empty() {
-        return Ok(Vec::new());
-    }
-    if !folder.is_dir() {
-        return Err(format!("Not a directory: {}", folder.display()));
-    }
-    let mut hits = Vec::new();
-    let mut stack = vec![folder.to_path_buf()];
-    while let Some(dir) = stack.pop() {
-        let Ok(entries) = std::fs::read_dir(&dir) else {
-            continue;
-        };
-        let mut sorted: Vec<PathBuf> = entries.flatten().map(|e| e.path()).collect();
-        sorted.sort();
-        for path in sorted {
-            if path.is_dir() {
-                stack.push(path);
-                continue;
-            }
-            let ext = path
-                .extension()
-                .and_then(|e| e.to_str())
-                .map(|s| s.to_ascii_lowercase())
-                .unwrap_or_default();
-            if !matches!(ext.as_str(), "gly" | "hie" | "txt" | "mdc") {
-                continue;
-            }
-            let Ok(bytes) = std::fs::read(&path) else {
-                continue;
-            };
-            let decoded = jsesh_rust::decode_gly_bytes(&bytes);
-            let (_, body) = jsesh_rust::parse_jsesh_header(&decoded);
-            let file_name = path
-                .file_name()
-                .and_then(|s| s.to_str())
-                .unwrap_or_default()
-                .to_string();
-            for (idx, line) in body.lines().enumerate() {
-                if line.contains(needle) {
-                    let snippet: String = line.chars().take(180).collect();
-                    hits.push(FolderSearchHit {
-                        path: path.to_string_lossy().to_string(),
-                        file_name: file_name.clone(),
-                        line_number: idx + 1,
-                        snippet,
-                    });
-                    if hits.len() >= max_results {
-                        return Ok(hits);
-                    }
-                }
-            }
-        }
-    }
-    Ok(hits)
+    let matches = jsesh_rust::search_corpus_dir(folder, query, mode, db, max_results)?;
+    Ok(matches
+        .into_iter()
+        .map(|m| FolderSearchHit {
+            path: m.path.to_string_lossy().to_string(),
+            file_name: m.file_name,
+            position: m.position,
+            span: m.span,
+            line_number: m.line_number,
+            snippet: m.snippet,
+        })
+        .collect())
 }
 
 #[tauri::command]
 fn search_mdc_in_folder_command(
+    sign_db_state: tauri::State<SignDatabaseState>,
     folder: String,
     query: String,
+    mode: Option<String>,
     max_results: Option<usize>,
 ) -> Result<Vec<FolderSearchHit>, String> {
-    search_mdc_in_folder_helper(Path::new(&folder), &query, max_results.unwrap_or(200))
+    search_mdc_in_folder_helper(
+        Path::new(&folder),
+        &query,
+        jsesh_rust::SearchQueryMode::parse(mode.as_deref()),
+        &*sign_db_state.0,
+        max_results.unwrap_or(200),
+    )
 }
 
 // ============================================================
@@ -2378,6 +2220,9 @@ fn main() {
             get_sign_info,
             list_sign_info,
             get_system_sign_descriptions_xml,
+            load_system_sign_info_snapshot,
+            parse_sign_info_xml_command,
+            export_sign_info_xml_command,
             search_signs,
             list_sign_families,
             list_signs_for_family,
@@ -2698,17 +2543,23 @@ mod tests {
         let gly_path = temp_dir.join("opening.gly");
         std::fs::write(&gly_path, "A1-G17\n").expect("write");
 
-        let found = parse_startup_file_arg([
-            "--verbose".to_string(),
-            gly_path.to_string_lossy().to_string(),
-        ]);
+        let found = parse_startup_file_arg(
+            [
+                "--verbose".to_string(),
+                gly_path.to_string_lossy().to_string(),
+            ]
+            .into_iter(),
+        );
         assert!(found.is_some());
         assert!(found.unwrap().ends_with("opening.gly"));
 
-        let missing = parse_startup_file_arg([
-            "--flag".to_string(),
-            temp_dir.join("nonexistent.gly").to_string_lossy().to_string(),
-        ]);
+        let missing = parse_startup_file_arg(
+            [
+                "--flag".to_string(),
+                temp_dir.join("nonexistent.gly").to_string_lossy().to_string(),
+            ]
+            .into_iter(),
+        );
         assert!(missing.is_none());
 
         let _ = std::fs::remove_file(&gly_path);
@@ -2778,8 +2629,8 @@ mod tests {
         win.show_zone_limits = true;
         win.show_page_limits = true;
         let with_marks = build_editor_snapshot(win, true, &cache, data_dir).expect("marks");
-        assert!(!plain.svg.as_deref().unwrap_or("").contains("#007700"));
-        assert!(with_marks.svg.as_deref().unwrap_or("").contains("#007700"));
+        assert!(!plain.svg.as_deref().unwrap_or("").contains("#1e64e6"));
+        assert!(with_marks.svg.as_deref().unwrap_or("").contains("#1e64e6"));
 
         win.session.set_input_mode(jsesh_rust::editor::InputMode::LineNumber);
         win.session.insert_next_line_number();
