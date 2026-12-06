@@ -165,6 +165,14 @@ fn list_sign_info() -> Result<String, String> {
     }
 }
 
+/// Return the bundled JSesh sign-description source while its XML reader is
+/// being ported to the Rust model.
+#[tauri::command]
+fn get_system_sign_descriptions_xml() -> String {
+    include_str!("../../../jsesh/src/main/resources/jsesh/glyphs/resources/signs_description.xml")
+        .to_owned()
+}
+
 // ============================================================
 // Rendering Commands
 // ============================================================
@@ -336,6 +344,7 @@ fn main() {
             remove_hieroglyph_command,
             get_sign_info,
             list_sign_info,
+            get_system_sign_descriptions_xml,
             search_signs,
             list_sign_families,
             get_glyph_shape,

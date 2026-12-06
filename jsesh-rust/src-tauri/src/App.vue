@@ -53,6 +53,12 @@
         </div>
       </div>
       <div class="menu-group">
+        <span class="menu-item">Tools</span>
+        <div class="menu-dropdown">
+          <button @click="showSignInfoEditor = true">Sign information editor...</button>
+        </div>
+      </div>
+      <div class="menu-group">
         <span class="menu-item">Help</span>
         <div class="menu-dropdown">
           <button @click="showAbout = true">About JSesh</button>
@@ -341,6 +347,13 @@
       </section>
     </div>
 
+    <SignInfoEditor
+      v-if="showSignInfoEditor"
+      :sign-codes="allSignCodes"
+      :signs="allSigns"
+      @close="showSignInfoEditor = false"
+    />
+
     <!-- Status bar -->
     <div class="statusbar">
       <span>{{ parseResult || 'Ready' }}</span>
@@ -355,6 +368,7 @@ import { invoke } from '@tauri-apps/api/core'
 import { getVersion } from '@tauri-apps/api/app'
 import { getCurrentWindow } from '@tauri-apps/api/window'
 import { LogicalArrowKeyPolicy, VisualArrowKeyPolicy } from '@jsesh/editor'
+import SignInfoEditor from './SignInfoEditor.vue'
 
 const preferencesStorageKey = 'jsesh_application_preferences'
 const recentFilesStorageKey = 'jsesh_recent_files'
@@ -460,6 +474,7 @@ const mdcInput = ref('A1 A2 G17')
 const appVersion = ref('0.1.0')
 const showAbout = ref(false)
 const showPreferences = ref(false)
+const showSignInfoEditor = ref(false)
 const preferencesTab = ref('export')
 const preferencesError = ref('')
 const appPreferences = ref(loadApplicationPreferences())
@@ -536,6 +551,7 @@ const toggleEditorArrowDirection = () => {
 }
 
 const handleKeydown = (e) => {
+  if (showSignInfoEditor.value) return
   if (showAbout.value || showPreferences.value) {
     if (e.key === 'Escape') {
       e.preventDefault()
