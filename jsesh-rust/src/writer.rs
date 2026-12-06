@@ -5,7 +5,7 @@ use crate::layout_settings::{format_layout_setting, SettingValue, LAYOUT_SETTING
 /// for the currently supported model subset (line/page breaks `!`/`!!`,
 /// `?N`, `+script…+s`, `%tab`, `{l…}`/`{L…}`, `%zone`, `%haplography`,
 /// `%lacuna`, sign modifiers, cartouche/cadrat/complex-ligature grouping).
-/// Full `JSESH1` output and `.gly`-exact round-trip are a follow-up.
+/// The model and writer currently cover a subset of JSESH1 state semantics.
 use crate::model::*;
 
 /// Serialize a hieroglyphic text back to MDC.
@@ -24,7 +24,7 @@ pub fn to_mdc(text: &HieroglyphicText) -> String {
     out
 }
 
-/// Serialize as a full `.gly` document: JSesh header + `+s` + body.
+/// Serialize as a `.gly` document: JSesh header + MdC body.
 ///
 /// Uses [`crate::io::write_jsesh_header`]; the body is `to_mdc`. When the model
 /// carries [`ModelMetadata::header_properties`], they are emitted (best-effort
@@ -35,7 +35,7 @@ pub fn to_mdc_document(text: &HieroglyphicText) -> String {
     } else {
         crate::io::write_jsesh_header(&text.metadata.header_properties)
     };
-    format!("{header}+s {}\n", to_mdc(text))
+    format!("{header}{}", to_mdc(text))
 }
 
 fn write_top_item(parts: &mut Vec<String>, item: &TopItem) {
@@ -49,7 +49,7 @@ fn write_top_item(parts: &mut Vec<String>, item: &TopItem) {
                 parts.push(format!("{}{}", cartouche_open(c), cartouche_close(c)));
             } else {
                 parts.push(format!(
-                    "{} {} {}",
+                    "{}{}{}",
                     cartouche_open(c),
                     inner,
                     cartouche_close(c)
@@ -133,7 +133,7 @@ fn write_top_item(parts: &mut Vec<String>, item: &TopItem) {
                 .iter()
                 .map(hieroglyph_mdc)
                 .collect::<Vec<_>>()
-                .join("&&"),
+                .join("**"),
         ),
         TopItem::Overwrite(o) => parts.push(format!(
             "{}##{}",
@@ -199,6 +199,17 @@ fn hieroglyph_mdc(h: &Hieroglyph) -> String {
         out.push('=');
     }
     out.push_str(&h.sign_code.code);
+    let scale = h.size * 100.0;
+    let (x, y) = match &h.position {
+        HieroglyphPosition::Absolute { x, y } => (*x, *y),
+        HieroglyphPosition::Relative { dx, dy } => (*dx, *dy),
+    };
+    if x == 0.0 && y == 0.0 {
+        if scale != 100.0 {
+            out.push('\\');
+            out.push_str(&format_mdc_number(scale));
+        }
+    }
     for m in &h.modifiers {
         out.push('\\');
         out.push_str(&m.name);
@@ -206,12 +217,30 @@ fn hieroglyph_mdc(h: &Hieroglyph) -> String {
             out.push_str(v);
         }
     }
+    if x != 0.0 || y != 0.0 {
+        out.push_str(&format!(
+            "{{{{{},{},{}}}}}",
+            format_mdc_number(x),
+            format_mdc_number(y),
+            format_mdc_number(scale)
+        ));
+    }
     match h.ending_code {
         ModelWordEnding::None => {}
         ModelWordEnding::WordEnd => out.push('_'),
         ModelWordEnding::SentenceEnd => out.push_str("__"),
     }
     out
+}
+
+fn format_mdc_number(value: f32) -> String {
+    let rounded = value.round();
+    let tolerance = value.abs().max(1.0) * f32::EPSILON * 2.0;
+    if (value - rounded).abs() <= tolerance {
+        format!("{rounded:.0}")
+    } else {
+        value.to_string()
+    }
 }
 
 fn alphabetic_mdc(t: &AlphabeticText) -> String {
@@ -266,11 +295,15 @@ fn render_cadrat(c: &Cadrat) -> String {
     } else {
         render_children(&c.children)
     };
-    let shading = if c.shading == 0 {
-        String::new()
-    } else {
-        format!("#{:#x}", c.shading)
-    };
+    let mut shading = String::new();
+    for (bit, digit) in [(1, '1'), (2, '2'), (4, '3'), (8, '4')] {
+        if c.shading & bit != 0 {
+            shading.push(digit);
+        }
+    }
+    if !shading.is_empty() {
+        shading.insert(0, '#');
+    }
     if inner.is_empty() {
         shading
     } else if shading.is_empty() {

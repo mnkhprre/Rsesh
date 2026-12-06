@@ -1,10 +1,11 @@
-use crate::mdcreader::parse_mdc;
+use crate::mdcreader::AstModelBuilder;
 /// Document I/O: `.gly` read/write + JSesh `++JSesh_… +s` header codec.
 ///
 /// Faz 2 `io`. A leading `++JSesh_xxx value +s` header (as in `.gly` files) is
-/// stripped for parsing; `write_gly` re-emits one. UTF-8 (with an optional
-/// byte-order mark) is supported. Full `DocumentPreferences`, `LayoutSettings`,
-/// MacRoman decoding and `embedded-signs` are a follow-up.
+/// stripped before parsing and preserved as raw metadata; `write_gly` re-emits
+/// it. UTF-8 (with an optional BOM), MacRoman, and Windows-1252 input are
+/// supported. Typed document preferences and embedded-sign extraction remain
+/// separate from this structural parse path.
 use crate::model::*;
 
 /// The prefix of a JSesh header property line.
@@ -73,10 +74,11 @@ pub fn write_jsesh_header(properties: &[(String, String)]) -> String {
     result
 }
 
-/// Read a `.gly`/MDC file into a model (JSesh header tolerant, UTF-8 + BOM).
+/// Read a `.gly`/MDC file into a structural model (JSesh header tolerant).
 ///
 /// Header properties are preserved in [`ModelMetadata::header_properties`] so a
-/// later write can re-emit them (best-effort round-trip).
+/// later write can re-emit them. Unlike [`crate::mdcreader::parse_mdc`], this
+/// path retains supported cadrat and inner-group structure.
 pub fn read_gly(path: &str) -> ModelResult<HieroglyphicText> {
     let bytes =
         std::fs::read(path).map_err(|e| ModelError::ParserError(format!("read {path}: {e}")))?;
@@ -88,7 +90,9 @@ pub fn read_gly(path: &str) -> ModelResult<HieroglyphicText> {
     };
     let text = text.strip_prefix('\u{feff}').unwrap_or(&text).to_string();
     let (properties, body) = parse_jsesh_header(&text);
-    let mut doc = parse_mdc(body)?;
+    let ast = crate::parser::parse_document(body)
+        .map_err(|error| ModelError::ParserError(error.to_string()))?;
+    let mut doc = AstModelBuilder::new().build(&ast);
     doc.metadata.header_properties = properties;
     Ok(doc)
 }

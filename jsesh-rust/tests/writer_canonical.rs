@@ -53,6 +53,27 @@ fn round_trip_preserves_sign_modifiers() {
 }
 
 #[test]
+fn round_trip_preserves_cadrat_shading_digits() {
+    let ast = jsesh_rust::parse_document("A1#1234").expect("parse");
+    let doc = jsesh_rust::AstModelBuilder::new().build(&ast);
+    let out = to_mdc(&doc);
+    assert!(out.contains("#1234"), "{out}");
+    let re_ast = jsesh_rust::parse_document(&out).expect("re-parse");
+    let re = jsesh_rust::AstModelBuilder::new().build(&re_ast);
+    assert_eq!(to_mdc(&re), out);
+}
+
+#[test]
+fn round_trip_preserves_absolute_group_positions_and_scale() {
+    let source = r"[&{{0,575,69}}**n{{139,0,120}}**a{{156,641,94}}**&]";
+    let doc = parse_mdc(source).expect("parse");
+    let out = to_mdc(&doc);
+    assert_eq!(out, source);
+    let re = parse_mdc(&out).expect("re-parse");
+    assert_eq!(to_mdc(&re), out);
+}
+
+#[test]
 fn round_trip_preserves_word_and_sentence_endings() {
     let doc = parse_mdc(r"A1\R90_-A2__-A3").expect("parse");
     let out = to_mdc(&doc);
@@ -185,12 +206,12 @@ fn structural_writer_preserves_zone_parameters() {
 }
 
 #[test]
-fn to_mdc_document_emits_header_and_start_marker() {
+fn to_mdc_document_emits_header_and_body() {
     let doc = parse_mdc("A1 A2").expect("parse");
     let out = to_mdc_document(&doc);
     assert!(out.starts_with("++JSesh_Info 2.0 +s"), "{out}");
-    assert!(out.contains("+s A1_-A2"), "{out}");
-    // re-parse the emitted document
+    assert!(out.ends_with("A1_-A2"), "{out}");
+    assert!(!out.contains("\n+s "), "{out}");
     let re = parse_mdc(&out).expect("re-parse document");
     assert_eq!(hieroglyphs(&re), vec!["A1", "A2"]);
 }
