@@ -170,7 +170,7 @@ pub enum JustificationMode {
 }
 
 /// Text direction for the document.
-#[derive(Debug, Clone, PartialEq, serde::Serialize, serde::Deserialize)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
 pub enum TextDirection {
     LeftToRight,
     RightToLeft,

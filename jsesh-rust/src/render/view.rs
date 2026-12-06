@@ -6,9 +6,9 @@
 
 use crate::model::{
     Cadrat, Cartouche, DynamicTab, HRule, Hieroglyph, Insert, LineBreak, PageBreak,
-    RunningAnnotation, TopItem, TopItemState, Zone,
+    RunningAnnotation, TextOrientation, TopItem, TopItemState, Zone,
 };
-use crate::shared_vocabulary::{KerningAxis, TextOrientation};
+use crate::shared_vocabulary::KerningAxis;
 use crate::writer::to_mdc_top_item;
 
 pub type TextDirection = crate::model::TextDirection;
@@ -204,7 +204,10 @@ pub enum ViewModel {
     Insert(Insert),
     Stack,
     Kerning(KerningAxis),
-    ComplexLigature,
+    ComplexLigature {
+        has_before: bool,
+        has_after: bool,
+    },
     SubCadrat,
     BasicItemList,
     Cartouche(Cartouche),
@@ -236,7 +239,7 @@ impl ViewModel {
             Self::Insert(_) => "Insert",
             Self::Stack => "Stack",
             Self::Kerning(_) => "Kerning",
-            Self::ComplexLigature => "ComplexLigature",
+            Self::ComplexLigature { .. } => "ComplexLigature",
             Self::SubCadrat => "SubCadrat",
             Self::BasicItemList => "BasicItemList",
             Self::Cartouche(_) => "Cartouche",
@@ -267,9 +270,6 @@ impl ViewModel {
                 | Self::AbsoluteTab(_)
                 | Self::HRule(_)
                 | Self::RunningAnnotation(_)
-                | Self::AlphabeticCharacter(_)
-                | Self::MdcComment(_)
-                | Self::Superscript(_)
         )
     }
 

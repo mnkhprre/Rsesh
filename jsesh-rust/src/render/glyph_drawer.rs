@@ -99,7 +99,7 @@ pub fn resolve_hieroglyph_info(h: &Hieroglyph) -> HieroglyphViewInfo {
             }
             ("R", Some(n)) => angle = ((n % 360) + 360) % 360,
             ("s", Some(n)) => {
-                let mut s = 100.0;
+                let mut s: f64 = 100.0;
                 for _ in 0..n {
                     s /= 1.4142136;
                 }

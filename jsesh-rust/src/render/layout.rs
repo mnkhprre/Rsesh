@@ -8,14 +8,13 @@ use uuid::Uuid;
 use crate::glyphs::LigatureZone;
 use crate::layout_settings::{LayoutOrientation, SettingValue};
 use crate::model::{
-    Cadrat, Cartouche, HBox, HRule, HieroglyphicText, LineAlignment, ModelPhilologyKind,
-    RunningAnnotation, TextDirection, TextOrientation, TopItem, TopItemState, Zone, ZoneProperties,
+    Cadrat, Cartouche, HBox, HieroglyphicText, LineAlignment, ModelPhilologyKind, TextDirection,
+    TextOrientation, TopItem, Zone, ZoneProperties,
 };
 use crate::render::glyph_drawer::{scale_zone, HieroglyphDrawer, resolve_hieroglyph_info};
 use crate::render::insert::{
     enlarged_frame, fit_insertion, has_kerning, kerning_of, placed_box, FitRequest,
     HorizontalSide, Kerner, KerningPacker, Outline, VerticalSide, ViewOutlineExtractor,
-    BANDS as _BANDS,
 };
 use crate::render::path::transform_path;
 use crate::render::style::{
@@ -26,7 +25,7 @@ use crate::render::text::{
     alphabetic_chars_from_mdc, display_string, is_break_after_char, TextMeasurer, TextRun,
 };
 use crate::render::view::{HieroglyphViewInfo, MDCView, Point, Rect, ViewModel, ViewSide};
-use crate::shared_vocabulary::{InsertionDirection, KerningAxis};
+use crate::shared_vocabulary::KerningAxis;
 
 pub const FILL_EPSILON: f64 = 1e-2;
 
@@ -530,7 +529,12 @@ fn build_inner_group_view(
             v
         }
         TopItem::ComplexLigature(cl) => {
-            let mut v = MDCView::new(ViewModel::ComplexLigature);
+            let has_before = cl.before_group.is_some();
+            let has_after = cl.after_group.is_some();
+            let mut v = MDCView::new(ViewModel::ComplexLigature {
+                has_before,
+                has_after,
+            });
             if let Some(before) = &cl.before_group {
                 v.subviews
                     .push(build_inner_group_view(before, in_subcadrat, false, layout));
@@ -688,11 +692,11 @@ impl<'a> Layout<'a> {
             self.forced_lengths.push((zone.id, length));
         }
         let rebuilt = build_zone_content_view(&zone, self);
+        view.subviews[0] = rebuilt;
+        self.layout(view);
         if stretched {
             self.forced_lengths.pop();
         }
-        view.subviews[0] = rebuilt;
-        self.layout(view);
         self.center_signs = saved_center;
         view.natural_length = natural;
     }
@@ -827,7 +831,6 @@ impl<'a> Layout<'a> {
                 QuadratLayout {
                     style: &self.style,
                     drawer: self.drawer,
-                    kerner: self.kerner(),
                     center_signs: self.center_signs,
                     orientation: self.current_text_orientation,
                 }
@@ -873,9 +876,10 @@ impl<'a> Layout<'a> {
                 }
                 self.center_signs = self.style.options.small_sign_centered;
             }
-            ViewModel::ComplexLigature => {
-                let has_before = v.subviews.len() == 3
-                    || (v.subviews.len() == 2 && matches!(v.subviews[1].model, ViewModel::Hieroglyph(_)));
+            ViewModel::ComplexLigature {
+                has_before,
+                has_after,
+            } => {
                 let hiero_idx = if has_before { 1 } else { 0 };
                 let hiero_info = match &v.subviews[hiero_idx].model {
                     ViewModel::Hieroglyph(h) => h.clone(),
@@ -908,7 +912,7 @@ impl<'a> Layout<'a> {
                     idx += 1;
                 }
                 idx += 1; // skip hieroglyph at 0,0
-                if idx < v.subviews.len() {
+                if has_after && idx < v.subviews.len() {
                     if let Some(ref z) = z2 {
                         place_view(z, &mut v.subviews[idx]);
                     } else if let Some(ref z) = z1 {
@@ -1534,7 +1538,6 @@ fn place_view(z: &LigatureZone, sub_view: &mut MDCView) {
 struct QuadratLayout<'a> {
     style: &'a JSeshStyle,
     drawer: &'a HieroglyphDrawer<'a>,
-    kerner: Kerner<'a>,
     center_signs: bool,
     orientation: TextOrientation,
 }
@@ -2342,7 +2345,7 @@ impl<'a, 'b> TabLayout<'a, 'b> {
         }
         let mut tab_pos = vec![0.0; max_index + 1];
         for i in 1..=max_index {
-            let mut pos = tab_pos[i - 1];
+            let mut pos: f64 = tab_pos[i - 1];
             for c in &ending_at[i] {
                 let sz = self.size(subviews, c);
                 if sz > 0.0 {
@@ -2819,12 +2822,14 @@ impl<'a> LineLayout<'a> {
     }
 
     fn flush_zone(&mut self, subviews: &mut [MDCView], text_line: bool) {
-        let g = &self.style.geometry;
+        let max_cadrat_height = self.style.geometry.max_cadrat_height;
+        let top_margin = self.style.geometry.top_margin;
+        let paginated = self.style.geometry.page.is_paginated();
         let marginx = self.start_margin();
-        let marginy = if self.add_top_margin { g.top_margin } else { 0.0 };
+        let marginy = if self.add_top_margin { top_margin } else { 0.0 };
         let minx = self.zone.min_x();
         let miny = self.zone.min_y();
-        if text_line && g.page.is_paginated() {
+        if text_line && paginated {
             self.avoid_page_bottom(marginy);
         }
         self.zone_origin_position.y = self.zone_origin_position.y + marginy - miny;
@@ -2840,7 +2845,7 @@ impl<'a> LineLayout<'a> {
         let h = self.zone.height();
         let finished_zone = std::mem::replace(
             &mut self.zone,
-            LineAccumulator::new(0.0, g.max_cadrat_height),
+            LineAccumulator::new(0.0, max_cadrat_height),
         );
         if text_line {
             self.line_extents.push((top, top + h));

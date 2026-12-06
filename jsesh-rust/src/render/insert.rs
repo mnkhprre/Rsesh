@@ -3,7 +3,8 @@
 //!
 //! Port of `jsesh-js/packages/core/src/render/insert/` and `kerning-packer.ts`.
 
-use crate::model::{KerningAxis, TextDirection};
+use crate::model::TextDirection;
+use crate::shared_vocabulary::KerningAxis;
 use crate::render::glyph_drawer::HieroglyphDrawer;
 use crate::render::path::{
     apply_matrix, concatenate, path_bounds, rotation, scaling, transform_path, translation, Matrix,
@@ -82,7 +83,7 @@ pub fn flatten_path(path: &[PathSegment], m: Matrix, flatness: f64) -> Vec<f64> 
     let mut cur_x = 0.0;
     let mut cur_y = 0.0;
 
-    let mut line_to = |edges: &mut Vec<f64>, cx: &mut f64, cy: &mut f64, x: f64, y: f64| {
+    let line_to = |edges: &mut Vec<f64>, cx: &mut f64, cy: &mut f64, x: f64, y: f64| {
         edges.push(*cx);
         edges.push(*cy);
         edges.push(x);

@@ -13,6 +13,14 @@ pub fn to_mdc(text: &HieroglyphicText) -> String {
     write_sequence(&text.top_items)
 }
 
+/// Serialize a single top-level item back to MDC.
+pub fn to_mdc_top_item(item: &TopItem) -> String {
+    let mut out = String::new();
+    let mut wants_minus = true;
+    write_top_item(&mut out, &mut wants_minus, item);
+    out
+}
+
 fn write_sequence(items: &[TopItem]) -> String {
     let mut out = String::new();
     let mut wants_minus = true;
