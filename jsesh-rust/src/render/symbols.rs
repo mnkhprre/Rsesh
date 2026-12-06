@@ -246,16 +246,15 @@ fn format_path_segments(segments: &[PathSegment]) -> String {
     out
 }
 
-pub fn draw_special_symbol(
+pub fn special_symbol_strokes(
     code: &str,
     angle: i32,
     width: f64,
     height: f64,
     x_scale: f64,
     y_scale: f64,
-    color: &str,
-) -> String {
-    let mut result = String::new();
+) -> Vec<(Vec<PathSegment>, f64)> {
+    let mut strokes = Vec::new();
     for &(builder, factor) in symbol_builders(code) {
         let stroke = PARENTHESIS_STROKE_WIDTH * factor;
         let path = if angle == 0 {
@@ -284,6 +283,22 @@ pub fn draw_special_symbol(
                 ],
             )
         };
+        strokes.push((path, stroke));
+    }
+    strokes
+}
+
+pub fn draw_special_symbol(
+    code: &str,
+    angle: i32,
+    width: f64,
+    height: f64,
+    x_scale: f64,
+    y_scale: f64,
+    color: &str,
+) -> String {
+    let mut result = String::new();
+    for (path, stroke) in special_symbol_strokes(code, angle, width, height, x_scale, y_scale) {
         let d = format_path_segments(&path);
         result.push_str(&format!(
             r#"<path d="{d}" fill="none" stroke="{color}" stroke-width="{}" stroke-linecap="square" stroke-miterlimit="10"/>"#,

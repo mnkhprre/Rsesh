@@ -60,7 +60,7 @@ pub fn parse_path(d: &str) -> Vec<PathSegment> {
         if i >= len {
             break;
         }
-        if matches!(bytes[i], b'M' | b'L' | b'Q' | b'C' | b'Z') {
+        if matches!(bytes[i], b'M' | b'L' | b'Q' | b'C' | b'Z' | b'h' | b'v') {
             let cmd = bytes[i];
             i += 1;
             if cmd == b'Z' {
@@ -76,6 +76,7 @@ pub fn parse_path(d: &str) -> Vec<PathSegment> {
             continue;
         };
         let count = match cmd {
+            b'h' | b'v' => 1,
             b'M' | b'L' => 2,
             b'Q' => 4,
             b'C' => 6,
@@ -117,12 +118,37 @@ pub fn parse_path(d: &str) -> Vec<PathSegment> {
         if !ok {
             break;
         }
+        let mut cx = 0.0f64;
+        let mut cy = 0.0f64;
+        if let Some(last) = result.last() {
+            match *last {
+                PathSegment::M(x, y) | PathSegment::L(x, y) => {
+                    cx = x;
+                    cy = y;
+                }
+                PathSegment::Q(_, _, x, y) | PathSegment::C(_, _, _, _, x, y) => {
+                    cx = x;
+                    cy = y;
+                }
+                PathSegment::Z => {
+                    for seg in result.iter().rev() {
+                        if let PathSegment::M(mx, my) = *seg {
+                            cx = mx;
+                            cy = my;
+                            break;
+                        }
+                    }
+                }
+            }
+        }
         match cmd {
             b'M' => {
                 result.push(PathSegment::M(nums[0], nums[1]));
                 current_cmd = Some(b'L');
             }
             b'L' => result.push(PathSegment::L(nums[0], nums[1])),
+            b'h' => result.push(PathSegment::L(cx + nums[0], cy)),
+            b'v' => result.push(PathSegment::L(cx, cy + nums[0])),
             b'Q' => result.push(PathSegment::Q(nums[0], nums[1], nums[2], nums[3])),
             b'C' => result.push(PathSegment::C(
                 nums[0], nums[1], nums[2], nums[3], nums[4], nums[5],

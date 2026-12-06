@@ -2,12 +2,88 @@
 //! Port of `jsesh-js/packages/core/src/render/cartouches.ts`.
 
 use crate::model::{Cartouche, CartouchePart, CartoucheType, TextDirection, TextOrientation};
+use crate::render::path::{parse_path, PathSegment};
 use crate::render::style::{compute_cartouche_part_length, JSeshStyle};
 use crate::render::svg_writer::{filled_path, stroked_path, PathBuilder};
 use crate::render::view::Point;
 
 fn pt(x: f64, y: f64) -> Point {
     Point::new(x, y)
+}
+
+#[derive(Debug, Clone)]
+pub struct CartoucheGeometry {
+    pub lines: Vec<PathSegment>,
+    pub fine_lines: Vec<PathSegment>,
+    pub fills: Vec<PathSegment>,
+    pub line_width: f64,
+    pub fine_line_width: f64,
+}
+
+pub fn draw_cartouche_geometry(
+    c: &Cartouche,
+    style: &JSeshStyle,
+    width: f64,
+    height: f64,
+    direction: TextDirection,
+    orientation: TextOrientation,
+) -> CartoucheGeometry {
+    let mut drawer = CartoucheDrawer {
+        style,
+        direction,
+        orientation,
+        width,
+        height,
+        color: "",
+        lines: PathBuilder::new(),
+        fine_lines: PathBuilder::new(),
+        fills: PathBuilder::new(),
+    };
+    let horizontal = orientation == TextOrientation::Horizontal;
+    match c.cartouche_type {
+        CartoucheType::Castle => {
+            if horizontal {
+                let _ = drawer.enclosure_horizontal(c);
+            } else {
+                let _ = drawer.enclosure_vertical(c);
+            }
+        }
+        CartoucheType::Serekh => {
+            if horizontal {
+                let _ = drawer.serekh_horizontal(c);
+            } else {
+                let _ = drawer.serekh_vertical(c);
+            }
+        }
+        CartoucheType::Hwt => {
+            if horizontal {
+                let _ = drawer.hwt_horizontal(c);
+            } else {
+                let _ = drawer.hwt_vertical(c);
+            }
+        }
+        CartoucheType::CircularEnclosure => {
+            if horizontal {
+                let _ = drawer.circular_horizontal(c);
+            } else {
+                let _ = drawer.circular_vertical(c);
+            }
+        }
+        CartoucheType::Cartouche => {
+            if horizontal {
+                let _ = drawer.normal_horizontal(c);
+            } else {
+                let _ = drawer.normal_vertical(c);
+            }
+        }
+    }
+    CartoucheGeometry {
+        lines: parse_path(drawer.lines.as_str()),
+        fine_lines: parse_path(drawer.fine_lines.as_str()),
+        fills: parse_path(drawer.fills.as_str()),
+        line_width: style.geometry.cartouche_line_width,
+        fine_line_width: style.geometry.fine_line_width,
+    }
 }
 
 pub fn draw_cartouche(

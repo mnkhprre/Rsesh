@@ -603,32 +603,153 @@ fn get_system_sign_descriptions_xml() -> String {
 // Rendering Commands
 // ============================================================
 
-/// Render a HieroglyphicText model to SVG.
-///
-/// Generates an SVG representation of the Egyptian hieroglyphic text.
-///
-/// # Arguments
-/// * `model_json` - The document model as JSON string
-///
-/// # Returns
-/// * `Result<String, String>` - SVG markup string or error message
-#[tauri::command]
-fn render_to_svg(model_json: String) -> Result<String, String> {
-    // Parse the model
-    let text = match serde_json::from_str::<jsesh_rust::HieroglyphicText>(&model_json) {
-        Ok(t) => t,
-        Err(e) => return Err(format!("Invalid model JSON: {}", e)),
+fn generate_svg_from_model_with_provider(
+    text: &jsesh_rust::HieroglyphicText,
+    glyphs: &dyn GlyphProvider,
+) -> Result<String, String> {
+    let options = jsesh_rust::RenderOptions {
+        glyphs: Some(glyphs),
+        ..jsesh_rust::RenderOptions::default()
     };
-
-    // Generate SVG from the hieroglyphic text
-    let svg = generate_svg_from_model(&text);
-    Ok(svg)
+    jsesh_rust::render_hieroglyphic_text_to_svg(text, &options)
 }
 
-/// Helper function to generate SVG from HieroglyphicText model.
-fn generate_svg_from_model(text: &jsesh_rust::HieroglyphicText) -> String {
-    // Phase 4: use Rust rendering module
-    jsesh_rust::render_to_svg(text)
+/// Render a HieroglyphicText model to SVG using the cached Rust glyph provider.
+#[tauri::command]
+fn render_to_svg(
+    app: tauri::AppHandle,
+    state: tauri::State<GlyphProviderState>,
+    model_json: String,
+) -> Result<String, String> {
+    let text = serde_json::from_str::<jsesh_rust::HieroglyphicText>(&model_json)
+        .map_err(|e| format!("Invalid model JSON: {}", e))?;
+    let data_path = default_glyph_data_dir(Some(&app));
+    let provider = {
+        let mut guard = state
+            .0
+            .lock()
+            .map_err(|e| format!("Glyph provider lock error: {e}"))?;
+        guard.get_or_load(data_path, None)?
+    };
+    generate_svg_from_model_with_provider(&text, &*provider)
+}
+
+/// Render an MdC document string directly to SVG using the cached Rust glyph provider.
+#[tauri::command]
+#[allow(clippy::too_many_arguments)]
+fn render_mdc_to_svg(
+    app: tauri::AppHandle,
+    state: tauri::State<GlyphProviderState>,
+    mdc: String,
+    scale: Option<f64>,
+    cadrat_height: Option<f64>,
+    background: Option<bool>,
+    data_dir: Option<String>,
+    user_dir: Option<String>,
+) -> Result<String, String> {
+    let data_path = normalize_optional_dir(data_dir)
+        .unwrap_or_else(|| default_glyph_data_dir(Some(&app)));
+    let user_path = normalize_optional_dir(user_dir);
+    let provider = {
+        let mut guard = state
+            .0
+            .lock()
+            .map_err(|e| format!("Glyph provider lock error: {e}"))?;
+        guard.get_or_load(data_path, user_path)?
+    };
+    let options = jsesh_rust::RenderOptions {
+        glyphs: Some(&*provider),
+        scale,
+        cadrat_height,
+        background: background.unwrap_or(false),
+        mdc_metadata: Some(mdc.clone()),
+        ..jsesh_rust::RenderOptions::default()
+    };
+    jsesh_rust::render_mdc_to_svg(&mdc, &options)
+}
+
+/// Convert an MdC document string to Unicode 17 (UAX #57) text.
+#[tauri::command]
+fn export_to_unicode(
+    mdc: String,
+    include_format_controls: Option<bool>,
+    include_approximations: Option<bool>,
+    rtl: Option<bool>,
+) -> Result<String, String> {
+    let converter = jsesh_rust::MdCToUnicodeConverter::with_options(jsesh_rust::MdCToUnicodeOptions {
+        include_format_control_chars: include_format_controls.unwrap_or(true),
+        include_approximations: include_approximations.unwrap_or(false),
+        text_direction: if rtl.unwrap_or(false) {
+            jsesh_rust::TextDirection::RightToLeft
+        } else {
+            jsesh_rust::TextDirection::LeftToRight
+        },
+    });
+    converter
+        .convert_mdc_to_unicode(&mdc)
+        .map_err(|e| format!("{e:?}"))
+}
+
+/// Render an MdC document string to a Base64-encoded RGBA PNG.
+#[tauri::command]
+fn export_to_png_base64(
+    mdc: String,
+    scale: Option<f64>,
+    cadrat_height: Option<f64>,
+    background: Option<String>,
+) -> Result<String, String> {
+    let options = jsesh_rust::PngExportOptions {
+        scale: scale.unwrap_or(2.0),
+        cadrat_height,
+        background: match background {
+            Some(s) if s.eq_ignore_ascii_case("transparent") || s.is_empty() => None,
+            Some(s) => Some(s),
+            None => Some("#ffffff".to_string()),
+        },
+        ..jsesh_rust::PngExportOptions::default()
+    };
+    jsesh_rust::export_to_png_base64(&mdc, &options)
+}
+
+/// Export an MdC document string to a file (`svg`, `png`, `pdf`, `rtf`, or `txt`).
+#[tauri::command]
+#[allow(clippy::too_many_arguments)]
+fn export_document_file(
+    mdc: String,
+    path: String,
+    format: Option<String>,
+    scale: Option<f64>,
+    cadrat_height: Option<f64>,
+    paginated: Option<bool>,
+    rtf_mode: Option<String>,
+) -> Result<(), String> {
+    let fmt = match format.as_deref().map(str::trim).filter(|s| !s.is_empty()) {
+        Some(f) => Some(f.parse::<jsesh_rust::ExportFormat>()?),
+        None => None,
+    };
+    let mut options = jsesh_rust::ExportOptions::default();
+    if let Some(s) = scale {
+        options.svg.scale = Some(s);
+        options.png.scale = s;
+        options.pdf.scale = s;
+    }
+    if let Some(h) = cadrat_height {
+        options.svg.cadrat_height = Some(h);
+        options.png.cadrat_height = Some(h);
+        options.pdf.cadrat_height = Some(h);
+        options.rtf.cadrat_height = h;
+    }
+    if let Some(p) = paginated {
+        options.pdf.paginated = p;
+    }
+    if let Some(mode) = rtf_mode.as_deref() {
+        options.rtf.mode = match mode.trim().to_ascii_lowercase().as_str() {
+            "grouped" | "grouped_cadrats" => jsesh_rust::RtfExportMode::GroupedCadrats,
+            "per_cadrat" | "picture_per_cadrat" => jsesh_rust::RtfExportMode::PicturePerCadrat,
+            _ => jsesh_rust::RtfExportMode::OneLargePicture,
+        };
+    }
+    jsesh_rust::export_to_file(&mdc, Path::new(&path), fmt, &options)
 }
 
 // ============================================================
@@ -838,7 +959,11 @@ fn main() {
             redo_command,
             can_undo_command,
             can_redo_command,
-            render_to_svg
+            render_to_svg,
+            render_mdc_to_svg,
+            export_to_unicode,
+            export_to_png_base64,
+            export_document_file
         ])
         .run(tauri::generate_context!())
         .expect("error while running tauri application")
@@ -966,5 +1091,26 @@ mod tests {
         let guard = cache.lock().unwrap();
         let provider = guard.providers.get(&(data_dir, None)).unwrap();
         assert_eq!(provider.cached_len(), 1);
+    }
+
+    #[test]
+    fn phase4_ipc_helpers_render_svg_unicode_and_png_base64() {
+        let model = jsesh_rust::parse_mdc_structural("A1-G17-<-N5->").expect("parse mdc");
+        let cache = Mutex::new(GlyphProviderCache::default());
+        let data_dir = default_glyph_data_dir(None);
+        let provider = {
+            let mut guard = cache.lock().unwrap();
+            guard.get_or_load(data_dir, None).expect("load provider")
+        };
+        let svg = generate_svg_from_model_with_provider(&model, &*provider).expect("svg");
+        assert!(svg.starts_with("<svg"));
+        assert!(svg.contains("<path"));
+
+        let unicode = export_to_unicode("A1-p:t".into(), Some(true), None, None).expect("unicode");
+        assert!(unicode.contains('\u{13000}'));
+        assert!(unicode.contains('\u{13430}'));
+
+        let png_b64 = export_to_png_base64("A1-G17".into(), Some(1.0), None, None).expect("png");
+        assert!(png_b64.starts_with("iVBORw0KGgo"));
     }
 }
