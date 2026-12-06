@@ -414,6 +414,7 @@ import {
 } from './application-preferences.js'
 
 const recentFilesStorageKey = 'jsesh_recent_files'
+const workingDirectoryStorageKey = 'jsesh_working_directory'
 const maxRecentFiles = 10
 const preferenceTabs = [
   { id: 'export', label: 'Export' },
@@ -434,6 +435,15 @@ const loadRecentFiles = () => {
   } catch (error) {
     console.error('Unable to load recent files:', error)
     return []
+  }
+}
+
+const loadWorkingDirectory = () => {
+  try {
+    return localStorage.getItem(workingDirectoryStorageKey) || ''
+  } catch (error) {
+    console.error('Unable to load working directory:', error)
+    return ''
   }
 }
 
@@ -458,6 +468,7 @@ const selectedItemCount = ref(0)
 const wysiwygEditor = ref(null)
 const editorArrowDirection = ref('LEFT_TO_RIGHT')
 const recentFiles = ref(loadRecentFiles())
+const currentDirectory = ref(loadWorkingDirectory())
 const currentFilePath = ref('')
 const isDirty = ref(false)
 const signCode = ref('A1')
@@ -839,6 +850,41 @@ const confirmDiscardChanges = () => {
 
 const recentFileLabel = (path) => path.split(/[/\\\\]/).pop() || path
 
+const getWorkingDirectoryForDialog = async () => {
+  const { documentDir } = await import('@tauri-apps/api/path')
+  if (!currentDirectory.value) return await documentDir()
+
+  try {
+    const { stat } = await import('@tauri-apps/plugin-fs')
+    if ((await stat(currentDirectory.value)).isDirectory) return currentDirectory.value
+    console.warn('Saved working directory is no longer a directory; using Documents.')
+  } catch (error) {
+    console.warn('Saved working directory is unavailable; using Documents:', error)
+  }
+
+  currentDirectory.value = ''
+  try {
+    localStorage.removeItem(workingDirectoryStorageKey)
+  } catch (error) {
+    console.error('Unable to clear unavailable working directory:', error)
+  }
+  return await documentDir()
+}
+
+const rememberWorkingDirectory = async (filePath) => {
+  try {
+    const { dirname } = await import('@tauri-apps/api/path')
+    const directory = await dirname(filePath)
+    if (!directory) return true
+    currentDirectory.value = directory
+    localStorage.setItem(workingDirectoryStorageKey, directory)
+    return true
+  } catch (error) {
+    console.error('Unable to save working directory:', error)
+    return false
+  }
+}
+
 const persistRecentFiles = () => {
   try {
     localStorage.setItem(recentFilesStorageKey, JSON.stringify(recentFiles.value))
@@ -915,17 +961,26 @@ const saveGlyFile = async () => {
     try {
       const { save } = await import('@tauri-apps/plugin-dialog')
       const { writeTextFile } = await import('@tauri-apps/plugin-fs')
+      const { join } = await import('@tauri-apps/api/path')
+      const directory = await getWorkingDirectoryForDialog()
+      const defaultPath = currentFilePath.value || await join(directory, (docName.value || 'document') + '.gly')
       const path = await save({
-        defaultPath: currentFilePath.value || ((docName.value || 'document') + '.gly'),
+        defaultPath,
         filters: [{ name: 'JSesh / MDC', extensions: ['gly', 'hie', 'txt', 'mdc'] }]
       })
       if (!path) return
       await writeTextFile(path, text)
       currentFilePath.value = path
+      const workingDirectorySaved = await rememberWorkingDirectory(path)
       docName.value = recentFileLabel(path).replace(/\.[^.]+$/, '') || docName.value
       isDirty.value = false
       const recentSaved = recordRecentFile(path)
-      parseResult.value = recentSaved ? 'Saved: ' + path : 'Saved file, but recent files could not be saved.'
+      const storageErrors = []
+      if (!recentSaved) storageErrors.push('recent files')
+      if (!workingDirectorySaved) storageErrors.push('working directory')
+      parseResult.value = storageErrors.length
+        ? 'Saved file, but ' + storageErrors.join(' and ') + ' could not be saved.'
+        : 'Saved: ' + path
       return
     } catch (e) {
       console.error('Tauri save failed:', e)
@@ -1034,6 +1089,7 @@ const openGlyFile = async () => {
       const { open } = await import('@tauri-apps/plugin-dialog')
       const { readTextFile } = await import('@tauri-apps/plugin-fs')
       const selected = await open({
+        defaultPath: await getWorkingDirectoryForDialog(),
         multiple: false,
         filters: [{ name: 'JSesh / MDC', extensions: ['gly', 'hie', 'txt', 'mdc'] }]
       })
@@ -1128,7 +1184,13 @@ const openMdcText = async (text, name, path = '') => {
   }
   isDirty.value = false
   const recentSaved = path ? recordRecentFile(path) : true
-  if (!recentSaved) parseResult.value = 'Opened file, but recent files could not be saved.'
+  const workingDirectorySaved = path && isTauri() ? await rememberWorkingDirectory(path) : true
+  const storageErrors = []
+  if (!recentSaved) storageErrors.push('recent files')
+  if (!workingDirectorySaved) storageErrors.push('working directory')
+  if (storageErrors.length) {
+    parseResult.value = 'Opened file, but ' + storageErrors.join(' and ') + ' could not be saved.'
+  }
   return true
 }
 
