@@ -16,7 +16,7 @@ use crate::layout_settings::{is_layout_setting_name, parse_flag, parse_layout_se
 use crate::model::*;
 use crate::parser::ast::*;
 use crate::parser::parser::parse_document;
-use crate::parser::symbols::SignSubType;
+use crate::parser::symbols::{SignSubType, ToggleType};
 
 /// Parse a Manuel de Codage string into a [`HieroglyphicText`] document.
 ///
@@ -45,11 +45,11 @@ impl AstModelBuilder {
     /// supported nested model structure. A single-sign, unshaded, option-less
     /// cadrat simplifies to its child, as in JSesh.
     pub fn build(&self, ast: &AstDocument) -> HieroglyphicText {
-        let mut text = HieroglyphicText::default();
-        for item in &ast.top_items.items {
-            append_preserving_top_item(&mut text.top_items, item);
+        let mut state = BuilderState::default();
+        HieroglyphicText {
+            top_items: state.build_top_items(&ast.top_items, true),
+            metadata: ModelMetadata::default(),
         }
-        text
     }
 
     /// Build a [`HieroglyphicText`] from a literal [`AstDocument`], **flattened**.
@@ -61,12 +61,16 @@ impl AstModelBuilder {
 
     /// Build a [`HieroglyphicText`] from an [`AstTopItemList`], flattened.
     pub fn build_top_items(&self, list: &AstTopItemList) -> HieroglyphicText {
-        build_text(list)
+        let mut state = BuilderState::default();
+        HieroglyphicText {
+            top_items: state.build_top_items(list, false),
+            metadata: ModelMetadata::default(),
+        }
     }
 
     /// Flattened alias of [`build_flat`].
     pub fn build_text(&self, list: &AstTopItemList) -> HieroglyphicText {
-        build_text(list)
+        self.build_top_items(list)
     }
 }
 
@@ -95,59 +99,417 @@ pub fn strip_jsesh_header(source: &str) -> &str {
     &source[pos..]
 }
 
-fn build_text(list: &AstTopItemList) -> HieroglyphicText {
-    let mut text = HieroglyphicText::default();
-    for item in &list.items {
-        append_top_item(&mut text.top_items, item);
-    }
-    text
+#[derive(Default)]
+struct BuilderState {
+    current_state: TopItemState,
 }
 
-fn append_top_item(out: &mut Vec<TopItem>, item: &AstTopItem) {
-    match item {
-        AstTopItem::Cadrat(cadrat) => flatten_cadrat(out, cadrat),
-        AstTopItem::AlphabeticText(t) => out.push(TopItem::AlphabeticText(AlphabeticText {
-            text: t.text.clone(),
-            script: Some(t.script_code.clone()),
-        })),
-        AstTopItem::StartHieroglyphicText(_) | AstTopItem::Toggle(_) => {
-            // The current model has no place for these markers.
+impl BuilderState {
+    fn apply_toggle(&mut self, toggle: ToggleType) {
+        match toggle {
+            ToggleType::Black => self.current_state.is_red = false,
+            ToggleType::BlackRed => self.current_state.is_red = !self.current_state.is_red,
+            ToggleType::Red => self.current_state.is_red = true,
+            ToggleType::ShadingOff => self.current_state.is_shaded = false,
+            ToggleType::ShadingOn => self.current_state.is_shaded = true,
+            ToggleType::ShadingToggle => {
+                self.current_state.is_shaded = !self.current_state.is_shaded
+            }
+            ToggleType::Lacuna | ToggleType::LineLacuna | ToggleType::Omit => {}
         }
-        AstTopItem::Superscript(s) => out.push(TopItem::Superscript(Superscript {
-            text: s.text.clone(),
-        })),
-        AstTopItem::LineBreak(_) => out.push(TopItem::LineBreak),
-        AstTopItem::PageBreak(_) => out.push(TopItem::PageBreak),
-        AstTopItem::AbsoluteTab(tab) => {
-            out.push(TopItem::AbsoluteTab(tab.stop_width.max(0) as u32))
+    }
+
+    fn build_top_items(&mut self, list: &AstTopItemList, preserve_structure: bool) -> Vec<TopItem> {
+        let mut out = Vec::new();
+        for item in &list.items {
+            let mut built = Vec::new();
+            if preserve_structure {
+                self.append_preserving_top_item(&mut built, item);
+            } else {
+                self.append_top_item(&mut built, item);
+            }
+            if !matches!(item, AstTopItem::Zone(_)) {
+                for top_item in &mut built {
+                    top_item.set_state(self.current_state);
+                }
+            }
+            out.extend(built);
         }
-        AstTopItem::Tab(tab) => out.push(TopItem::Tab(build_tab(tab))),
-        AstTopItem::HRule(_) => out.push(TopItem::HRule),
-        AstTopItem::Zone(zone) => out.push(TopItem::Zone(build_zone(zone))),
-        AstTopItem::RunningAnnotation(a) => {
-            let (percent, fill) = running_annotation_size(&a.options);
-            out.push(TopItem::RunningAnnotation(RunningAnnotation {
-                id: Uuid::new_v4(),
-                text: String::new(),
-                annotation_kind: a.kind,
-                position: AnnotationPosition::Full,
-                percent,
-                fill,
-            }))
+        out
+    }
+
+    fn append_top_item(&mut self, out: &mut Vec<TopItem>, item: &AstTopItem) {
+        match item {
+            AstTopItem::Cadrat(cadrat) => self.flatten_cadrat(out, cadrat),
+            AstTopItem::AlphabeticText(t) => out.push(TopItem::AlphabeticText(AlphabeticText {
+                text: t.text.clone(),
+                script: Some(t.script_code.clone()),
+                state: TopItemState::default(),
+            })),
+            AstTopItem::StartHieroglyphicText(_) => {}
+            AstTopItem::Toggle(t) => self.apply_toggle(t.toggle_type),
+            AstTopItem::Superscript(s) => out.push(TopItem::Superscript(Superscript {
+                text: unescape_superscript(&s.text),
+                state: TopItemState::default(),
+            })),
+            AstTopItem::LineBreak(b) => out.push(TopItem::LineBreak(LineBreak {
+                spacing: b.skip,
+                alignment: line_alignment_of(&b.options),
+                state: TopItemState::default(),
+            })),
+            AstTopItem::PageBreak(b) => out.push(TopItem::PageBreak(PageBreak {
+                alignment: line_alignment_of(&b.options),
+                state: TopItemState::default(),
+            })),
+            AstTopItem::AbsoluteTab(tab) => out.push(TopItem::AbsoluteTab(AbsoluteTab {
+                stop_pos: tab.stop_width.max(0) as u32,
+                state: TopItemState::default(),
+            })),
+            AstTopItem::Tab(tab) => out.push(TopItem::Tab(build_tab(tab))),
+            AstTopItem::HRule(rule) => out.push(TopItem::HRule(HRule {
+                line_type: rule.line_type,
+                start_pos: rule.start_pos,
+                end_pos: rule.end_pos,
+                state: TopItemState::default(),
+            })),
+            AstTopItem::Zone(zone) => out.push(TopItem::Zone(self.build_zone(zone, false))),
+            AstTopItem::RunningAnnotation(a) => {
+                let (percent, fill) = running_annotation_size(&a.options);
+                out.push(TopItem::RunningAnnotation(RunningAnnotation {
+                    id: Uuid::new_v4(),
+                    text: String::new(),
+                    annotation_kind: a.kind,
+                    position: AnnotationPosition::Full,
+                    percent,
+                    fill,
+                    state: TopItemState::default(),
+                }))
+            }
         }
+    }
+
+    fn append_preserving_top_item(&mut self, out: &mut Vec<TopItem>, item: &AstTopItem) {
+        match item {
+            AstTopItem::Cadrat(cadrat) => out.extend(self.build_cadrat_items(cadrat)),
+            AstTopItem::Zone(zone) => out.push(TopItem::Zone(self.build_zone(zone, true))),
+            _ => self.append_top_item(out, item),
+        }
+    }
+
+    fn build_zone(&mut self, zone: &AstZone, preserve_structure: bool) -> Zone {
+        let items = self.build_top_items(&zone.list, preserve_structure);
+        Zone {
+            id: Uuid::new_v4(),
+            name: zone
+                .options
+                .option_string("name", Some(""))
+                .unwrap_or_default(),
+            orientation: TextOrientation::Horizontal,
+            content: ZoneContent { items },
+            properties: build_zone_properties(&zone.options),
+        }
+    }
+
+    fn build_cadrat_items(&mut self, cadrat: &AstCadrat) -> Vec<TopItem> {
+        let h_boxes: Vec<HBox> = cadrat
+            .h_boxes
+            .iter()
+            .map(|hbox| HBox {
+                elements: hbox
+                    .elements
+                    .iter()
+                    .flat_map(|element| self.convert_inner_group(element))
+                    .collect(),
+            })
+            .collect();
+        let children: Vec<TopItem> = h_boxes
+            .iter()
+            .flat_map(|hbox| hbox.elements.iter().cloned())
+            .collect();
+        let built = Cadrat {
+            id: Uuid::new_v4(),
+            children,
+            size: 1.0,
+            shading: cadrat.shading.clamp(0, 255) as u8,
+            state: TopItemState::default(),
+            h_boxes,
+        };
+        let simplified = built.without_useless_sub_cadrats();
+        let cadrat_model = simplified.unwrap_or(built);
+
+        if cadrat_model.children.len() == 1
+            && cadrat_model.shading == 0
+            && cadrat.options.is_none()
+        {
+            return cadrat_model.children;
+        }
+        if cadrat_model.children.is_empty()
+            && cadrat_model.shading == 0
+            && cadrat.options.is_none()
+        {
+            return Vec::new();
+        }
+
+        vec![TopItem::Cadrat(cadrat_model)]
+    }
+
+    fn convert_inner_group(&mut self, group: &AstInnerGroup) -> Vec<TopItem> {
+        match group {
+            AstInnerGroup::Hieroglyph(h) => vec![TopItem::Hieroglyph(to_model_hieroglyph(h))],
+            AstInnerGroup::Cartouche(c) => vec![self.build_cartouche(c)],
+            AstInnerGroup::Ligature(l) => vec![TopItem::Ligature(Ligature {
+                hieroglyphs: l.hieroglyphs.iter().map(to_model_hieroglyph).collect(),
+                state: TopItemState::default(),
+            })],
+            AstInnerGroup::AbsoluteGroup(g) => vec![TopItem::AbsoluteGroup(AbsoluteGroup {
+                hieroglyphs: g.hieroglyphs.iter().map(to_model_hieroglyph).collect(),
+                state: TopItemState::default(),
+            })],
+            AstInnerGroup::Overwrite(o) => vec![TopItem::Overwrite(Overwrite {
+                first: to_model_hieroglyph(&o.first),
+                second: to_model_hieroglyph(&o.second),
+                state: TopItemState::default(),
+            })],
+            AstInnerGroup::SubCadrat(s) => vec![TopItem::SubCadrat(SubCadrat {
+                content: self.basic_items_to_top_items_preserving(&s.content),
+                state: TopItemState::default(),
+            })],
+            AstInnerGroup::Philology(p) => vec![TopItem::Philology(Philology {
+                opening_kind: map_philology_kind(p.opening_kind),
+                closing_kind: map_philology_kind(p.closing_kind),
+                content: self.basic_items_to_top_items_preserving(&p.content),
+                state: TopItemState::default(),
+            })],
+            AstInnerGroup::Insert(i) => vec![TopItem::Insert(Insert {
+                direction: i.direction,
+                target: i.target,
+                options: ast_options_to_pairs(&i.options),
+                first_items: self.basic_items_to_top_items_preserving(&i.first_items),
+                second_items: self.basic_items_to_top_items_preserving(&i.second_items),
+                state: TopItemState::default(),
+            })],
+            AstInnerGroup::Stack(s) => vec![TopItem::Stack(Stack {
+                first_items: self.basic_items_to_top_items_preserving(&s.first_items),
+                second_items: self.basic_items_to_top_items_preserving(&s.second_items),
+                state: TopItemState::default(),
+            })],
+            AstInnerGroup::Kerning(k) => vec![TopItem::Kerning(Kerning {
+                axis: k.axis,
+                options: ast_options_to_pairs(&k.options),
+                state: TopItemState::default(),
+            })],
+            AstInnerGroup::ComplexLigature(c) => {
+                vec![TopItem::ComplexLigature(ComplexLigature {
+                    id: Uuid::new_v4(),
+                    before_group: c
+                        .before_group
+                        .as_deref()
+                        .map(|group| self.convert_single_inner_group(group))
+                        .map(Box::new),
+                    hieroglyph: to_model_hieroglyph(&c.hieroglyph),
+                    after_group: c
+                        .after_group
+                        .as_deref()
+                        .map(|group| self.convert_single_inner_group(group))
+                        .map(Box::new),
+                    state: TopItemState::default(),
+                })]
+            }
+        }
+    }
+
+    fn convert_single_inner_group(&mut self, group: &AstInnerGroup) -> TopItem {
+        match self.convert_inner_group(group).as_slice() {
+            [item] => item.clone(),
+            _ => unreachable!("an inner group must map to exactly one model item"),
+        }
+    }
+
+    fn basic_items_to_top_items_preserving(&mut self, list: &AstBasicItemList) -> Vec<TopItem> {
+        let mut out = Vec::new();
+        for item in &list.items {
+            match item {
+                AstBasicItem::Cadrat(cadrat) => out.extend(self.build_cadrat_items(cadrat)),
+                AstBasicItem::AlphabeticText(t) => out.push(TopItem::AlphabeticText(AlphabeticText {
+                    text: t.text.clone(),
+                    script: Some(t.script_code.clone()),
+                    state: TopItemState::default(),
+                })),
+                AstBasicItem::StartHieroglyphicText(_) => {}
+                AstBasicItem::Toggle(t) => self.apply_toggle(t.toggle_type),
+            }
+        }
+        out
+    }
+
+    fn flatten_cadrat(&mut self, out: &mut Vec<TopItem>, cadrat: &AstCadrat) {
+        for hbox in &cadrat.h_boxes {
+            for element in &hbox.elements {
+                self.flatten_inner_group(out, element);
+            }
+        }
+    }
+
+    fn flatten_basic_items(&mut self, out: &mut Vec<TopItem>, list: &AstBasicItemList) {
+        for item in &list.items {
+            match item {
+                AstBasicItem::Cadrat(cadrat) => self.flatten_cadrat(out, cadrat),
+                AstBasicItem::AlphabeticText(t) => out.push(TopItem::AlphabeticText(AlphabeticText {
+                    text: t.text.clone(),
+                    script: Some(t.script_code.clone()),
+                    state: TopItemState::default(),
+                })),
+                AstBasicItem::StartHieroglyphicText(_) => {}
+                AstBasicItem::Toggle(t) => self.apply_toggle(t.toggle_type),
+            }
+        }
+    }
+
+    fn flatten_inner_group(&mut self, out: &mut Vec<TopItem>, group: &AstInnerGroup) {
+        match group {
+            AstInnerGroup::Hieroglyph(h) => out.push(TopItem::Hieroglyph(to_model_hieroglyph(h))),
+            AstInnerGroup::Cartouche(c) => self.flatten_basic_items(out, &c.content),
+            AstInnerGroup::Ligature(l) => out.push(TopItem::Ligature(Ligature {
+                hieroglyphs: l.hieroglyphs.iter().map(to_model_hieroglyph).collect(),
+                state: TopItemState::default(),
+            })),
+            AstInnerGroup::AbsoluteGroup(g) => out.push(TopItem::AbsoluteGroup(AbsoluteGroup {
+                hieroglyphs: g.hieroglyphs.iter().map(to_model_hieroglyph).collect(),
+                state: TopItemState::default(),
+            })),
+            AstInnerGroup::Overwrite(o) => out.push(TopItem::Overwrite(Overwrite {
+                first: to_model_hieroglyph(&o.first),
+                second: to_model_hieroglyph(&o.second),
+                state: TopItemState::default(),
+            })),
+            AstInnerGroup::SubCadrat(s) => out.push(TopItem::SubCadrat(SubCadrat {
+                content: self.basic_items_to_top_items(&s.content),
+                state: TopItemState::default(),
+            })),
+            AstInnerGroup::Philology(p) => out.push(TopItem::Philology(Philology {
+                opening_kind: map_philology_kind(p.opening_kind),
+                closing_kind: map_philology_kind(p.closing_kind),
+                content: self.basic_items_to_top_items(&p.content),
+                state: TopItemState::default(),
+            })),
+            AstInnerGroup::Insert(i) => out.push(TopItem::Insert(Insert {
+                direction: i.direction,
+                target: i.target,
+                options: ast_options_to_pairs(&i.options),
+                first_items: self.basic_items_to_top_items(&i.first_items),
+                second_items: self.basic_items_to_top_items(&i.second_items),
+                state: TopItemState::default(),
+            })),
+            AstInnerGroup::Stack(s) => out.push(TopItem::Stack(Stack {
+                first_items: self.basic_items_to_top_items(&s.first_items),
+                second_items: self.basic_items_to_top_items(&s.second_items),
+                state: TopItemState::default(),
+            })),
+            AstInnerGroup::Kerning(k) => out.push(TopItem::Kerning(Kerning {
+                axis: k.axis,
+                options: ast_options_to_pairs(&k.options),
+                state: TopItemState::default(),
+            })),
+            AstInnerGroup::ComplexLigature(c) => {
+                if let Some(before) = &c.before_group {
+                    self.flatten_inner_group(out, before);
+                }
+                out.push(TopItem::Hieroglyph(to_model_hieroglyph(&c.hieroglyph)));
+                if let Some(after) = &c.after_group {
+                    self.flatten_inner_group(out, after);
+                }
+            }
+        }
+    }
+
+    fn build_cartouche(&mut self, c: &AstCartouche) -> TopItem {
+        let inner = self.basic_items_to_top_items_preserving(&c.content);
+        let cartouche_type = c.cartouche_type;
+        let kind = match cartouche_type {
+            CartoucheType::Serekh => CartoucheKind::Serekh,
+            CartoucheType::Cartouche => CartoucheKind::Normal,
+            _ => CartoucheKind::Enclosure,
+        };
+        TopItem::Cartouche(Cartouche {
+            id: Uuid::new_v4(),
+            text: HieroglyphicText {
+                top_items: inner,
+                metadata: ModelMetadata::default(),
+            },
+            orientation: TextOrientation::Horizontal,
+            decoration: None,
+            kind,
+            cartouche_type,
+            start_part: c.start_part,
+            end_part: c.end_part,
+            fill: flag_of(&c.options, "fill"),
+            state: TopItemState::default(),
+        })
+    }
+
+    fn basic_items_to_top_items(&mut self, list: &AstBasicItemList) -> Vec<TopItem> {
+        let mut out = Vec::new();
+        for item in &list.items {
+            match item {
+                AstBasicItem::Cadrat(c) => self.flatten_cadrat(&mut out, c),
+                AstBasicItem::AlphabeticText(t) => out.push(TopItem::AlphabeticText(AlphabeticText {
+                    text: t.text.clone(),
+                    script: Some(t.script_code.clone()),
+                    state: TopItemState::default(),
+                })),
+                AstBasicItem::StartHieroglyphicText(_) => {}
+                AstBasicItem::Toggle(t) => self.apply_toggle(t.toggle_type),
+            }
+        }
+        out
     }
 }
 
-fn build_tab(tab: &AstTab) -> DynamicTab {
-    let alignment = LineAlignment::from_mdc(
-        tab.options
+fn line_alignment_of(options: &AstOptionList) -> LineAlignment {
+    LineAlignment::from_mdc(
+        options
             .option_string("align", None)
             .as_deref()
             .unwrap_or(""),
-    );
+    )
+}
+
+fn flag_of(options: &AstOptionList, name: &str) -> bool {
+    options
+        .options
+        .iter()
+        .rfind(|option| option.name == name)
+        .map(|option| match &option.value {
+            AstOptionValue::Flag => true,
+            AstOptionValue::Text { value } => parse_flag(value).unwrap_or(false),
+            AstOptionValue::Int { value } => parse_flag(&value.to_string()).unwrap_or(false),
+        })
+        .unwrap_or(false)
+}
+
+fn unescape_superscript(text: &str) -> String {
+    let mut out = String::with_capacity(text.len());
+    let mut chars = text.chars().peekable();
+    while let Some(c) = chars.next() {
+        if c == '\\' {
+            if let Some(&next) = chars.peek() {
+                if next == '\\' || next == '-' {
+                    out.push(next);
+                    chars.next();
+                    continue;
+                }
+            }
+        }
+        out.push(c);
+    }
+    out
+}
+
+fn build_tab(tab: &AstTab) -> DynamicTab {
     DynamicTab {
         index: tab.options.option_int("n", 0).max(0) as u32,
-        alignment,
+        alignment: line_alignment_of(&tab.options),
+        state: TopItemState::default(),
     }
 }
 
@@ -174,81 +536,6 @@ fn running_annotation_size(options: &AstOptionList) -> (i32, bool) {
         }
     }
     (percent, fill)
-}
-
-fn build_zone(zone: &AstZone) -> Zone {
-    let mut items = Vec::new();
-    for item in &zone.list.items {
-        append_top_item(&mut items, item);
-    }
-    Zone {
-        id: Uuid::new_v4(),
-        name: zone
-            .options
-            .option_string("name", Some(""))
-            .unwrap_or_default(),
-        orientation: TextOrientation::Horizontal,
-        content: ZoneContent { items },
-        properties: build_zone_properties(&zone.options),
-    }
-}
-
-fn append_preserving_top_item(out: &mut Vec<TopItem>, item: &AstTopItem) {
-    match item {
-        AstTopItem::Cadrat(cadrat) => out.extend(build_cadrat_items(cadrat)),
-        AstTopItem::Zone(zone) => out.push(TopItem::Zone(build_zone_preserving(zone))),
-        _ => append_top_item(out, item),
-    }
-}
-
-fn build_cadrat_items(cadrat: &AstCadrat) -> Vec<TopItem> {
-    let h_boxes: Vec<HBox> = cadrat
-        .h_boxes
-        .iter()
-        .map(|hbox| HBox {
-            elements: hbox.elements.iter().flat_map(convert_inner_group).collect(),
-        })
-        .collect();
-    let children: Vec<TopItem> = h_boxes
-        .iter()
-        .flat_map(|hbox| hbox.elements.iter().cloned())
-        .collect();
-
-    if children.len() == 1 && cadrat.shading == 0 && cadrat.options.is_none() {
-        return children;
-    }
-    if children.is_empty() && cadrat.shading == 0 && cadrat.options.is_none() {
-        return Vec::new();
-    }
-
-    vec![TopItem::Cadrat(Cadrat {
-        id: Uuid::new_v4(),
-        children,
-        size: 1.0,
-        shading: cadrat.shading.clamp(0, 255) as u8,
-        state: TopItemState {
-            is_red: false,
-            is_shaded: cadrat.shading != 0,
-        },
-        h_boxes,
-    })]
-}
-
-fn build_zone_preserving(zone: &AstZone) -> Zone {
-    let mut items = Vec::new();
-    for item in &zone.list.items {
-        append_preserving_top_item(&mut items, item);
-    }
-    Zone {
-        id: Uuid::new_v4(),
-        name: zone
-            .options
-            .option_string("name", Some(""))
-            .unwrap_or_default(),
-        orientation: TextOrientation::Horizontal,
-        content: ZoneContent { items },
-        properties: build_zone_properties(&zone.options),
-    }
 }
 
 fn build_zone_properties(options: &AstOptionList) -> ZoneProperties {
@@ -307,192 +594,6 @@ fn non_negative_zone_option(options: &AstOptionList, name: &str) -> Option<i32> 
     (value >= 0).then_some(value)
 }
 
-fn convert_inner_group(group: &AstInnerGroup) -> Vec<TopItem> {
-    match group {
-        AstInnerGroup::Hieroglyph(h) => vec![TopItem::Hieroglyph(to_model_hieroglyph(h))],
-        AstInnerGroup::Cartouche(c) => vec![build_cartouche(c)],
-        AstInnerGroup::Ligature(l) => vec![TopItem::Ligature(Ligature {
-            hieroglyphs: l.hieroglyphs.iter().map(to_model_hieroglyph).collect(),
-        })],
-        AstInnerGroup::AbsoluteGroup(g) => vec![TopItem::AbsoluteGroup(AbsoluteGroup {
-            hieroglyphs: g.hieroglyphs.iter().map(to_model_hieroglyph).collect(),
-        })],
-        AstInnerGroup::Overwrite(o) => vec![TopItem::Overwrite(Overwrite {
-            first: to_model_hieroglyph(&o.first),
-            second: to_model_hieroglyph(&o.second),
-        })],
-        AstInnerGroup::SubCadrat(s) => vec![TopItem::SubCadrat(SubCadrat {
-            content: basic_items_to_top_items_preserving(&s.content),
-        })],
-        AstInnerGroup::Philology(p) => vec![TopItem::Philology(Philology {
-            opening_kind: map_philology_kind(p.opening_kind),
-            closing_kind: map_philology_kind(p.closing_kind),
-            content: basic_items_to_top_items_preserving(&p.content),
-        })],
-        AstInnerGroup::Insert(i) => vec![TopItem::Insert(Insert {
-            direction: i.direction,
-            target: i.target,
-            options: ast_options_to_pairs(&i.options),
-            first_items: basic_items_to_top_items_preserving(&i.first_items),
-            second_items: basic_items_to_top_items_preserving(&i.second_items),
-        })],
-        AstInnerGroup::Stack(s) => vec![TopItem::Stack(Stack {
-            first_items: basic_items_to_top_items_preserving(&s.first_items),
-            second_items: basic_items_to_top_items_preserving(&s.second_items),
-        })],
-        AstInnerGroup::Kerning(k) => vec![TopItem::Kerning(Kerning {
-            axis: k.axis,
-            options: ast_options_to_pairs(&k.options),
-        })],
-        AstInnerGroup::ComplexLigature(c) => {
-            vec![TopItem::ComplexLigature(ComplexLigature {
-                id: Uuid::new_v4(),
-                before_group: c
-                    .before_group
-                    .as_deref()
-                    .map(convert_single_inner_group)
-                    .map(Box::new),
-                hieroglyph: to_model_hieroglyph(&c.hieroglyph),
-                after_group: c
-                    .after_group
-                    .as_deref()
-                    .map(convert_single_inner_group)
-                    .map(Box::new),
-            })]
-        }
-    }
-}
-
-fn convert_single_inner_group(group: &AstInnerGroup) -> TopItem {
-    match convert_inner_group(group).as_slice() {
-        [item] => item.clone(),
-        _ => unreachable!("an inner group must map to exactly one model item"),
-    }
-}
-
-fn basic_items_to_top_items_preserving(list: &AstBasicItemList) -> Vec<TopItem> {
-    let mut out = Vec::new();
-    for item in &list.items {
-        match item {
-            AstBasicItem::Cadrat(cadrat) => out.extend(build_cadrat_items(cadrat)),
-            AstBasicItem::AlphabeticText(t) => out.push(TopItem::AlphabeticText(AlphabeticText {
-                text: t.text.clone(),
-                script: Some(t.script_code.clone()),
-            })),
-            AstBasicItem::StartHieroglyphicText(_) | AstBasicItem::Toggle(_) => {}
-        }
-    }
-    out
-}
-
-fn flatten_cadrat(out: &mut Vec<TopItem>, cadrat: &AstCadrat) {
-    for hbox in &cadrat.h_boxes {
-        for element in &hbox.elements {
-            flatten_inner_group(out, element);
-        }
-    }
-}
-
-fn flatten_basic_items(out: &mut Vec<TopItem>, list: &AstBasicItemList) {
-    for item in &list.items {
-        match item {
-            AstBasicItem::Cadrat(cadrat) => flatten_cadrat(out, cadrat),
-            AstBasicItem::AlphabeticText(t) => out.push(TopItem::AlphabeticText(AlphabeticText {
-                text: t.text.clone(),
-                script: Some(t.script_code.clone()),
-            })),
-            AstBasicItem::StartHieroglyphicText(_) | AstBasicItem::Toggle(_) => {}
-        }
-    }
-}
-
-fn flatten_inner_group(out: &mut Vec<TopItem>, group: &AstInnerGroup) {
-    match group {
-        AstInnerGroup::Hieroglyph(h) => out.push(TopItem::Hieroglyph(to_model_hieroglyph(h))),
-        AstInnerGroup::Cartouche(c) => flatten_basic_items(out, &c.content),
-        AstInnerGroup::Ligature(l) => out.push(TopItem::Ligature(Ligature {
-            hieroglyphs: l.hieroglyphs.iter().map(to_model_hieroglyph).collect(),
-        })),
-        AstInnerGroup::AbsoluteGroup(g) => out.push(TopItem::AbsoluteGroup(AbsoluteGroup {
-            hieroglyphs: g.hieroglyphs.iter().map(to_model_hieroglyph).collect(),
-        })),
-        AstInnerGroup::Overwrite(o) => out.push(TopItem::Overwrite(Overwrite {
-            first: to_model_hieroglyph(&o.first),
-            second: to_model_hieroglyph(&o.second),
-        })),
-        AstInnerGroup::SubCadrat(s) => out.push(TopItem::SubCadrat(SubCadrat {
-            content: basic_items_to_top_items(&s.content),
-        })),
-        AstInnerGroup::Philology(p) => out.push(TopItem::Philology(Philology {
-            opening_kind: map_philology_kind(p.opening_kind),
-            closing_kind: map_philology_kind(p.closing_kind),
-            content: basic_items_to_top_items(&p.content),
-        })),
-        AstInnerGroup::Insert(i) => out.push(TopItem::Insert(Insert {
-            direction: i.direction,
-            target: i.target,
-            options: ast_options_to_pairs(&i.options),
-            first_items: basic_items_to_top_items(&i.first_items),
-            second_items: basic_items_to_top_items(&i.second_items),
-        })),
-        AstInnerGroup::Stack(s) => out.push(TopItem::Stack(Stack {
-            first_items: basic_items_to_top_items(&s.first_items),
-            second_items: basic_items_to_top_items(&s.second_items),
-        })),
-        AstInnerGroup::Kerning(k) => out.push(TopItem::Kerning(Kerning {
-            axis: k.axis,
-            options: ast_options_to_pairs(&k.options),
-        })),
-        AstInnerGroup::ComplexLigature(c) => {
-            if let Some(before) = &c.before_group {
-                flatten_inner_group(out, before);
-            }
-            out.push(TopItem::Hieroglyph(to_model_hieroglyph(&c.hieroglyph)));
-            if let Some(after) = &c.after_group {
-                flatten_inner_group(out, after);
-            }
-        }
-    }
-}
-
-fn build_cartouche(c: &AstCartouche) -> TopItem {
-    let inner = basic_items_to_top_items_preserving(&c.content);
-    let cartouche_type = c.cartouche_type;
-    let kind = match cartouche_type {
-        CartoucheType::Serekh => CartoucheKind::Serekh,
-        CartoucheType::Cartouche => CartoucheKind::Normal,
-        _ => CartoucheKind::Enclosure,
-    };
-    TopItem::Cartouche(Cartouche {
-        id: Uuid::new_v4(),
-        text: HieroglyphicText {
-            top_items: inner,
-            metadata: ModelMetadata::default(),
-        },
-        orientation: TextOrientation::Horizontal,
-        decoration: None,
-        kind,
-        cartouche_type,
-        start_part: c.start_part,
-        end_part: c.end_part,
-    })
-}
-
-fn basic_items_to_top_items(list: &AstBasicItemList) -> Vec<TopItem> {
-    let mut out = Vec::new();
-    for item in &list.items {
-        match item {
-            AstBasicItem::Cadrat(c) => flatten_cadrat(&mut out, c),
-            AstBasicItem::AlphabeticText(t) => out.push(TopItem::AlphabeticText(AlphabeticText {
-                text: t.text.clone(),
-                script: Some(t.script_code.clone()),
-            })),
-            AstBasicItem::StartHieroglyphicText(_) | AstBasicItem::Toggle(_) => {}
-        }
-    }
-    out
-}
-
 fn ast_options_to_pairs(opts: &AstOptionList) -> Vec<(String, String)> {
     opts.options
         .iter()
@@ -523,10 +624,21 @@ fn map_philology_kind(kind: crate::parser::symbols::PhilologyKind) -> ModelPhilo
     }
 }
 
+fn normalize_sign_code(code: &str) -> String {
+    if let Some(rest) = code.strip_prefix('J') {
+        format!("Aa{rest}")
+    } else if code == "Ff2" {
+        "V49A".to_string()
+    } else if code == "`" {
+        "Ff1".to_string()
+    } else {
+        code.to_string()
+    }
+}
+
 fn to_model_hieroglyph(h: &AstHieroglyph) -> Hieroglyph {
-    let sign_code = ManuelDeCodage::parse(&h.code).unwrap_or_else(|_| ManuelDeCodage {
-        code: h.code.clone(),
-    });
+    let normalized = normalize_sign_code(&h.code);
+    let sign_code = ManuelDeCodage::parse(&normalized).unwrap_or(ManuelDeCodage { code: normalized });
     let sub_type = match &h.sign_type {
         SignSubType::Plain(_) | SignSubType::Philology(_) => HieroglyphSubType::Regular,
     };
@@ -552,5 +664,6 @@ fn to_model_hieroglyph(h: &AstHieroglyph) -> Hieroglyph {
                 value: m.value.map(|v| v.to_string()),
             })
             .collect(),
+        state: TopItemState::default(),
     }
 }

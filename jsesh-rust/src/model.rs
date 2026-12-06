@@ -167,6 +167,8 @@ pub struct Hieroglyph {
     /// Word or sentence ending marker following this sign.
     #[serde(default)]
     pub ending_code: ModelWordEnding,
+    #[serde(default)]
+    pub state: TopItemState,
 }
 
 /// A top-level item in a hieroglyphic document.
@@ -176,11 +178,11 @@ pub enum TopItem {
     Cadrat(Cadrat),
     Cartouche(Cartouche),
     Zone(Zone),
-    AbsoluteTab(u32),
+    AbsoluteTab(AbsoluteTab),
     Tab(DynamicTab),
-    HRule,
-    LineBreak,
-    PageBreak,
+    HRule(HRule),
+    LineBreak(LineBreak),
+    PageBreak(PageBreak),
     AlphabeticText(AlphabeticText),
     RunningAnnotation(RunningAnnotation),
     ComplexLigature(ComplexLigature),
@@ -197,18 +199,142 @@ pub enum TopItem {
     Other,
 }
 
+impl TopItem {
+    /// Returns the red/shaded toggle state applied to this item in a sequence.
+    ///
+    /// Zones, line breaks, and page breaks carry no toggle state of their own.
+    pub fn state(&self) -> TopItemState {
+        match self {
+            TopItem::Hieroglyph(x) => x.state,
+            TopItem::Cadrat(x) => x.state,
+            TopItem::Cartouche(x) => x.state,
+            TopItem::Zone(_) | TopItem::LineBreak(_) | TopItem::PageBreak(_) | TopItem::Other => {
+                TopItemState::default()
+            }
+            TopItem::AbsoluteTab(x) => x.state,
+            TopItem::Tab(x) => x.state,
+            TopItem::HRule(x) => x.state,
+            TopItem::AlphabeticText(x) => x.state,
+            TopItem::RunningAnnotation(x) => x.state,
+            TopItem::ComplexLigature(x) => x.state,
+            TopItem::Superscript(x) => x.state,
+            TopItem::SubCadrat(x) => x.state,
+            TopItem::Ligature(x) => x.state,
+            TopItem::AbsoluteGroup(x) => x.state,
+            TopItem::Overwrite(x) => x.state,
+            TopItem::Insert(x) => x.state,
+            TopItem::Stack(x) => x.state,
+            TopItem::Kerning(x) => x.state,
+            TopItem::Philology(x) => x.state,
+        }
+    }
+
+    pub fn set_state(&mut self, state: TopItemState) {
+        match self {
+            TopItem::Hieroglyph(x) => x.state = state,
+            TopItem::Cadrat(x) => x.state = state,
+            TopItem::Cartouche(x) => x.state = state,
+            TopItem::Zone(_) | TopItem::Other => {}
+            TopItem::AbsoluteTab(x) => x.state = state,
+            TopItem::Tab(x) => x.state = state,
+            TopItem::HRule(x) => x.state = state,
+            TopItem::LineBreak(x) => x.state = state,
+            TopItem::PageBreak(x) => x.state = state,
+            TopItem::AlphabeticText(x) => x.state = state,
+            TopItem::RunningAnnotation(x) => x.state = state,
+            TopItem::ComplexLigature(x) => x.state = state,
+            TopItem::Superscript(x) => x.state = state,
+            TopItem::SubCadrat(x) => x.state = state,
+            TopItem::Ligature(x) => x.state = state,
+            TopItem::AbsoluteGroup(x) => x.state = state,
+            TopItem::Overwrite(x) => x.state = state,
+            TopItem::Insert(x) => x.state = state,
+            TopItem::Stack(x) => x.state = state,
+            TopItem::Kerning(x) => x.state = state,
+            TopItem::Philology(x) => x.state = state,
+        }
+    }
+}
+
 /// Alphabetic/latin text segment (Phase 1 model expansion).
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
 pub struct AlphabeticText {
     pub text: String,
     #[serde(default)]
     pub script: Option<String>,
+    #[serde(default)]
+    pub state: TopItemState,
 }
 
 /// A superscript marker (`|text` in MdC).
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
 pub struct Superscript {
     pub text: String,
+    #[serde(default)]
+    pub state: TopItemState,
+}
+
+/// `?NN` absolute tab stop.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Serialize, Deserialize)]
+pub struct AbsoluteTab {
+    pub stop_pos: u32,
+    #[serde(default)]
+    pub state: TopItemState,
+}
+
+/// `{lA,B}` (thin) or `{LA,B}` (wide) horizontal rule.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+pub struct HRule {
+    pub line_type: char,
+    pub start_pos: i32,
+    pub end_pos: i32,
+    #[serde(default)]
+    pub state: TopItemState,
+}
+
+impl Default for HRule {
+    fn default() -> Self {
+        HRule {
+            line_type: 'l',
+            start_pos: 0,
+            end_pos: 100,
+            state: TopItemState::default(),
+        }
+    }
+}
+
+/// `!`, `!=NN%`, or `![align=...]` line break.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+pub struct LineBreak {
+    #[serde(default = "default_line_spacing")]
+    pub spacing: i32,
+    #[serde(default)]
+    pub alignment: LineAlignment,
+    #[serde(default)]
+    pub state: TopItemState,
+}
+
+fn default_line_spacing() -> i32 {
+    100
+}
+
+impl Default for LineBreak {
+    fn default() -> Self {
+        LineBreak {
+            spacing: 100,
+            alignment: LineAlignment::Start,
+            state: TopItemState::default(),
+        }
+    }
+}
+
+/// `!!` or `!![align=...]` page break.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Serialize, Deserialize)]
+pub struct PageBreak {
+    #[serde(default)]
+    pub alignment: LineAlignment,
+    #[serde(default)]
+    pub state: TopItemState,
 }
 
 /// Cartouche kind (Phase 1 model expansion).
@@ -244,6 +370,8 @@ pub struct ComplexLigature {
     pub hieroglyph: Hieroglyph,
     /// Element placed after the central sign (`&&&`).
     pub after_group: Option<Box<TopItem>>,
+    #[serde(default)]
+    pub state: TopItemState,
 }
 
 /// A cadrat (filling block / quadrat group).
@@ -272,6 +400,139 @@ pub struct Cadrat {
 #[derive(Debug, Clone, PartialEq, Default, serde::Serialize, serde::Deserialize)]
 pub struct HBox {
     pub elements: Vec<TopItem>,
+}
+
+impl Cadrat {
+    pub fn contains_kerning(&self) -> bool {
+        self.h_boxes
+            .iter()
+            .any(|hbox| hbox.elements.iter().any(|e| matches!(e, TopItem::Kerning(_))))
+    }
+
+    fn useless_sub_cadrat_content(&self) -> Option<Cadrat> {
+        if self.h_boxes.len() != 1 || self.h_boxes[0].elements.len() != 1 {
+            return None;
+        }
+        let TopItem::SubCadrat(sub) = &self.h_boxes[0].elements[0] else {
+            return None;
+        };
+        if sub.content.len() != 1 {
+            return None;
+        }
+        let TopItem::Cadrat(inner) = &sub.content[0] else {
+            return None;
+        };
+        if self.shading != 0 && inner.shading != 0 && self.shading != inner.shading {
+            return None;
+        }
+        let mut result = inner.clone();
+        if inner.shading == 0 {
+            result.shading = self.shading;
+        }
+        Some(result.useless_sub_cadrat_content().unwrap_or(result))
+    }
+
+    fn flattenable_content(element: &TopItem) -> Option<Cadrat> {
+        let TopItem::SubCadrat(sub) = element else {
+            return None;
+        };
+        if sub.content.len() != 1 {
+            return None;
+        }
+        match &sub.content[0] {
+            TopItem::Cadrat(inner) => {
+                if inner.shading != 0 || inner.contains_kerning() {
+                    return None;
+                }
+                Some(
+                    inner
+                        .without_useless_sub_cadrats()
+                        .unwrap_or_else(|| inner.clone()),
+                )
+            }
+            TopItem::Kerning(_) | TopItem::AlphabeticText(_) => None,
+            TopItem::SubCadrat(_) => {
+                if let Some(nested) = Self::flattenable_content(&sub.content[0]) {
+                    return Some(nested);
+                }
+                let item = sub.content[0].clone();
+                Some(Cadrat {
+                    id: uuid::Uuid::new_v4(),
+                    children: vec![item.clone()],
+                    size: 1.0,
+                    shading: 0,
+                    state: TopItemState::default(),
+                    h_boxes: vec![HBox {
+                        elements: vec![item],
+                    }],
+                })
+            }
+            other => {
+                let item = other.clone();
+                Some(Cadrat {
+                    id: uuid::Uuid::new_v4(),
+                    children: vec![item.clone()],
+                    size: 1.0,
+                    shading: 0,
+                    state: TopItemState::default(),
+                    h_boxes: vec![HBox {
+                        elements: vec![item],
+                    }],
+                })
+            }
+        }
+    }
+
+    /// Returns a simplified copy of this cadrat with redundant sub-cadrats
+    /// removed, mirroring `Cadrat.withoutUselessSubCadrats` in JSesh.
+    pub fn without_useless_sub_cadrats(&self) -> Option<Cadrat> {
+        let current = self.useless_sub_cadrat_content();
+        let current_ref = current.as_ref().unwrap_or(self);
+        let mut changed = current.is_some();
+        let mut new_h_boxes = Vec::with_capacity(current_ref.h_boxes.len());
+
+        for row in &current_ref.h_boxes {
+            let mut elements = Some(Vec::with_capacity(row.elements.len()));
+            for element in &row.elements {
+                if let Some(content) = Self::flattenable_content(element) {
+                    if row.elements.len() == 1 {
+                        changed = true;
+                        new_h_boxes.extend(content.h_boxes);
+                        elements = None;
+                        break;
+                    } else if content.h_boxes.len() == 1 {
+                        changed = true;
+                        if let Some(elems) = &mut elements {
+                            elems.extend(content.h_boxes[0].elements.iter().cloned());
+                        }
+                        continue;
+                    }
+                }
+                if let Some(elems) = &mut elements {
+                    elems.push(element.clone());
+                }
+            }
+            if let Some(elems) = elements {
+                new_h_boxes.push(HBox { elements: elems });
+            }
+        }
+
+        if !changed {
+            return None;
+        }
+        let children = new_h_boxes
+            .iter()
+            .flat_map(|hbox| hbox.elements.iter().cloned())
+            .collect();
+        Some(Cadrat {
+            id: current_ref.id,
+            children,
+            size: current_ref.size,
+            shading: current_ref.shading,
+            state: current_ref.state,
+            h_boxes: new_h_boxes,
+        })
+    }
 }
 
 /// `jsesh.model.TopItemState`. Faz 2 additive.
@@ -310,6 +571,10 @@ pub struct Cartouche {
     /// Which part of a cartouche the closing bracket is. Faz 2 additive.
     #[serde(default)]
     pub end_part: CartouchePart,
+    #[serde(default)]
+    pub fill: bool,
+    #[serde(default)]
+    pub state: TopItemState,
 }
 
 fn default_cartouche_kind() -> CartoucheKind {
@@ -393,6 +658,8 @@ pub struct DynamicTab {
     pub index: u32,
     #[serde(default)]
     pub alignment: LineAlignment,
+    #[serde(default)]
+    pub state: TopItemState,
 }
 
 /// Alignment of the text cell preceding a dynamic tab.
@@ -415,6 +682,8 @@ pub struct RunningAnnotation {
     /// Whether the annotation fills its tab cell or line.
     #[serde(default)]
     pub fill: bool,
+    #[serde(default)]
+    pub state: TopItemState,
 }
 
 fn default_running_annotation_percent() -> i32 {
@@ -457,18 +726,24 @@ pub struct ModelMetadata {
 #[derive(Debug, Clone, PartialEq, serde::Serialize, serde::Deserialize, Default)]
 pub struct SubCadrat {
     pub content: Vec<TopItem>,
+    #[serde(default)]
+    pub state: TopItemState,
 }
 
 /// A ligature `A1&A2`.
 #[derive(Debug, Clone, PartialEq, serde::Serialize, serde::Deserialize, Default)]
 pub struct Ligature {
     pub hieroglyphs: Vec<Hieroglyph>,
+    #[serde(default)]
+    pub state: TopItemState,
 }
 
-/// An absolute group `A1&&A2`.
+/// An absolute group `A1**A2`.
 #[derive(Debug, Clone, PartialEq, serde::Serialize, serde::Deserialize, Default)]
 pub struct AbsoluteGroup {
     pub hieroglyphs: Vec<Hieroglyph>,
+    #[serde(default)]
+    pub state: TopItemState,
 }
 
 /// `A1##A2`: two signs drawn one over the other.
@@ -476,6 +751,8 @@ pub struct AbsoluteGroup {
 pub struct Overwrite {
     pub first: Hieroglyph,
     pub second: Hieroglyph,
+    #[serde(default)]
+    pub state: TopItemState,
 }
 
 /// `%insert[dir=...](a,b)`.
@@ -486,6 +763,8 @@ pub struct Insert {
     pub options: Vec<(String, String)>,
     pub first_items: Vec<TopItem>,
     pub second_items: Vec<TopItem>,
+    #[serde(default)]
+    pub state: TopItemState,
 }
 
 /// Legacy model name for the shared insertion-direction vocabulary.
@@ -496,6 +775,8 @@ pub type ModelInsertDirection = InsertionDirection;
 pub struct Stack {
     pub first_items: Vec<TopItem>,
     pub second_items: Vec<TopItem>,
+    #[serde(default)]
+    pub state: TopItemState,
 }
 
 /// `%hkern` / `%vkern`.
@@ -503,6 +784,8 @@ pub struct Stack {
 pub struct Kerning {
     pub axis: KerningAxis,
     pub options: Vec<(String, String)>,
+    #[serde(default)]
+    pub state: TopItemState,
 }
 
 /// Legacy model name for the shared kerning-axis vocabulary.
@@ -514,6 +797,8 @@ pub struct Philology {
     pub opening_kind: ModelPhilologyKind,
     pub closing_kind: ModelPhilologyKind,
     pub content: Vec<TopItem>,
+    #[serde(default)]
+    pub state: TopItemState,
 }
 
 /// `jsesh.model.constants.ModelPhilologyKind`.

@@ -26,6 +26,7 @@ pub fn create_hieroglyph(code: &str) -> ModelResult<Hieroglyph> {
         position: HieroglyphPosition::Absolute { x: 0.0, y: 0.0 },
         modifiers: Vec::new(),
         ending_code: ModelWordEnding::None,
+        state: TopItemState::default(),
     })
 }
 

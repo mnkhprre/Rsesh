@@ -1,27 +1,81 @@
-use crate::layout_settings::{format_layout_setting, SettingValue, LAYOUT_SETTINGS};
 /// MDC writer (Phase 3, Faz 2 canonical subset): model -> MDC string.
 ///
-/// Port direction of `jsesh-js` `MdCModelWriter`. Correct Manuel de Codage
-/// for the currently supported model subset (line/page breaks `!`/`!!`,
-/// `?N`, `+script…+s`, `%tab`, `{l…}`/`{L…}`, `%zone`, `%haplography`,
-/// `%lacuna`, sign modifiers, cartouche/cadrat/complex-ligature grouping).
-/// The model and writer currently cover a subset of JSESH1 state semantics.
+/// Port of `jsesh-js` `MdCModelWriter` (`JSESH1` dialect): line/page breaks
+/// (`!`/`!!` with spacing and alignment), `?N`, `+script…+s`, `%tab`,
+/// `{l…}`/`{L…}`, `%zone`, `%haplography`, `%lacuna`, sign modifiers,
+/// cartouche/cadrat/complex-ligature grouping, and `$r`/`$b`/`#b`/`#e` state
+/// toggles.
+use crate::layout_settings::{format_layout_setting, SettingValue, LAYOUT_SETTINGS};
 use crate::model::*;
 
 /// Serialize a hieroglyphic text back to MDC.
 pub fn to_mdc(text: &HieroglyphicText) -> String {
+    write_sequence(&text.top_items)
+}
+
+fn write_sequence(items: &[TopItem]) -> String {
     let mut out = String::new();
     let mut wants_minus = true;
-    for (index, item) in text.top_items.iter().enumerate() {
+    let mut state = TopItemState::default();
+    let mut red_closer = false;
+    for (index, item) in items.iter().enumerate() {
+        let new_state = match item {
+            TopItem::LineBreak(_) | TopItem::PageBreak(_) | TopItem::Zone(_) => {
+                TopItemState::default()
+            }
+            _ => item.state(),
+        };
         if index > 0 && wants_minus {
             out.push('-');
         }
-        let mut parts = Vec::new();
-        write_top_item(&mut parts, item);
-        out.push_str(&parts.join(" "));
-        wants_minus = !matches!(item, TopItem::LineBreak | TopItem::PageBreak);
+        wants_minus = true;
+        red_closer = fix_toggles(&mut out, state, new_state, red_closer);
+        write_top_item(&mut out, &mut wants_minus, item);
+        state = new_state;
     }
+    fix_toggles(&mut out, state, TopItemState::default(), red_closer);
     out
+}
+
+fn fix_toggles(
+    out: &mut String,
+    state: TopItemState,
+    new_state: TopItemState,
+    mut red_closer: bool,
+) -> bool {
+    if new_state == state {
+        return red_closer;
+    }
+    let close_gray = !new_state.is_shaded && state.is_shaded;
+    let open_gray = new_state.is_shaded && !state.is_shaded;
+    let close_red = !new_state.is_red && state.is_red;
+    let open_red = new_state.is_red && !state.is_red;
+    if close_gray && close_red {
+        out.push_str(if red_closer { "$b-#e-" } else { "#e-$b-" });
+    } else if close_gray {
+        if state.is_red && red_closer {
+            out.push_str("$b-#e-$r-");
+            red_closer = true;
+        } else {
+            out.push_str("#e-");
+        }
+    } else if close_red {
+        if state.is_shaded && !red_closer {
+            out.push_str("#e-$b-#b-");
+            red_closer = false;
+        } else {
+            out.push_str("$b-");
+        }
+    }
+    if open_gray {
+        out.push_str("#b-");
+        red_closer = false;
+    }
+    if open_red {
+        out.push_str("$r-");
+        red_closer = true;
+    }
+    red_closer
 }
 
 /// Serialize as a `.gly` document: JSesh header + MdC body.
@@ -38,45 +92,59 @@ pub fn to_mdc_document(text: &HieroglyphicText) -> String {
     format!("{header}{}", to_mdc(text))
 }
 
-fn write_top_item(parts: &mut Vec<String>, item: &TopItem) {
+fn write_top_item(out: &mut String, wants_minus: &mut bool, item: &TopItem) {
     match item {
-        TopItem::Hieroglyph(h) => parts.push(hieroglyph_mdc(h)),
-        TopItem::LineBreak => parts.push("!".to_string()),
-        TopItem::PageBreak => parts.push("!!".to_string()),
+        TopItem::Hieroglyph(h) => out.push_str(&hieroglyph_mdc(h)),
+        TopItem::LineBreak(b) => {
+            out.push('!');
+            if b.spacing != 100 {
+                out.push_str(&format!("={}%", b.spacing));
+            }
+            if b.alignment != LineAlignment::Start {
+                out.push_str(&format!("[align={}]", b.alignment.mdc_name()));
+            }
+            out.push('\n');
+            *wants_minus = false;
+        }
+        TopItem::PageBreak(b) => {
+            out.push_str("!!");
+            if b.alignment != LineAlignment::Start {
+                out.push_str(&format!("[align={}]", b.alignment.mdc_name()));
+            }
+            out.push('\n');
+            *wants_minus = false;
+        }
         TopItem::Cartouche(c) => {
-            let inner = to_mdc(&c.text);
-            if inner.is_empty() {
-                parts.push(format!("{}{}", cartouche_open(c), cartouche_close(c)));
-            } else {
-                parts.push(format!(
-                    "{}{}{}",
-                    cartouche_open(c),
-                    inner,
-                    cartouche_close(c)
-                ));
+            let inner = render_children(&c.text.top_items);
+            out.push_str(&cartouche_open(c));
+            out.push_str(&inner);
+            out.push_str(&cartouche_close(c));
+            if c.fill {
+                out.push_str("[fill]");
             }
         }
         TopItem::Cadrat(c) => {
             let inner = render_cadrat(c);
             if inner.is_empty() {
-                parts.push("( )".to_string());
+                out.push_str("( )");
             } else {
-                parts.push(inner);
+                out.push_str(&inner);
             }
         }
         TopItem::Zone(z) => {
-            let inner = render_children(&z.content.items);
+            let inner = write_sequence(&z.content.items);
             let mut options = zone_mdc_options(z);
             if !z.name.is_empty() {
                 options.insert(0, format!("name={}", z.name));
             }
             if options.is_empty() {
-                parts.push(format!("%zone({inner})"));
+                out.push_str(&format!("%zone({inner})"));
             } else {
-                parts.push(format!("%zone[{}]({inner})", options.join(",")));
+                out.push_str(&format!("%zone[{}]({inner})", options.join(",")));
             }
+            *wants_minus = true;
         }
-        TopItem::AbsoluteTab(n) => parts.push(format!("?{n}")),
+        TopItem::AbsoluteTab(t) => out.push_str(&format!("?{}", t.stop_pos)),
         TopItem::Tab(tab) => {
             let mut options = Vec::new();
             if tab.index > 0 {
@@ -86,29 +154,30 @@ fn write_top_item(parts: &mut Vec<String>, item: &TopItem) {
                 options.push(format!("align={}", tab.alignment.mdc_name()));
             }
             if options.is_empty() {
-                parts.push("%tab".to_string());
+                out.push_str("%tab");
             } else {
-                parts.push(format!("%tab[{}]", options.join(",")));
+                out.push_str(&format!("%tab[{}]", options.join(",")));
             }
         }
-        TopItem::HRule => parts.push("{l0,100}".to_string()),
-        TopItem::AlphabeticText(t) => parts.push(alphabetic_mdc(t)),
-        TopItem::Superscript(s) => parts.push(format!("|{}", s.text)),
+        TopItem::HRule(r) => out.push_str(&format!("{{{}{},{}}}", r.line_type, r.start_pos, r.end_pos)),
+        TopItem::AlphabeticText(t) => out.push_str(&alphabetic_mdc(t)),
+        TopItem::Superscript(s) => {
+            let escaped = s.text.replace('\\', "\\\\").replace('-', "\\-");
+            out.push_str(&format!("|{escaped}-"));
+            *wants_minus = false;
+        }
         TopItem::RunningAnnotation(a) => {
             let kind = a.annotation_kind.mdc_name();
             let size = if a.fill {
                 "fill".to_string()
+            } else if a.percent > 0 {
+                a.percent.to_string()
             } else {
-                if a.percent > 0 {
-                    a.percent.to_string()
-                } else {
-                    "100".to_string()
-                }
+                "100".to_string()
             };
-            parts.push(format!("%{kind}[size={size}]"));
+            out.push_str(&format!("%{kind}[size={size}]"));
         }
         TopItem::ComplexLigature(l) => {
-            let mut out = String::new();
             if let Some(before) = &l.before_group {
                 out.push_str(&render_top_item_inline(before));
                 out.push_str("^^^");
@@ -118,36 +187,35 @@ fn write_top_item(parts: &mut Vec<String>, item: &TopItem) {
                 out.push_str("&&&");
                 out.push_str(&render_top_item_inline(after));
             }
-            parts.push(out);
         }
-        TopItem::SubCadrat(s) => parts.push(format!("({})", render_children(&s.content))),
-        TopItem::Ligature(l) => parts.push(
-            l.hieroglyphs
+        TopItem::SubCadrat(s) => out.push_str(&format!("({})", render_children(&s.content))),
+        TopItem::Ligature(l) => out.push_str(
+            &l.hieroglyphs
                 .iter()
                 .map(hieroglyph_mdc)
                 .collect::<Vec<_>>()
                 .join("&"),
         ),
-        TopItem::AbsoluteGroup(g) => parts.push(
-            g.hieroglyphs
+        TopItem::AbsoluteGroup(g) => out.push_str(
+            &g.hieroglyphs
                 .iter()
                 .map(hieroglyph_mdc)
                 .collect::<Vec<_>>()
                 .join("**"),
         ),
-        TopItem::Overwrite(o) => parts.push(format!(
+        TopItem::Overwrite(o) => out.push_str(&format!(
             "{}##{}",
             hieroglyph_mdc(&o.first),
             hieroglyph_mdc(&o.second)
         )),
-        TopItem::Insert(i) => parts.push(render_insert(i)),
-        TopItem::Stack(s) => parts.push(format!(
+        TopItem::Insert(i) => out.push_str(&render_insert(i)),
+        TopItem::Stack(s) => out.push_str(&format!(
             "%stack({},{})",
             render_children(&s.first_items),
             render_children(&s.second_items)
         )),
-        TopItem::Kerning(k) => parts.push(render_kerning(k)),
-        TopItem::Philology(p) => parts.push(render_philology(p)),
+        TopItem::Kerning(k) => out.push_str(&render_kerning(k)),
+        TopItem::Philology(p) => out.push_str(&render_philology(p)),
         TopItem::Other => {}
     }
 }
@@ -279,6 +347,8 @@ fn cartouche_type_code(c: &Cartouche) -> String {
 }
 
 fn render_cadrat(c: &Cadrat) -> String {
+    let simplified = c.without_useless_sub_cadrats();
+    let c = simplified.as_ref().unwrap_or(c);
     // Prefer h_boxes when they carry structure; fall back to children.
     let inner = if !c.h_boxes.is_empty() {
         c.h_boxes
@@ -314,17 +384,23 @@ fn render_cadrat(c: &Cadrat) -> String {
 }
 
 fn render_top_item_inline(item: &TopItem) -> String {
-    let mut parts = Vec::new();
-    write_top_item(&mut parts, item);
-    parts.join(" ")
+    let mut out = String::new();
+    let mut wants_minus = true;
+    write_top_item(&mut out, &mut wants_minus, item);
+    out
 }
 
 fn render_children(children: &[TopItem]) -> String {
-    let tmp = HieroglyphicText {
-        top_items: children.to_vec(),
-        metadata: ModelMetadata::default(),
-    };
-    to_mdc(&tmp)
+    let mut out = String::new();
+    let mut wants_minus = true;
+    for (index, item) in children.iter().enumerate() {
+        if index > 0 && wants_minus {
+            out.push('-');
+        }
+        wants_minus = true;
+        write_top_item(&mut out, &mut wants_minus, item);
+    }
+    out
 }
 
 fn render_insert(i: &Insert) -> String {

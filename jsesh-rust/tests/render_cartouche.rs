@@ -1,7 +1,7 @@
 use jsesh_rust::{
     render_to_svg, Cartouche, CartoucheKind, CartouchePart, CartoucheType, Hieroglyph,
     HieroglyphPosition, HieroglyphSubType, HieroglyphicText, ManuelDeCodage, ModelMetadata,
-    TextOrientation, TopItem,
+    TextOrientation, TopItem, TopItemState,
 };
 
 #[test]
@@ -17,6 +17,7 @@ fn renders_cartouche_frame() {
         position: HieroglyphPosition::Absolute { x: 0.0, y: 0.0 },
         modifiers: vec![],
         ending_code: jsesh_rust::ModelWordEnding::None,
+        state: TopItemState::default(),
     };
     let inner = HieroglyphicText {
         top_items: vec![TopItem::Hieroglyph(inner_h)],
@@ -32,6 +33,8 @@ fn renders_cartouche_frame() {
             cartouche_type: CartoucheType::Cartouche,
             start_part: CartouchePart::First,
             end_part: CartouchePart::Second,
+            fill: false,
+            state: TopItemState::default(),
         })],
         metadata: ModelMetadata::default(),
     };

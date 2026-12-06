@@ -121,12 +121,48 @@ fn cartouche_keeps_inner_cadrat_structure() {
 
 #[test]
 fn subcadrat_keeps_nested_cadrat_structure() {
-    let doc = build("(A1*A2)");
-    match &doc.top_items[0] {
+    let doc = build("G17*(A1:A2)");
+    let TopItem::Cadrat(cadrat) = &doc.top_items[0] else {
+        panic!("expected Cadrat");
+    };
+    match &cadrat.h_boxes[0].elements[1] {
         TopItem::SubCadrat(subcadrat) => {
             assert!(matches!(subcadrat.content[0], TopItem::Cadrat(_)));
         }
         other => panic!("expected SubCadrat, got {other:?}"),
+    }
+}
+
+#[test]
+fn useless_subcadrats_simplify_as_in_jsesh() {
+    for (source, expected) in [
+        ("(A1*A2)", "A1*A2"),
+        ("i-(mn:n)", "i-mn:n"),
+        ("a:(b:c)", "a:b:c"),
+        ("x*(a*b)", "x*a*b"),
+        ("a:(b*c:d)", "a:b*c:d"),
+        ("a:((b:c))", "a:b:c"),
+        ("x*(a*(b*c))", "x*a*b*c"),
+        ("a:(b:(c:d))", "a:b:c:d"),
+        ("n:(x:t)*(a*b)", "n:(x:t)*a*b"),
+    ] {
+        let doc = build(source);
+        assert_eq!(jsesh_rust::to_mdc(&doc), expected, "source={source}");
+    }
+    for source in [
+        "n:(x:t)*nxt",
+        "x*(a:b)",
+        "a*(b:c)*d",
+        "a:(b:c)*t",
+        "(a:b)^^w",
+        "R88*(+l?+s)",
+    ] {
+        let doc = build(source);
+        assert!(
+            jsesh_rust::to_mdc(&doc).contains('('),
+            "expected preserved sub-cadrat for {source}: {}",
+            jsesh_rust::to_mdc(&doc)
+        );
     }
 }
 

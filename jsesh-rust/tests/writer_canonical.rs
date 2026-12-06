@@ -30,8 +30,8 @@ fn round_trip_preserves_signs_and_breaks() {
     let out = to_mdc(&doc);
     let re = parse_mdc(&out).expect("re-parse");
     assert_eq!(hieroglyphs(&re), vec!["A1", "A2", "G17", "N35", "A1"]);
-    assert!(re.top_items.iter().any(|i| matches!(i, TopItem::LineBreak)));
-    assert!(re.top_items.iter().any(|i| matches!(i, TopItem::PageBreak)));
+    assert!(re.top_items.iter().any(|i| matches!(i, TopItem::LineBreak(_))));
+    assert!(re.top_items.iter().any(|i| matches!(i, TopItem::PageBreak(_))));
 }
 
 #[test]
@@ -214,4 +214,76 @@ fn to_mdc_document_emits_header_and_body() {
     assert!(!out.contains("\n+s "), "{out}");
     let re = parse_mdc(&out).expect("re-parse document");
     assert_eq!(hieroglyphs(&re), vec!["A1", "A2"]);
+}
+
+#[test]
+fn state_toggles_round_trip_across_breaks_and_zones() {
+    let ast = jsesh_rust::parse_document(
+        "$r-A1-#b-A2-$b-A3-#e-A4 ! $r-A5-%zone(A6)",
+    )
+    .expect("parse AST");
+    let doc = jsesh_rust::AstModelBuilder::new().build(&ast);
+    let out = to_mdc(&doc);
+    assert_eq!(
+        out,
+        "$r-A1-#b-A2-#e-$b-#b-A3-#e-A4-!\n$r-A5-$b-%zone($r-A6$b-)"
+    );
+
+    let reparsed = jsesh_rust::AstModelBuilder::new()
+        .build(&jsesh_rust::parse_document(&out).expect("re-parse"));
+    let states: Vec<_> = reparsed
+        .top_items
+        .iter()
+        .filter_map(|item| match item {
+            TopItem::Hieroglyph(h) => Some(h.state),
+            _ => None,
+        })
+        .collect();
+    assert_eq!(
+        states,
+        vec![
+            jsesh_rust::TopItemState {
+                is_red: true,
+                is_shaded: false
+            },
+            jsesh_rust::TopItemState {
+                is_red: true,
+                is_shaded: true
+            },
+            jsesh_rust::TopItemState {
+                is_red: false,
+                is_shaded: true
+            },
+            jsesh_rust::TopItemState {
+                is_red: false,
+                is_shaded: false
+            },
+            jsesh_rust::TopItemState {
+                is_red: true,
+                is_shaded: false
+            },
+        ]
+    );
+    let TopItem::Zone(zone) = reparsed.top_items.last().expect("zone") else {
+        panic!("expected Zone");
+    };
+    assert!(zone.content.items[0].state().is_red);
+}
+
+#[test]
+fn hrules_breaks_cartouche_fill_superscript_and_legacy_codes_round_trip() {
+    let ast = jsesh_rust::parse_document(
+        "{L15,85}-!=150%[align=center] !![align=end] <-A1->[fill]-|a\\-b\\\\-J1-Ff2-`",
+    )
+    .expect("parse AST");
+    let doc = jsesh_rust::AstModelBuilder::new().build(&ast);
+    let out = to_mdc(&doc);
+    assert_eq!(
+        out,
+        "{L15,85}-!=150%[align=center]\n!![align=end]\n<-A1->[fill]-|a\\-b\\\\-Aa1-V49A-Ff1"
+    );
+
+    let reparsed = jsesh_rust::AstModelBuilder::new()
+        .build(&jsesh_rust::parse_document(&out).expect("re-parse"));
+    assert_eq!(to_mdc(&reparsed), out);
 }

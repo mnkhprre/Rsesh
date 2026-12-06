@@ -14,7 +14,7 @@ fn model_json_round_trip() {
     assert!(back
         .top_items
         .iter()
-        .any(|i| matches!(i, TopItem::LineBreak)));
+        .any(|i| matches!(i, TopItem::LineBreak(_))));
 }
 
 #[test]

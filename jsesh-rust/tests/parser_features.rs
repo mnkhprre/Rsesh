@@ -16,11 +16,11 @@ fn breaks_are_emitted() {
     assert!(doc
         .top_items
         .iter()
-        .any(|i| matches!(i, TopItem::LineBreak)));
+        .any(|i| matches!(i, TopItem::LineBreak(_))));
     assert!(doc
         .top_items
         .iter()
-        .any(|i| matches!(i, TopItem::PageBreak)));
+        .any(|i| matches!(i, TopItem::PageBreak(_))));
 }
 
 #[test]

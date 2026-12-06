@@ -68,11 +68,11 @@ fn render_items(
                     *max_w = *x;
                 }
             }
-            TopItem::LineBreak => {
+            TopItem::LineBreak(_) => {
                 *x = left;
                 *y += line_height;
             }
-            TopItem::PageBreak => {
+            TopItem::PageBreak(_) => {
                 *x = left;
                 *y += line_height * 2.0;
             }
@@ -162,7 +162,7 @@ fn render_items(
                     *max_w = *x;
                 }
             }
-            TopItem::HRule => {
+            TopItem::HRule(_) => {
                 out.push_str(&format!(
                     "<line x1=\"{}\" y1=\"{}\" x2=\"{}\" y2=\"{}\" stroke=\"#333\"/>",
                     *x,
