@@ -367,7 +367,12 @@ impl SearchMatch {
 }
 
 /// Structural equality between two `Hieroglyph` items ignoring `id` (`Uuid`).
-fn hieroglyph_eq_ignore_id(a: &Hieroglyph, b: &Hieroglyph) -> bool {
+fn hieroglyph_eq_ignore_id(a: &Hieroglyph, b: &Hieroglyph, query_mode: bool) -> bool {
+    let ending_matches = if query_mode && a.ending_code == WordEnding::None {
+        true
+    } else {
+        a.ending_code == b.ending_code
+    };
     a.sign_code == b.sign_code
         && a.sub_type == b.sub_type
         && a.orientation == b.orientation
@@ -376,35 +381,44 @@ fn hieroglyph_eq_ignore_id(a: &Hieroglyph, b: &Hieroglyph) -> bool {
         && a.is_grammar == b.is_grammar
         && a.position == b.position
         && a.modifiers == b.modifiers
-        && a.ending_code == b.ending_code
+        && ending_matches
         && a.state == b.state
 }
 
-fn top_item_slice_eq_ignore_id(a: &[TopItem], b: &[TopItem]) -> bool {
+fn top_item_slice_eq_ignore_id(a: &[TopItem], b: &[TopItem], query_mode: bool) -> bool {
     a.len() == b.len()
         && a.iter()
             .zip(b.iter())
-            .all(|(x, y)| top_item_eq_ignore_id(x, y))
+            .all(|(x, y)| top_item_eq_ignore_id_inner(x, y, query_mode))
 }
 
 /// Structural equality between two `TopItem` nodes ignoring `id` (`Uuid`) (`TopItem.equalsIgnoreId`).
 pub fn top_item_eq_ignore_id(a: &TopItem, b: &TopItem) -> bool {
+    top_item_eq_ignore_id_inner(a, b, false)
+}
+
+fn top_item_matches_query_ignore_id(query_item: &TopItem, target_item: &TopItem) -> bool {
+    top_item_eq_ignore_id_inner(query_item, target_item, true)
+}
+
+fn top_item_eq_ignore_id_inner(a: &TopItem, b: &TopItem, query_mode: bool) -> bool {
     match (a, b) {
-        (TopItem::Hieroglyph(x), TopItem::Hieroglyph(y)) => hieroglyph_eq_ignore_id(x, y),
+        (TopItem::Hieroglyph(x), TopItem::Hieroglyph(y)) => {
+            hieroglyph_eq_ignore_id(x, y, query_mode)
+        }
         (TopItem::Cadrat(x), TopItem::Cadrat(y)) => {
             let hbox_eq = if !x.h_boxes.is_empty() || !y.h_boxes.is_empty() {
                 x.h_boxes.len() == y.h_boxes.len()
-                    && x.h_boxes
-                        .iter()
-                        .zip(y.h_boxes.iter())
-                        .all(|(hb1, hb2)| top_item_slice_eq_ignore_id(&hb1.elements, &hb2.elements))
+                    && x.h_boxes.iter().zip(y.h_boxes.iter()).all(|(hb1, hb2)| {
+                        top_item_slice_eq_ignore_id(&hb1.elements, &hb2.elements, query_mode)
+                    })
             } else {
-                top_item_slice_eq_ignore_id(&x.children, &y.children)
+                top_item_slice_eq_ignore_id(&x.children, &y.children, query_mode)
             };
             hbox_eq && x.size == y.size && x.shading == y.shading && x.state == y.state
         }
         (TopItem::Cartouche(x), TopItem::Cartouche(y)) => {
-            top_item_slice_eq_ignore_id(&x.text.top_items, &y.text.top_items)
+            top_item_slice_eq_ignore_id(&x.text.top_items, &y.text.top_items, query_mode)
                 && x.orientation == y.orientation
                 && x.decoration == y.decoration
                 && x.kind == y.kind
@@ -417,34 +431,34 @@ pub fn top_item_eq_ignore_id(a: &TopItem, b: &TopItem) -> bool {
         (TopItem::Zone(x), TopItem::Zone(y)) => {
             x.name == y.name
                 && x.orientation == y.orientation
-                && top_item_slice_eq_ignore_id(&x.content.items, &y.content.items)
+                && top_item_slice_eq_ignore_id(&x.content.items, &y.content.items, query_mode)
                 && x.properties == y.properties
         }
         (TopItem::ComplexLigature(x), TopItem::ComplexLigature(y)) => {
             let before_eq = match (&x.before_group, &y.before_group) {
-                (Some(bx), Some(by)) => top_item_eq_ignore_id(bx, by),
+                (Some(bx), Some(by)) => top_item_eq_ignore_id_inner(bx, by, query_mode),
                 (None, None) => true,
                 _ => false,
             };
             let after_eq = match (&x.after_group, &y.after_group) {
-                (Some(ax), Some(ay)) => top_item_eq_ignore_id(ax, ay),
+                (Some(ax), Some(ay)) => top_item_eq_ignore_id_inner(ax, ay, query_mode),
                 (None, None) => true,
                 _ => false,
             };
             before_eq
-                && hieroglyph_eq_ignore_id(&x.hieroglyph, &y.hieroglyph)
+                && hieroglyph_eq_ignore_id(&x.hieroglyph, &y.hieroglyph, query_mode)
                 && after_eq
                 && x.state == y.state
         }
         (TopItem::SubCadrat(x), TopItem::SubCadrat(y)) => {
-            top_item_slice_eq_ignore_id(&x.content, &y.content) && x.state == y.state
+            top_item_slice_eq_ignore_id(&x.content, &y.content, query_mode) && x.state == y.state
         }
         (TopItem::Ligature(x), TopItem::Ligature(y)) => {
             x.hieroglyphs.len() == y.hieroglyphs.len()
                 && x.hieroglyphs
                     .iter()
                     .zip(y.hieroglyphs.iter())
-                    .all(|(h1, h2)| hieroglyph_eq_ignore_id(h1, h2))
+                    .all(|(h1, h2)| hieroglyph_eq_ignore_id(h1, h2, query_mode))
                 && x.state == y.state
         }
         (TopItem::AbsoluteGroup(x), TopItem::AbsoluteGroup(y)) => {
@@ -452,31 +466,31 @@ pub fn top_item_eq_ignore_id(a: &TopItem, b: &TopItem) -> bool {
                 && x.hieroglyphs
                     .iter()
                     .zip(y.hieroglyphs.iter())
-                    .all(|(h1, h2)| hieroglyph_eq_ignore_id(h1, h2))
+                    .all(|(h1, h2)| hieroglyph_eq_ignore_id(h1, h2, query_mode))
                 && x.state == y.state
         }
         (TopItem::Overwrite(x), TopItem::Overwrite(y)) => {
-            hieroglyph_eq_ignore_id(&x.first, &y.first)
-                && hieroglyph_eq_ignore_id(&x.second, &y.second)
+            hieroglyph_eq_ignore_id(&x.first, &y.first, query_mode)
+                && hieroglyph_eq_ignore_id(&x.second, &y.second, query_mode)
                 && x.state == y.state
         }
         (TopItem::Insert(x), TopItem::Insert(y)) => {
             x.direction == y.direction
                 && x.target == y.target
                 && x.options == y.options
-                && top_item_slice_eq_ignore_id(&x.first_items, &y.first_items)
-                && top_item_slice_eq_ignore_id(&x.second_items, &y.second_items)
+                && top_item_slice_eq_ignore_id(&x.first_items, &y.first_items, query_mode)
+                && top_item_slice_eq_ignore_id(&x.second_items, &y.second_items, query_mode)
                 && x.state == y.state
         }
         (TopItem::Stack(x), TopItem::Stack(y)) => {
-            top_item_slice_eq_ignore_id(&x.first_items, &y.first_items)
-                && top_item_slice_eq_ignore_id(&x.second_items, &y.second_items)
+            top_item_slice_eq_ignore_id(&x.first_items, &y.first_items, query_mode)
+                && top_item_slice_eq_ignore_id(&x.second_items, &y.second_items, query_mode)
                 && x.state == y.state
         }
         (TopItem::Philology(x), TopItem::Philology(y)) => {
             x.opening_kind == y.opening_kind
                 && x.closing_kind == y.closing_kind
-                && top_item_slice_eq_ignore_id(&x.content, &y.content)
+                && top_item_slice_eq_ignore_id(&x.content, &y.content, query_mode)
                 && x.state == y.state
         }
         (TopItem::RunningAnnotation(x), TopItem::RunningAnnotation(y)) => {
@@ -548,10 +562,13 @@ impl QuadratSearchQuery {
             let mut matched = true;
             for i in 0..m {
                 let searched = &self.search.top_items[i];
-                let direct_eq = top_item_eq_ignore_id(searched, &normalized_items.top_items[pos + i]);
-                let equiv_eq = with_equivalents
-                    .as_ref()
-                    .is_some_and(|alt| top_item_eq_ignore_id(searched, &alt.top_items[pos + i]));
+                let direct_eq = top_item_matches_query_ignore_id(
+                    searched,
+                    &normalized_items.top_items[pos + i],
+                );
+                let equiv_eq = with_equivalents.as_ref().is_some_and(|alt| {
+                    top_item_matches_query_ignore_id(searched, &alt.top_items[pos + i])
+                });
                 if !direct_eq && !equiv_eq {
                     matched = false;
                     break;
@@ -1546,6 +1563,14 @@ mod tests {
         assert_eq!(hits.len(), 1);
         assert_eq!(hits[0].file_name, "sample.gly");
         assert_eq!(hits[0].line_number, 2);
+
+        let trailing_newline_doc = parse_mdc_structural("A1-G17-Htp:t*p\n").unwrap();
+        assert_eq!(
+            QuadratSearchQuery::parse("R4:X1*Q3")
+                .unwrap()
+                .do_search(&trailing_newline_doc, &EmbeddedSigns::default()),
+            vec![2]
+        );
 
         let _ = std::fs::remove_dir_all(&dir);
     }

@@ -2,7 +2,7 @@
 
 mod menu;
 
-use std::collections::{BTreeMap, BTreeSet, HashMap};
+use std::collections::HashMap;
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::{Arc, Mutex, OnceLock};
@@ -2063,6 +2063,7 @@ fn editor_find_in_document(
     sign_db_state: tauri::State<SignDatabaseState>,
     query: String,
     continue_from_last: bool,
+    mode: Option<String>,
 ) -> Result<EditorFindResponse, String> {
     let glossary = app
         .try_state::<GlossaryState>()
@@ -2078,11 +2079,16 @@ fn editor_find_in_document(
         Arc::clone(&sign_db_state.0),
         glossary,
     );
-    let (outcome, message) = jsesh_rust::editor::find_in_document(
+    let embedded =
+        jsesh_rust::embedded_signs::embedded_signs_from_map(&win_state.header_properties);
+    let (outcome, message) = jsesh_rust::editor::find_in_document_with_options(
         &mut win_state.session,
         &query,
         win_state.last_found_index,
         continue_from_last,
+        jsesh_rust::SearchQueryMode::parse(mode.as_deref()),
+        &embedded,
+        &*sign_db_state.0,
     );
     win_state.last_found_index = outcome.item_index;
     let snapshot = build_editor_snapshot(win_state, false, &glyphs_state.0, data_dir)?;
@@ -2453,10 +2459,29 @@ mod tests {
         std::fs::create_dir_all(&temp_dir).expect("mkdir");
         let file = temp_dir.join("sample.gly");
         std::fs::write(&file, "++JSesh_Info 2.0 +s\nA1-G17-Htp:t*p\n").expect("write");
-        let hits = search_mdc_in_folder_helper(&temp_dir, "Htp:t*p", 10).expect("search");
+        let sign_db = shared_sign_database().expect("sign database");
+        let hits = search_mdc_in_folder_helper(
+            &temp_dir,
+            "Htp:t*p",
+            jsesh_rust::SearchQueryMode::Auto,
+            &*sign_db,
+            10,
+        )
+        .expect("search");
         assert_eq!(hits.len(), 1);
         assert_eq!(hits[0].file_name, "sample.gly");
         assert_eq!(hits[0].line_number, 1);
+
+        let canonical_hits = search_mdc_in_folder_helper(
+            &temp_dir,
+            "R4:X1*Q3",
+            jsesh_rust::SearchQueryMode::Quadrat,
+            &*sign_db,
+            10,
+        )
+        .expect("canonical quadrat search");
+        assert_eq!(canonical_hits.len(), 1);
+        assert_eq!(canonical_hits[0].file_name, "sample.gly");
         let _ = std::fs::remove_dir_all(&temp_dir);
     }
 
@@ -2641,5 +2666,71 @@ mod tests {
         assert!(win.session.state().mdc.contains("\\red"));
         assert!(jsesh_rust::editor::center_target_group(&mut win.session).applied);
         assert!(win.session.state().mdc.starts_with(".:"));
+    }
+
+    #[test]
+    fn sign_info_xml_commands_load_parse_and_export() {
+        let sys_json = load_system_sign_info_snapshot().expect("system snapshot");
+        let sys_val: serde_json::Value = serde_json::from_str(&sys_json).expect("valid snapshot json");
+        assert!(sys_val["signs"].as_object().is_some_and(|m| m.contains_key("A1")));
+
+        let xml_sample = r#"<?xml version="1.0" encoding="UTF-8"?>
+<signs>
+  <sign sign="A1" alwaysDisplay="y">
+    <hasTransliteration transliteration="z" use="informative" type="ideogram"/>
+    <signDescription lang="en">Seated &amp; man</signDescription>
+    <hasTag tag="human"/>
+  </sign>
+  <tagCategory tag="human"/>
+  <tagLabel tag="human" lang="en" label="Human"/>
+</signs>"#;
+        let parsed_json =
+            parse_sign_info_xml_command(xml_sample.to_string(), Some(true)).expect("parse xml");
+        let parsed_snap: jsesh_rust::SignInfoEditorSnapshot =
+            serde_json::from_str(&parsed_json).expect("snapshot struct");
+        assert!(parsed_snap.signs.get("A1").is_some_and(|s| s.always_display));
+
+        let exported_xml = export_sign_info_xml_command(parsed_json, vec!["A1".to_string()])
+            .expect("export xml");
+        assert!(exported_xml.contains("<sign sign=\"A1\" alwaysDisplay=\"y\">"));
+        assert!(exported_xml.contains("Seated &amp; man"));
+    }
+
+    #[test]
+    fn editor_find_with_options_supports_variants_and_embedded_signs() {
+        let sign_db = shared_sign_database().expect("sign database");
+        let mut windows = HashMap::new();
+        let win = ensure_editor_window(&mut windows, "main", Arc::clone(&sign_db), None);
+        win.header_properties = vec![(
+            "JSesh_embedded_sign_sign1".to_string(),
+            "G17 v0 - PHN2Zz48L3N2Zz4= e30=".to_string(),
+        )];
+        assert!(win.session.set_mdc("A1-C2-sign1", false));
+
+        let embedded =
+            jsesh_rust::embedded_signs::embedded_signs_from_map(&win.header_properties);
+        let (variant_hit, _) = jsesh_rust::editor::find_in_document_with_options(
+            &mut win.session,
+            "C1",
+            None,
+            false,
+            jsesh_rust::SearchQueryMode::WildcardVariants,
+            &embedded,
+            &*sign_db,
+        );
+        assert!(variant_hit.found);
+        assert_eq!(variant_hit.item_index, Some(1));
+
+        let (embedded_hit, _) = jsesh_rust::editor::find_in_document_with_options(
+            &mut win.session,
+            "G17",
+            None,
+            false,
+            jsesh_rust::SearchQueryMode::Quadrat,
+            &embedded,
+            &*sign_db,
+        );
+        assert!(embedded_hit.found);
+        assert_eq!(embedded_hit.item_index, Some(2));
     }
 }

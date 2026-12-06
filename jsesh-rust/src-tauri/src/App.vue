@@ -338,7 +338,7 @@
 
         <!-- Inline Find bar -->
         <div v-if="showFindBar" class="find-bar">
-          <label>Find MdC:</label>
+          <label>Find:</label>
           <input
             ref="findBarInput"
             v-model="findQuery"
@@ -347,6 +347,15 @@
             @keydown.enter.prevent="findInDocument(false)"
             @keydown.esc.prevent="showFindBar = false"
           />
+          <select v-model="findMode" aria-label="Search mode" title="Search mode">
+            <option value="auto">Smart (Auto)</option>
+            <option value="quadrat">Exact Quadrat</option>
+            <option value="signs">Sign Sequence</option>
+            <option value="wildcard-exact">Wildcard (Exact)</option>
+            <option value="wildcard-variants">Wildcard + Variants</option>
+            <option value="plain-text">Plain Text</option>
+            <option value="raw-mdc">Raw MdC</option>
+          </select>
           <button class="tb" @click="findInDocument(false)">Find Next</button>
           <button class="tb" @click="executeCommand('edit.find_in_folder')">In Folder…</button>
           <button class="tb" @click="showFindBar = false">Close</button>
@@ -1108,6 +1117,7 @@ const shortTextInputRef = ref(null)
 
 const showFindBar = ref(false)
 const findQuery = ref('')
+const findMode = ref('auto')
 const findBarInput = ref(null)
 const lastFoundIndex = ref(-1)
 
@@ -1901,7 +1911,7 @@ const findInDocument = async (continueFromLast = true) => {
   const query = (findQuery.value || '').trim()
   const editor = wysiwygEditor.value
   if (!query || !editor) return
-  const res = await editor.findInDocument(query, continueFromLast)
+  const res = await editor.findInDocument(query, continueFromLast, findMode.value)
   lastFoundIndex.value = res?.itemIndex ?? -1
   if (res?.found) editor.focus()
   parseResult.value = res?.message || `Not found: "${findQuery.value}"`
@@ -2551,7 +2561,7 @@ const browseSearchFolder = async () => {
   }
 }
 
-const searchMdcInFolder = async ({ folder, query }) => {
+const searchMdcInFolder = async ({ folder, query, mode }) => {
   if (!isTauri()) return
   if (!folder?.trim() || !query?.trim()) return
   isSearchingFolder.value = true
@@ -2559,6 +2569,7 @@ const searchMdcInFolder = async ({ folder, query }) => {
     folderSearchHits.value = await invoke('search_mdc_in_folder_command', {
       folder: folder.trim(),
       query: query.trim(),
+      mode: mode || 'auto',
       maxResults: 200,
     })
     parseResult.value = `Found ${folderSearchHits.value.length} matches`
@@ -3257,6 +3268,13 @@ body { font-family: "Segoe UI", Tahoma, Arial, sans-serif; background: #d4d0c8; 
   font-family: Consolas, monospace;
   font-size: 12px;
 }
+.find-bar select {
+  padding: 4px 6px;
+  border: 1px solid #7f9db9;
+  background: #fff;
+  color: #222;
+  font-size: 12px;
+}
 .wysiwyg-stage {
   flex: 1;
   min-height: 220px;
@@ -3409,7 +3427,7 @@ body { font-family: "Segoe UI", Tahoma, Arial, sans-serif; background: #d4d0c8; 
 .theme-dark .philology-pair-row { border-color: #555; }
 .theme-dark .sign-glyph { color: #e8eaed; }
 .theme-dark .sign-code, .theme-dark .empty-editor .muted { color: #c4c7c5; }
-.theme-dark .mdc-textarea, .theme-dark .palette-search input, .theme-dark .sign-code-input, .theme-dark .find-bar input { background: #202124; color: #e8eaed; border-color: #666; }
+.theme-dark .mdc-textarea, .theme-dark .palette-search input, .theme-dark .sign-code-input, .theme-dark .find-bar input, .theme-dark .find-bar select { background: #202124; color: #e8eaed; border-color: #666; }
 .theme-dark .about-dialog, .theme-dark .preferences-dialog { background: #292a2d; color: #e8eaed; border-color: #555; }
 .theme-dark .glossary-entry-list, .theme-dark .glossary-entry { border-color: #555; }
 .theme-dark .glossary-entry-form input { background: #202124; color: #e8eaed; border-color: #666; }

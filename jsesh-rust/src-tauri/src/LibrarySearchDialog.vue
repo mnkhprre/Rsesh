@@ -60,13 +60,22 @@
               v-model="mdcQuery"
               type="text"
               placeholder="MdC query (e.g. Htp:t*p, <-, A1)"
-              @keydown.enter.prevent="$emit('search-folder', { folder: folderPath, query: mdcQuery })"
+              @keydown.enter.prevent="$emit('search-folder', { folder: folderPath, query: mdcQuery, mode: searchMode })"
             />
+            <select v-model="searchMode" class="search-mode-select" aria-label="Search mode">
+              <option value="auto">Smart (Auto)</option>
+              <option value="quadrat">Exact Quadrat</option>
+              <option value="signs">Sign Sequence</option>
+              <option value="wildcard-exact">Wildcard (Exact)</option>
+              <option value="wildcard-variants">Wildcard + Variants</option>
+              <option value="plain-text">Plain Text</option>
+              <option value="raw-mdc">Raw MdC</option>
+            </select>
             <button
               type="button"
               class="tb primary"
               :disabled="searching"
-              @click="$emit('search-folder', { folder: folderPath, query: mdcQuery })"
+              @click="$emit('search-folder', { folder: folderPath, query: mdcQuery, mode: searchMode })"
             >{{ searching ? 'Searching…' : 'Search' }}</button>
           </div>
         </div>
@@ -131,6 +140,7 @@ defineEmits(['close', 'select-template', 'open-file', 'browse-folder', 'search-f
 const filterQuery = ref('')
 const folderPath = ref(props.initialFolder)
 const mdcQuery = ref('')
+const searchMode = ref('auto')
 const guideRows = OLD_TO_NEW_MENU_GUIDE
 
 watch(() => props.initialFolder, (value) => {
@@ -163,6 +173,18 @@ const filteredCorpus = computed(() => {
   border: 1px solid #7f9db9;
 }
 .folder-search-controls { display: flex; flex-direction: column; gap: 8px; margin-bottom: 10px; }
+.search-mode-select {
+  padding: 4px 6px;
+  border: 1px solid #7f9db9;
+  background: #fff;
+  color: #222;
+  font-size: 12px;
+}
+:global(.theme-dark) .search-mode-select {
+  background: #202124;
+  color: #e8eaed;
+  border-color: #666;
+}
 .library-list {
   max-height: 360px;
   overflow: auto;

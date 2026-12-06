@@ -358,10 +358,10 @@ const getTargetGroupMdc = () => {
   return enqueue(() => invoke('editor_get_target_group_mdc'))
 }
 
-const findInDocument = (query, continueFromLast = true) => {
+const findInDocument = (query, continueFromLast = true, mode = 'auto') => {
   if (!isTauri()) return Promise.resolve({ found: false, itemIndex: null, span: 0, message: '', snapshot: null })
   return enqueue(async () => {
-    const res = await invoke('editor_find_in_document', { query, continueFromLast })
+    const res = await invoke('editor_find_in_document', { query, continueFromLast, mode })
     if (res?.snapshot) applySnapshot(res.snapshot)
     return res
   })
