@@ -1,10 +1,15 @@
 #![cfg_attr(not(debug_assertions), windows_subsystem = "windows")]
 
+mod menu;
+
 use std::collections::{BTreeMap, BTreeSet, HashMap};
 use std::path::{Path, PathBuf};
+use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::{Arc, Mutex, OnceLock};
-use tauri::Manager;
+use tauri::{Emitter, Manager};
 use uuid::Uuid;
+
+static NEXT_WINDOW_ID: AtomicU64 = AtomicU64::new(2);
 
 // Import from the main jsesh-rust crate
 use jsesh_rust::{parse_mdc, GlyphProvider, SignDatabase};
@@ -897,12 +902,368 @@ fn get_glyph_shape(
     get_glyph_shape_json(&state.0, &code, data_path, user_path)
 }
 
+// ============================================================
+// Phase 5: Desktop UI, Multi-Window, Document Settings, Corpus, Templates & Folder Search
+// ============================================================
+
+#[derive(Debug, Clone, serde::Serialize)]
+struct GlyFileContentPayload {
+    raw_text: String,
+    body: String,
+    properties: Vec<(String, String)>,
+}
+
+#[derive(Debug, Clone, serde::Serialize)]
+struct LibraryFileEntry {
+    name: String,
+    relative_path: String,
+    full_path: String,
+}
+
+#[derive(Debug, Clone, serde::Serialize)]
+struct TemplateItemPayload {
+    id: String,
+    name: String,
+    description: String,
+    document: String,
+}
+
+#[derive(Debug, Clone, serde::Serialize)]
+struct FolderSearchHit {
+    path: String,
+    file_name: String,
+    line_number: usize,
+    snippet: String,
+}
+
+fn open_new_document_window(app: &tauri::AppHandle) -> Result<String, String> {
+    let label = format!("main-{}", NEXT_WINDOW_ID.fetch_add(1, Ordering::Relaxed));
+    let builder = tauri::WebviewWindowBuilder::new(
+        app,
+        &label,
+        tauri::WebviewUrl::App("index.html".into()),
+    )
+    .title("untitled - JSesh")
+    .inner_size(1100.0, 760.0)
+    .resizable(true);
+    builder.build().map_err(|e| e.to_string())?;
+    Ok(label)
+}
+
+#[tauri::command]
+fn open_new_window(app: tauri::AppHandle) -> Result<String, String> {
+    open_new_document_window(&app)
+}
+
+#[tauri::command]
+fn read_gly_file_content(path: String) -> Result<GlyFileContentPayload, String> {
+    let bytes = std::fs::read(&path).map_err(|e| format!("read {path}: {e}"))?;
+    let raw_text = jsesh_rust::decode_gly_bytes(&bytes);
+    let (properties, body) = jsesh_rust::parse_jsesh_header(&raw_text);
+    Ok(GlyFileContentPayload {
+        raw_text: raw_text.clone(),
+        body: body.to_string(),
+        properties,
+    })
+}
+
+fn parse_document_settings_helper(
+    mdc: &str,
+) -> jsesh_rust::document_preferences::DocumentPreferences {
+    let (properties, _) = jsesh_rust::parse_jsesh_header(mdc);
+    jsesh_rust::document_preferences::document_preferences_from_map(&properties)
+}
+
+fn apply_document_settings_helper(
+    mdc: &str,
+    prefs: &jsesh_rust::document_preferences::DocumentPreferences,
+) -> String {
+    let (existing, body) = jsesh_rust::parse_jsesh_header(mdc);
+    let embedded = jsesh_rust::embedded_signs::embedded_signs_from_map(&existing);
+    let mut merged = jsesh_rust::embedded_signs::embedded_signs_to_map(&embedded);
+    merged.extend(jsesh_rust::document_preferences::document_preferences_to_map(prefs));
+    let header = jsesh_rust::write_jsesh_header(&merged);
+    format!("{header}{body}")
+}
+
+#[tauri::command]
+fn parse_document_settings_command(
+    mdc: String,
+) -> Result<jsesh_rust::document_preferences::DocumentPreferences, String> {
+    Ok(parse_document_settings_helper(&mdc))
+}
+
+#[tauri::command]
+fn apply_document_settings_command(
+    mdc: String,
+    preferences_json: String,
+) -> Result<String, String> {
+    let prefs: jsesh_rust::document_preferences::DocumentPreferences =
+        serde_json::from_str(&preferences_json)
+            .map_err(|e| format!("Invalid document preferences JSON: {e}"))?;
+    Ok(apply_document_settings_helper(&mdc, &prefs))
+}
+
+#[tauri::command]
+fn list_embedded_signs_command(
+    mdc: String,
+) -> Result<jsesh_rust::embedded_signs::EmbeddedSigns, String> {
+    let (props, _) = jsesh_rust::parse_jsesh_header(&mdc);
+    Ok(jsesh_rust::embedded_signs::embedded_signs_from_map(&props))
+}
+
+#[tauri::command]
+fn remove_embedded_sign_command(mdc: String, code: String) -> Result<String, String> {
+    let (existing, body) = jsesh_rust::parse_jsesh_header(&mdc);
+    let prefs = jsesh_rust::document_preferences::document_preferences_from_map(&existing);
+    let mut embedded = jsesh_rust::embedded_signs::embedded_signs_from_map(&existing);
+    embedded.signs.retain(|s| s.code != code);
+    let mut merged = jsesh_rust::embedded_signs::embedded_signs_to_map(&embedded);
+    merged.extend(jsesh_rust::document_preferences::document_preferences_to_map(&prefs));
+    let header = jsesh_rust::write_jsesh_header(&merged);
+    Ok(format!("{header}{body}"))
+}
+
+fn corpus_root_dir(app: Option<&tauri::AppHandle>) -> Option<PathBuf> {
+    if let Some(handle) = app {
+        if let Ok(resource_dir) = handle.path().resource_dir() {
+            let candidate = resource_dir.join("jsesh-texts");
+            if candidate.is_dir() {
+                return Some(candidate);
+            }
+        }
+    }
+    let dev_candidate = Path::new(env!("CARGO_MANIFEST_DIR"))
+        .join("..")
+        .join("..")
+        .join("jsesh-texts")
+        .join("src")
+        .join("main")
+        .join("assets")
+        .join("jsesh-texts");
+    dev_candidate.is_dir().then_some(dev_candidate)
+}
+
+fn collect_gly_files_recursive(
+    root: &Path,
+    dir: &Path,
+    out: &mut Vec<LibraryFileEntry>,
+) -> Result<(), String> {
+    let entries = std::fs::read_dir(dir).map_err(|e| format!("read {}: {e}", dir.display()))?;
+    for entry in entries.flatten() {
+        let path = entry.path();
+        if path.is_dir() {
+            collect_gly_files_recursive(root, &path, out)?;
+        } else if path
+            .extension()
+            .and_then(|e| e.to_str())
+            .map(|e| e.eq_ignore_ascii_case("gly"))
+            .unwrap_or(false)
+        {
+            let rel = path
+                .strip_prefix(root)
+                .unwrap_or(&path)
+                .to_string_lossy()
+                .replace('\\', "/");
+            let name = path
+                .file_stem()
+                .and_then(|s| s.to_str())
+                .unwrap_or(&rel)
+                .to_string();
+            out.push(LibraryFileEntry {
+                name,
+                relative_path: rel,
+                full_path: path.to_string_lossy().to_string(),
+            });
+        }
+    }
+    Ok(())
+}
+
+#[tauri::command]
+fn list_corpus_files_command(app: tauri::AppHandle) -> Result<Vec<LibraryFileEntry>, String> {
+    let Some(root) = corpus_root_dir(Some(&app)) else {
+        return Ok(Vec::new());
+    };
+    let mut entries = Vec::new();
+    collect_gly_files_recursive(&root, &root, &mut entries)?;
+    entries.sort_by(|a, b| a.relative_path.cmp(&b.relative_path));
+    Ok(entries)
+}
+
+fn builtin_templates() -> Vec<TemplateItemPayload> {
+    vec![
+        TemplateItemPayload {
+            id: "builtin:horizontal-ltr".to_string(),
+            name: "Horizontal Left-to-Right".to_string(),
+            description: "Standard horizontal Egyptian text reading left to right.".to_string(),
+            document: "++JSesh_Info 2.0 +s\n++JSesh_layout lines +s\n++JSesh_dir lr +s\n".to_string(),
+        },
+        TemplateItemPayload {
+            id: "builtin:horizontal-rtl".to_string(),
+            name: "Horizontal Right-to-Left".to_string(),
+            description: "Horizontal Egyptian text reading right to left.".to_string(),
+            document: "++JSesh_Info 2.0 +s\n++JSesh_layout lines +s\n++JSesh_dir rl +s\n".to_string(),
+        },
+        TemplateItemPayload {
+            id: "builtin:columns-ltr".to_string(),
+            name: "Columns Left-to-Right".to_string(),
+            description: "Vertical columns ordered from left to right.".to_string(),
+            document: "++JSesh_Info 2.0 +s\n++JSesh_layout columns +s\n++JSesh_dir lr +s\n".to_string(),
+        },
+        TemplateItemPayload {
+            id: "builtin:columns-rtl".to_string(),
+            name: "Columns Right-to-Left".to_string(),
+            description: "Traditional vertical columns ordered from right to left.".to_string(),
+            document: "++JSesh_Info 2.0 +s\n++JSesh_layout columns +s\n++JSesh_dir rl +s\n".to_string(),
+        },
+        TemplateItemPayload {
+            id: "builtin:numbered-lines".to_string(),
+            name: "Numbered Lines".to_string(),
+            description: "Horizontal text starting with line number 1.".to_string(),
+            document: "++JSesh_Info 2.0 +s\n++JSesh_layout lines +s\n++JSesh_dir lr +s\n|1-".to_string(),
+        },
+    ]
+}
+
+#[tauri::command]
+fn list_templates_command(app: tauri::AppHandle) -> Result<Vec<TemplateItemPayload>, String> {
+    let mut items = builtin_templates();
+    let mut candidates = Vec::new();
+    if let Ok(resource_dir) = app.path().resource_dir() {
+        candidates.push(resource_dir.join("jsesh-templates"));
+    }
+    candidates.push(
+        Path::new(env!("CARGO_MANIFEST_DIR"))
+            .join("..")
+            .join("..")
+            .join("jsesh-templates")
+            .join("src")
+            .join("main")
+            .join("assets")
+            .join("jsesh-templates"),
+    );
+    for dir in candidates {
+        if dir.is_dir() {
+            let mut found = Vec::new();
+            let _ = collect_gly_files_recursive(&dir, &dir, &mut found);
+            for entry in found {
+                if let Ok(bytes) = std::fs::read(&entry.full_path) {
+                    let content = jsesh_rust::decode_gly_bytes(&bytes);
+                    items.push(TemplateItemPayload {
+                        id: entry.relative_path.clone(),
+                        name: entry.name,
+                        description: entry.relative_path,
+                        document: content,
+                    });
+                }
+            }
+            break;
+        }
+    }
+    Ok(items)
+}
+
+fn search_mdc_in_folder_helper(
+    folder: &Path,
+    query: &str,
+    max_results: usize,
+) -> Result<Vec<FolderSearchHit>, String> {
+    let needle = query.trim();
+    if needle.is_empty() {
+        return Ok(Vec::new());
+    }
+    if !folder.is_dir() {
+        return Err(format!("Not a directory: {}", folder.display()));
+    }
+    let mut hits = Vec::new();
+    let mut stack = vec![folder.to_path_buf()];
+    while let Some(dir) = stack.pop() {
+        let Ok(entries) = std::fs::read_dir(&dir) else {
+            continue;
+        };
+        let mut sorted: Vec<PathBuf> = entries.flatten().map(|e| e.path()).collect();
+        sorted.sort();
+        for path in sorted {
+            if path.is_dir() {
+                stack.push(path);
+                continue;
+            }
+            let ext = path
+                .extension()
+                .and_then(|e| e.to_str())
+                .map(|s| s.to_ascii_lowercase())
+                .unwrap_or_default();
+            if !matches!(ext.as_str(), "gly" | "hie" | "txt" | "mdc") {
+                continue;
+            }
+            let Ok(bytes) = std::fs::read(&path) else {
+                continue;
+            };
+            let decoded = jsesh_rust::decode_gly_bytes(&bytes);
+            let (_, body) = jsesh_rust::parse_jsesh_header(&decoded);
+            let file_name = path
+                .file_name()
+                .and_then(|s| s.to_str())
+                .unwrap_or_default()
+                .to_string();
+            for (idx, line) in body.lines().enumerate() {
+                if line.contains(needle) {
+                    let snippet: String = line.chars().take(180).collect();
+                    hits.push(FolderSearchHit {
+                        path: path.to_string_lossy().to_string(),
+                        file_name: file_name.clone(),
+                        line_number: idx + 1,
+                        snippet,
+                    });
+                    if hits.len() >= max_results {
+                        return Ok(hits);
+                    }
+                }
+            }
+        }
+    }
+    Ok(hits)
+}
+
+#[tauri::command]
+fn search_mdc_in_folder_command(
+    folder: String,
+    query: String,
+    max_results: Option<usize>,
+) -> Result<Vec<FolderSearchHit>, String> {
+    search_mdc_in_folder_helper(Path::new(&folder), &query, max_results.unwrap_or(200))
+}
+
 fn main() {
     let sign_db = shared_sign_database().expect("failed to initialize sign database");
     tauri::Builder::default()
         .plugin(tauri_plugin_dialog::init())
         .plugin(tauri_plugin_fs::init())
         .plugin(tauri_plugin_persisted_scope::init())
+        .menu(menu::build_app_menu)
+        .on_menu_event(|app, event| {
+            let id = event.id().as_ref();
+            if id == "file.exit" {
+                app.exit(0);
+                return;
+            }
+            if id == "window.new" {
+                let _ = open_new_document_window(app);
+                return;
+            }
+            let windows = app.webview_windows();
+            let target = windows
+                .values()
+                .find(|w| w.is_focused().unwrap_or(false))
+                .or_else(|| windows.get("main"))
+                .or_else(|| windows.values().next());
+            if let Some(win) = target {
+                let _ = win.emit("menu-command", id);
+            } else {
+                let _ = app.emit("menu-command", id);
+            }
+        })
         .setup(|app| {
             let directory = app.path().app_config_dir()?;
             std::fs::create_dir_all(&directory)?;
@@ -963,7 +1324,16 @@ fn main() {
             render_mdc_to_svg,
             export_to_unicode,
             export_to_png_base64,
-            export_document_file
+            export_document_file,
+            open_new_window,
+            read_gly_file_content,
+            parse_document_settings_command,
+            apply_document_settings_command,
+            list_embedded_signs_command,
+            remove_embedded_sign_command,
+            list_corpus_files_command,
+            list_templates_command,
+            search_mdc_in_folder_command
         ])
         .run(tauri::generate_context!())
         .expect("error while running tauri application")
@@ -1112,5 +1482,51 @@ mod tests {
 
         let png_b64 = export_to_png_base64("A1-G17".into(), Some(1.0), None, None).expect("png");
         assert!(png_b64.starts_with("iVBORw0KGgo"));
+    }
+
+    #[test]
+    fn phase5_document_settings_and_folder_search_preserve_headers() {
+        let embedded = jsesh_rust::embedded_signs::EmbeddedSigns {
+            max_id: 1,
+            signs: vec![jsesh_rust::embedded_signs::EmbeddedSign {
+                code: "sign1".to_string(),
+                variant_of: Some("A1".to_string()),
+                description: "custom".to_string(),
+                svg: "PHN2Zz48L3N2Zz4=".to_string(),
+                rendering: "e30=".to_string(),
+            }],
+        };
+        let mut header_props = jsesh_rust::embedded_signs::embedded_signs_to_map(&embedded);
+        header_props.push(("JSesh_layout".to_string(), "lines".to_string()));
+        let mdc = format!("{}A1-G17", jsesh_rust::write_jsesh_header(&header_props));
+
+        let mut prefs = parse_document_settings_helper(&mdc);
+        prefs.settings.set(
+            "layout",
+            jsesh_rust::layout_settings::SettingValue::Orientation(
+                jsesh_rust::layout_settings::LayoutOrientation::Vertical,
+            ),
+        );
+        let updated = apply_document_settings_helper(&mdc, &prefs);
+        assert!(updated.contains("++JSesh_embedded_sign_sign1"));
+        assert!(updated.contains("++JSesh_layout columns +s"));
+        assert!(updated.contains("++JSesh_page_orientation VERTICAL +s"));
+        assert!(updated.ends_with("A1-G17"));
+
+        let listed = list_embedded_signs_command(updated.clone()).expect("embedded");
+        assert_eq!(listed.signs.len(), 1);
+        let stripped = remove_embedded_sign_command(updated, "sign1".into()).expect("remove");
+        assert!(!stripped.contains("JSesh_embedded_sign_sign1"));
+        assert!(stripped.ends_with("A1-G17"));
+
+        let temp_dir = std::env::temp_dir().join(format!("jsesh-folder-search-{}", std::process::id()));
+        std::fs::create_dir_all(&temp_dir).expect("mkdir");
+        let file = temp_dir.join("sample.gly");
+        std::fs::write(&file, "++JSesh_Info 2.0 +s\nA1-G17-Htp:t*p\n").expect("write");
+        let hits = search_mdc_in_folder_helper(&temp_dir, "Htp:t*p", 10).expect("search");
+        assert_eq!(hits.len(), 1);
+        assert_eq!(hits[0].file_name, "sample.gly");
+        assert_eq!(hits[0].line_number, 1);
+        let _ = std::fs::remove_dir_all(&temp_dir);
     }
 }

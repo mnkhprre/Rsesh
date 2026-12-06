@@ -1,0 +1,192 @@
+<template>
+  <div class="about-backdrop" @click.self="!exporting && $emit('close')">
+    <section
+      class="preferences-dialog export-dialog"
+      role="dialog"
+      aria-modal="true"
+      aria-labelledby="merged-export-title"
+      @keydown.esc.stop="!exporting && $emit('close')"
+    >
+      <button class="about-close" aria-label="Close Export" @click="!exporting && $emit('close')">×</button>
+      <h2 id="merged-export-title">Export…</h2>
+
+      <div class="export-layout">
+        <div class="export-formats" role="listbox" aria-label="Export format">
+          <button
+            v-for="fmt in formats"
+            :key="fmt.id"
+            type="button"
+            class="export-fmt-btn"
+            :class="{ active: draft.format === fmt.id }"
+            @click="draft.format = fmt.id"
+          >
+            <strong>{{ fmt.label }}</strong>
+            <small>{{ fmt.ext }}</small>
+          </button>
+        </div>
+
+        <div class="export-options">
+          <label v-if="hasSelection" class="preferences-check">
+            <input v-model="draft.selectionOnly" type="checkbox" />
+            Export current WYSIWYG selection only
+          </label>
+
+          <template v-if="draft.format === 'pdf'">
+            <label>Quadrat height (pt)
+              <input v-model.number="draft.cadratHeight" type="number" min="4" step="1" />
+            </label>
+            <label>Scale
+              <input v-model.number="draft.scale" type="number" min="0.25" max="10" step="0.25" />
+            </label>
+            <label class="preferences-check">
+              <input v-model="draft.paginated" type="checkbox" />
+              Paginated PDF
+            </label>
+          </template>
+
+          <template v-else-if="draft.format === 'rtf'">
+            <label>Quadrat height (pt)
+              <input v-model.number="draft.cadratHeight" type="number" min="4" step="1" />
+            </label>
+            <label>RTF picture grouping
+              <select v-model="draft.rtfMode">
+                <option value="one_large_picture">One large picture</option>
+                <option value="grouped_cadrats">Grouped quadrats</option>
+                <option value="picture_per_cadrat">One picture per quadrat</option>
+              </select>
+            </label>
+          </template>
+
+          <template v-else-if="draft.format === 'svg'">
+            <label>Quadrat height (pt)
+              <input v-model.number="draft.cadratHeight" type="number" min="4" step="1" />
+            </label>
+            <label>Scale
+              <input v-model.number="draft.scale" type="number" min="0.25" max="10" step="0.25" />
+            </label>
+            <label class="preferences-check">
+              <input v-model="draft.background" type="checkbox" />
+              Include white background
+            </label>
+          </template>
+
+          <template v-else-if="draft.format === 'png' || draft.format === 'jpg'">
+            <label>Quadrat height (px)
+              <input v-model.number="draft.cadratHeight" type="number" min="4" step="1" />
+            </label>
+            <label>Scale
+              <input v-model.number="draft.scale" type="number" min="0.5" max="10" step="0.5" />
+            </label>
+            <label v-if="draft.format === 'png'" class="preferences-check">
+              <input v-model="draft.transparent" type="checkbox" />
+              Transparent background
+            </label>
+          </template>
+
+          <template v-else>
+            <label class="preferences-check">
+              <input v-model="draft.unicodeControls" type="checkbox" />
+              Include Unicode 17 (UAX #57) format controls
+            </label>
+            <label class="preferences-check">
+              <input v-model="draft.unicodeApproximations" type="checkbox" />
+              Approximate Unicode equivalents
+            </label>
+            <label class="preferences-check">
+              <input v-model="draft.unicodeRtl" type="checkbox" />
+              Right-to-left order
+            </label>
+          </template>
+
+          <p class="preferences-note">
+            Rust native exporter generates PDF, RTF, SVG, PNG, and Unicode 17 directly.
+          </p>
+        </div>
+      </div>
+
+      <p v-if="errorMessage" class="preferences-error" role="alert">{{ errorMessage }}</p>
+      <div class="preferences-actions">
+        <button class="tb" :disabled="exporting" @click="$emit('close')">Cancel</button>
+        <button
+          v-if="draft.format === 'unicode'"
+          class="tb"
+          :disabled="exporting"
+          @click="copyUnicode"
+        >Copy Unicode</button>
+        <button class="tb primary" :disabled="exporting" @click="runExport">
+          {{ exporting ? 'Exporting…' : 'Export…' }}
+        </button>
+      </div>
+    </section>
+  </div>
+</template>
+
+<script setup>
+import { reactive, ref } from 'vue'
+
+const props = defineProps({
+  initialOptions: { type: Object, required: true },
+  hasSelection: { type: Boolean, default: false },
+  exporting: { type: Boolean, default: false },
+  errorMessage: { type: String, default: '' },
+})
+
+const emit = defineEmits(['close', 'export', 'copy-unicode'])
+
+const formats = [
+  { id: 'pdf', label: 'PDF Document', ext: '.pdf' },
+  { id: 'rtf', label: 'Rich Text (RTF)', ext: '.rtf' },
+  { id: 'svg', label: 'SVG Vector', ext: '.svg' },
+  { id: 'png', label: 'PNG Image', ext: '.png' },
+  { id: 'jpg', label: 'JPEG Image', ext: '.jpg' },
+  { id: 'unicode', label: 'Unicode Text', ext: '.txt' },
+]
+
+const draft = reactive({
+  format: props.initialOptions.format || 'pdf',
+  cadratHeight: props.initialOptions.cadratHeight || 18,
+  scale: props.initialOptions.scale || 1.0,
+  paginated: !!props.initialOptions.paginated,
+  rtfMode: props.initialOptions.rtfMode || 'one_large_picture',
+  background: props.initialOptions.background ?? false,
+  transparent: props.initialOptions.transparent ?? true,
+  unicodeControls: props.initialOptions.unicodeControls ?? true,
+  unicodeApproximations: !!props.initialOptions.unicodeApproximations,
+  unicodeRtl: !!props.initialOptions.unicodeRtl,
+  selectionOnly: props.hasSelection && !!props.initialOptions.selectionOnly,
+})
+
+const runExport = () => emit('export', { ...draft })
+const copyUnicode = () => emit('copy-unicode', { ...draft })
+</script>
+
+<style scoped>
+.export-dialog { width: min(560px, calc(100vw - 32px)); }
+.export-layout { display: grid; grid-template-columns: 180px 1fr; gap: 14px; margin: 10px 0; }
+.export-formats {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  border-right: 1px solid #d4d0c8;
+  padding-right: 10px;
+}
+.export-fmt-btn {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  padding: 7px 9px;
+  border: 1px solid #d4d0c8;
+  background: #fff;
+  cursor: pointer;
+  text-align: left;
+  font-size: 12px;
+}
+.export-fmt-btn.active { background: #316ac5; color: #fff; border-color: #316ac5; }
+.export-options { display: flex; flex-direction: column; gap: 10px; }
+.export-options label { display: flex; flex-direction: column; gap: 4px; font-size: 12px; }
+.export-options label.preferences-check { flex-direction: row; align-items: center; gap: 8px; }
+@media (max-width: 600px) {
+  .export-layout { grid-template-columns: 1fr; }
+  .export-formats { border-right: none; border-bottom: 1px solid #d4d0c8; padding-right: 0; padding-bottom: 8px; }
+}
+</style>

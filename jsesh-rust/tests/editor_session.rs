@@ -1,0 +1,485 @@
+use std::collections::HashMap;
+use std::path::Path;
+use std::sync::Arc;
+
+use jsesh_rust::editor::{
+    apply_reverse_sign, apply_rotation_angle, apply_shading_mask, apply_sign_size, caret_area,
+    explode_target_group, find_in_document, item_areas_for_text, number_sign_ids, position_at,
+    selected_mdc, stack_target_group, strip_sign_ids, Area, ArrowDirection, ArrowKeyPolicy,
+    ArrowOrientation, EditorChange, EditorOptions, EditorSession, KeyInput, TextFlow,
+};
+use jsesh_rust::glyphs::FileGlyphProvider;
+use jsesh_rust::mdcreader::parse_mdc_structural;
+use jsesh_rust::model::{DynamicTab, LineAlignment, TextDirection, TextOrientation, TopItem};
+use jsesh_rust::render::glyph_drawer::EmbeddedGlyphOverlay;
+use jsesh_rust::render::lay_out_model;
+use jsesh_rust::render::style::JSeshStyle;
+use jsesh_rust::render::text::ApproximateTextMeasurer;
+use jsesh_rust::tab_line::TabLine;
+
+fn type_keys(session: &mut EditorSession, keys: &str) {
+    for ch in keys.chars() {
+        session.handle_key(&KeyInput {
+            key: ch.to_string(),
+            ..Default::default()
+        });
+    }
+}
+
+fn key(k: &str) -> KeyInput {
+    KeyInput {
+        key: k.to_string(),
+        ..Default::default()
+    }
+}
+
+fn shift_key(k: &str) -> KeyInput {
+    KeyInput {
+        key: k.to_string(),
+        shift_key: true,
+        ..Default::default()
+    }
+}
+
+#[test]
+fn logical_arrows_move_logically_regardless_of_text_direction() {
+    let configs = [
+        EditorOptions::default(),
+        EditorOptions {
+            text_direction: Some(TextDirection::RightToLeft),
+            text_orientation: None,
+        },
+        EditorOptions {
+            text_direction: None,
+            text_orientation: Some(TextOrientation::Vertical),
+        },
+    ];
+    for options in configs {
+        let mut s = EditorSession::new();
+        s.set_mdc("n-p-d", false);
+        s.set_options(options);
+        s.move_caret(1, false);
+        s.handle_key(&key("ArrowRight"));
+        assert_eq!(s.state().caret, 2);
+        s.handle_key(&key("ArrowLeft"));
+        assert_eq!(s.state().caret, 1);
+    }
+}
+
+#[test]
+fn logical_arrows_swap_horizontal_when_rtl_and_use_up_down_in_column_mode() {
+    let mut s = EditorSession::new();
+    s.set_mdc("n-p-d", false);
+    s.move_caret(1, false);
+    s.arrow_policy = ArrowKeyPolicy::logical(ArrowDirection::Rtl, ArrowOrientation::Horizontal);
+    s.handle_key(&key("ArrowRight"));
+    assert_eq!(s.state().caret, 0);
+    s.handle_key(&key("ArrowLeft"));
+    assert_eq!(s.state().caret, 1);
+
+    s.arrow_policy = ArrowKeyPolicy::logical(ArrowDirection::Ltr, ArrowOrientation::Vertical);
+    s.handle_key(&key("ArrowDown"));
+    assert_eq!(s.state().caret, 2);
+    s.handle_key(&key("ArrowUp"));
+    assert_eq!(s.state().caret, 1);
+    s.handle_key(&key("ArrowRight"));
+    assert_eq!(s.state().caret, 1);
+}
+
+#[test]
+fn visual_arrows_follow_rtl_and_vertical_text() {
+    let mut s = EditorSession::new();
+    s.arrow_policy = ArrowKeyPolicy::visual();
+    s.set_options(EditorOptions {
+        text_direction: Some(TextDirection::RightToLeft),
+        text_orientation: None,
+    });
+    s.set_mdc("a-b-c", false);
+    s.handle_key(&key("Home"));
+    s.handle_key(&key("ArrowLeft"));
+    assert_eq!(s.state().caret, 1);
+
+    let mut v = EditorSession::new();
+    v.set_mdc("a-b-c", false);
+    v.arrow_policy = ArrowKeyPolicy::visual();
+    v.set_options(EditorOptions {
+        text_direction: None,
+        text_orientation: Some(TextOrientation::Vertical),
+    });
+    v.move_caret(1, false);
+    v.handle_key(&key("ArrowDown"));
+    assert_eq!(v.state().caret, 2);
+    v.handle_key(&key("ArrowRight"));
+    assert_eq!(v.state().caret, 3);
+}
+
+fn session_with_lists() -> EditorSession {
+    let mut lists: HashMap<&'static str, Vec<&'static str>> = HashMap::new();
+    lists.insert("i", vec!["i", "A1", "M17"]);
+    lists.insert("t", vec!["t", "X1"]);
+
+    let mut s = EditorSession::new();
+    s.set_possibilities(Arc::new(move |code| {
+        lists
+            .get(code)
+            .map(|v| v.iter().map(|s| (*s).to_string()).collect())
+            .unwrap_or_else(|| vec![code.to_string()])
+    }));
+    s
+}
+
+#[test]
+fn possibility_lists_cycle_and_preserve_grouping() {
+    let mut s = session_with_lists();
+    type_keys(&mut s, "i ");
+    assert_eq!(s.state().mdc, "i");
+    type_keys(&mut s, " ");
+    assert_eq!(s.state().mdc, "A1");
+    type_keys(&mut s, " ");
+    assert_eq!(s.state().mdc, "M17");
+    type_keys(&mut s, " ");
+    assert_eq!(s.state().mdc, "i");
+    assert_eq!(s.state().length, 1);
+
+    let mut s2 = session_with_lists();
+    type_keys(&mut s2, "p-n:");
+    type_keys(&mut s2, "t  ");
+    assert_eq!(s2.state().mdc, "p-n:X1");
+    type_keys(&mut s2, " ");
+    assert_eq!(s2.state().mdc, "p-n:t");
+}
+
+#[test]
+fn possibility_cycle_undoes_in_one_step_and_replaces_selection_once() {
+    let mut s = session_with_lists();
+    type_keys(&mut s, "n-i  ");
+    assert_eq!(s.state().mdc, "n-A1");
+    s.undo();
+    assert_eq!(s.state().mdc, "n");
+
+    let mut s2 = session_with_lists();
+    s2.set_mdc("n-p-d", false);
+    s2.move_caret(2, false);
+    s2.move_caret(1, true);
+    type_keys(&mut s2, "i  ");
+    assert_eq!(s2.state().mdc, "n-A1-d");
+}
+
+#[test]
+fn possibility_cycling_stops_after_other_actions_or_insert_sign() {
+    let mut s = session_with_lists();
+    type_keys(&mut s, "i ");
+    s.handle_key(&key("ArrowLeft"));
+    s.handle_key(&key("ArrowRight"));
+    type_keys(&mut s, " ");
+    assert_eq!(s.state().mdc, "i");
+    type_keys(&mut s, "i-");
+    type_keys(&mut s, "n ");
+    assert_eq!(s.state().mdc, "i-i-n");
+
+    let mut s2 = session_with_lists();
+    s2.insert_sign("i");
+    type_keys(&mut s2, " ");
+    assert_eq!(s2.state().mdc, "i");
+    type_keys(&mut s2, "i-");
+    type_keys(&mut s2, " ");
+    assert_eq!(s2.state().mdc, "i-i");
+    type_keys(&mut s2, "i:");
+    type_keys(&mut s2, "t ");
+    assert_eq!(s2.state().mdc, "i-i-i:t");
+}
+
+#[test]
+fn typing_separators_ligatures_breaks_and_errors() {
+    let mut s = EditorSession::new();
+    type_keys(&mut s, "nfr-A1 ");
+    assert_eq!(s.state().mdc, "nfr-A1");
+    assert_eq!(s.state().length, 2);
+    assert_eq!(s.state().caret, 2);
+
+    let mut s2 = EditorSession::new();
+    type_keys(&mut s2, "p:t ");
+    assert_eq!(s2.state().mdc, "p:t");
+    assert_eq!(s2.state().length, 1);
+
+    let mut s3 = EditorSession::new();
+    type_keys(&mut s3, "a&b !");
+    assert_eq!(s3.state().mdc.trim(), "a&b-!");
+
+    let mut s4 = EditorSession::new();
+    type_keys(&mut s4, "nf");
+    assert_eq!(s4.state().code, "nf");
+    s4.handle_key(&key("Backspace"));
+    assert_eq!(s4.state().code, "n");
+    s4.handle_key(&key("Escape"));
+    assert_eq!(s4.state().code, "");
+
+    let mut s5 = EditorSession::new();
+    type_keys(&mut s5, "nfr ");
+    s5.type_character("(");
+    s5.handle_key(&key(" "));
+    assert!(s5
+        .state()
+        .error
+        .as_deref()
+        .unwrap_or_default()
+        .contains("Can't read"));
+    assert_eq!(s5.state().mdc, "nfr");
+
+    let mut s6 = EditorSession::new();
+    type_keys(&mut s6, "p:");
+    s6.insert_sign("t");
+    assert_eq!(s6.state().mdc, "p:t");
+}
+
+#[test]
+fn editing_undo_redo_selection_grouping_and_shortcuts() {
+    let mut s = EditorSession::new();
+    s.set_mdc("nfr-A1", false);
+    s.handle_key(&key("Backspace"));
+    assert_eq!(s.state().mdc, "nfr");
+    assert!(s.state().can_undo);
+    s.undo();
+    assert_eq!(s.state().mdc, "nfr-A1");
+    assert!(s.state().can_redo);
+    s.redo();
+    assert_eq!(s.state().mdc, "nfr");
+
+    let mut s2 = EditorSession::new();
+    s2.set_mdc("a-b-c", false);
+    s2.handle_key(&key("Home"));
+    s2.handle_key(&shift_key("ArrowRight"));
+    s2.handle_key(&shift_key("ArrowRight"));
+    let st = s2.state();
+    assert_eq!(st.caret, 2);
+    assert_eq!(st.selection, 2);
+    assert_eq!(st.selection_start, 0);
+    assert_eq!(st.selection_end, 2);
+    s2.handle_key(&key("Delete"));
+    assert_eq!(s2.state().mdc, "c");
+
+    let mut s3 = EditorSession::new();
+    s3.set_mdc("p-t", false);
+    s3.group(":");
+    assert_eq!(s3.state().mdc, "p:t");
+    s3.cartouche();
+    assert!(s3.state().mdc.contains('<'));
+    s3.undo();
+    s3.toggle_red();
+    assert!(s3.state().mdc.contains("$r"));
+
+    let mut s4 = EditorSession::new();
+    assert!(!s4
+        .handle_key(&KeyInput {
+            key: "c".to_string(),
+            meta_key: true,
+            ..Default::default()
+        })
+        .0);
+    assert!(!s4.handle_key(&key("F5")).0);
+}
+
+#[test]
+fn change_flags_distinguish_layout_and_navigation() {
+    let mut s = EditorSession::new();
+    let ch1 = s.set_text(parse_mdc_structural("a-b").unwrap(), false);
+    assert_eq!(ch1, EditorChange { layout: true });
+    let (handled, ch2) = s.handle_key(&key("ArrowLeft"));
+    assert!(handled);
+    assert_eq!(ch2, Some(EditorChange { layout: false }));
+    let ch3 = s.type_character("n");
+    assert_eq!(ch3, EditorChange { layout: false });
+}
+
+#[test]
+fn geometry_position_at_caret_area_and_alphabetic_item_areas() {
+    let areas = vec![
+        Area {
+            x: 0.0,
+            y: 0.0,
+            width: 10.0,
+            height: 20.0,
+        },
+        Area {
+            x: 10.0,
+            y: 0.0,
+            width: 10.0,
+            height: 20.0,
+        },
+    ];
+    let flow = TextFlow {
+        vertical: false,
+        right_to_left: false,
+    };
+    assert_eq!(position_at(&areas, 1.0, 5.0, flow), 0);
+    assert_eq!(position_at(&areas, 8.0, 5.0, flow), 1);
+    assert_eq!(position_at(&areas, 100.0, 5.0, flow), 2);
+    assert_eq!(position_at(&[], 3.0, 3.0, flow), 0);
+
+    assert_eq!(
+        position_at(
+            &areas,
+            1.0,
+            5.0,
+            TextFlow {
+                vertical: false,
+                right_to_left: true
+            }
+        ),
+        1
+    );
+
+    let c1 = caret_area(&areas, 1, flow, 20.0, 6.0);
+    assert_eq!(c1.x, 8.0);
+    assert_eq!(c1.y, 0.0);
+    let c2 = caret_area(&areas, 2, flow, 20.0, 6.0);
+    assert_eq!(c2.x, 20.0);
+    let c_empty = caret_area(&[], 0, flow, 20.0, 6.0);
+    assert_eq!(c_empty.x, 6.0);
+    assert_eq!(c_empty.y, 6.0);
+    assert_eq!(c_empty.height, 20.0);
+
+    // Multi-character alphabetic run maps 1-to-1 with text.top_items
+    let text = parse_mdc_structural("A1-+lhello+s-B1").unwrap();
+    let glyphs_dir = Path::new(env!("CARGO_MANIFEST_DIR")).join("public/glyphs-data");
+    let provider = FileGlyphProvider::new(glyphs_dir.to_str().unwrap()).unwrap();
+    let overlay = EmbeddedGlyphOverlay::new(&provider, None);
+    let laid_out = lay_out_model(
+        &text,
+        JSeshStyle::default(),
+        &overlay,
+        &ApproximateTextMeasurer,
+    )
+    .unwrap();
+    let mapped = item_areas_for_text(&text, &laid_out, 40.0);
+    assert_eq!(mapped.len(), text.top_items.len());
+}
+
+#[test]
+fn dynamic_tabs_and_tab_line_helpers() {
+    let mut s = EditorSession::new();
+    s.set_mdc("A1-B1", false);
+    s.move_caret(1, false);
+    s.insert_tab();
+    assert_eq!(s.state().mdc, "A1-%tab-B1");
+    assert_eq!(s.state().caret, 2);
+    s.undo();
+    assert_eq!(s.state().mdc, "A1-B1");
+
+    let mut s2 = EditorSession::new();
+    s2.set_mdc("A1-%tab-B1", false);
+    s2.move_caret(2, false);
+    assert!(s2.move_tab_to_next_stop());
+    assert_eq!(s2.state().mdc, "A1-%tab[n=2]-B1");
+    assert_eq!(s2.state().caret, 2);
+    s2.undo();
+    assert_eq!(s2.state().mdc, "A1-%tab-B1");
+
+    let mut after = EditorSession::new();
+    after.set_mdc("A1-%tab-B1", false);
+    after.move_caret(1, false);
+    assert!(after.move_tab_to_next_stop());
+    assert_eq!(after.state().mdc, "A1-%tab[n=2]-B1");
+
+    let mut selected = EditorSession::new();
+    selected.set_mdc("%tab-A1-%tab-B1", false);
+    selected.move_caret(4, false);
+    for _ in 0..4 {
+        selected.handle_key(&shift_key("ArrowLeft"));
+    }
+    assert!(selected.move_tab_to_next_stop());
+    assert_eq!(selected.state().mdc, "%tab[n=2]-A1-%tab-B1");
+
+    let mut multi_line = EditorSession::new();
+    multi_line.set_mdc("%tab-A1-!%tab-B1", false);
+    multi_line.move_caret(1, false);
+    assert!(multi_line.move_tab_to_next_stop());
+    assert_eq!(multi_line.state().mdc, "%tab[n=2]-A1-!\n%tab-B1");
+
+    let mut no_tab = EditorSession::new();
+    no_tab.set_mdc("A1-B1-%tab", false);
+    no_tab.move_caret(1, false);
+    assert!(!no_tab.move_tab_to_next_stop());
+    assert!(!no_tab.state().can_undo);
+
+    let mut first = EditorSession::new();
+    first.set_mdc("%tab-A1", false);
+    first.move_caret(1, false);
+    assert!(!first.move_tab_to_previous_stop());
+    assert!(!first.state().can_undo);
+
+    let mut aligned = EditorSession::new();
+    aligned.set_mdc("A1-%tab-B1", false);
+    aligned.move_caret(2, false);
+    assert!(aligned.set_tab_alignment(LineAlignment::End));
+    assert_eq!(aligned.state().mdc, "A1-%tab[align=end]-B1");
+    assert!(!aligned.set_tab_alignment(LineAlignment::End));
+    assert!(aligned.set_tab_alignment(LineAlignment::Start));
+    assert_eq!(aligned.state().mdc, "A1-%tab-B1");
+
+    // Direct TabLine helper check
+    let parsed = parse_mdc_structural("A1-%tab-B1-%tab-C1").unwrap();
+    let stops = TabLine::stop_indexes(&parsed.top_items);
+    assert_eq!(stops, vec![0, 1, 0, 2, 0]);
+    let moved = TabLine::move_tab(&parsed.top_items, 1, 1).unwrap();
+    match &moved[1] {
+        TopItem::Tab(DynamicTab { index, .. }) => assert_eq!(*index, 2),
+        other => panic!("expected tab, got {:?}", other),
+    }
+}
+
+#[test]
+fn document_mutations_handle_unwrapped_signs_scaling_ids_and_find() {
+    let mut s = EditorSession::new();
+    s.set_mdc("A1\\sid123-B1", false);
+    s.handle_key(&key("Home"));
+    s.handle_key(&shift_key("ArrowRight"));
+    assert_eq!(selected_mdc(&s), "A1");
+
+    // Shading mask on unwrapped single sign
+    let mut shade = EditorSession::new();
+    shade.set_mdc("A1", false);
+    let out = apply_shading_mask(&mut shade, 0b1111);
+    assert!(out.applied);
+    assert!(shade.state().mdc.contains("#1234"));
+    let clear = apply_shading_mask(&mut shade, 0);
+    assert!(clear.applied);
+    assert_eq!(shade.state().mdc, "A1");
+
+    // Rotation + reverse interaction
+    let mut rot = EditorSession::new();
+    rot.set_mdc("G1", false);
+    assert!(apply_rotation_angle(&mut rot, 90).applied);
+    assert!(rot.state().mdc.contains("\\R90"));
+    assert!(apply_reverse_sign(&mut rot).applied);
+    assert!(rot.state().mdc.contains("\\R90"));
+    assert!(rot.state().mdc.contains('\\'));
+
+    // Sign size without double \50
+    let mut sz = EditorSession::new();
+    sz.set_mdc("A1", false);
+    assert!(apply_sign_size(&mut sz, 50).applied);
+    assert_eq!(sz.state().mdc, "A1\\50");
+
+    // Stack & explode
+    let mut grp = EditorSession::new();
+    grp.set_mdc("p-t", false);
+    grp.handle_key(&key("Home"));
+    grp.handle_key(&shift_key("ArrowRight"));
+    grp.handle_key(&shift_key("ArrowRight"));
+    assert!(stack_target_group(&mut grp).applied);
+    assert_eq!(grp.state().mdc, "%stack(p,t)");
+    assert!(explode_target_group(&mut grp).applied);
+    assert_eq!(grp.state().mdc, "p-t");
+
+    // Sign IDs & Find
+    assert!(number_sign_ids(&mut grp).applied);
+    assert!(grp.state().mdc.contains("\\sid1"));
+    assert!(grp.state().mdc.contains("\\sid2"));
+    assert!(strip_sign_ids(&mut grp).applied);
+    assert!(!grp.state().mdc.contains("\\sid"));
+
+    let (found, _msg) = find_in_document(&mut grp, "t", None, false);
+    assert!(found.found);
+    assert_eq!(found.item_index, Some(1));
+}

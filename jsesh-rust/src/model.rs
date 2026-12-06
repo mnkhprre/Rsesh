@@ -155,7 +155,7 @@ impl ManuelDeCodage {
 }
 
 /// Text orientation for the document.
-#[derive(Debug, Clone, Copy, PartialEq, serde::Serialize, serde::Deserialize)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
 pub enum TextOrientation {
     Horizontal,
     Vertical,
@@ -253,6 +253,11 @@ pub enum TopItem {
 }
 
 impl TopItem {
+    /// Returns true if this item breaks a line or page.
+    pub fn is_break(&self) -> bool {
+        matches!(self, TopItem::LineBreak(_) | TopItem::PageBreak(_))
+    }
+
     /// Returns the red/shaded toggle state applied to this item in a sequence.
     ///
     /// Zones, line breaks, and page breaks carry no toggle state of their own.
@@ -703,6 +708,9 @@ pub enum TabAlignment {
     Right,
 }
 
+/// Value for [`DynamicTab::index`] when the tab follows the previous stop automatically.
+pub const TAB_AUTO: u32 = 0;
+
 /// A dynamic `%tab`, including its requested stop and preceding-cell alignment.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default, serde::Serialize, serde::Deserialize)]
 pub struct DynamicTab {
@@ -713,6 +721,29 @@ pub struct DynamicTab {
     pub alignment: LineAlignment,
     #[serde(default)]
     pub state: TopItemState,
+}
+
+impl DynamicTab {
+    /// The stop index a tab jumps to when the previous tab of the line is at `previous`.
+    pub fn resolve_index(index: u32, previous: u32) -> u32 {
+        if index > previous {
+            index
+        } else {
+            previous + 1
+        }
+    }
+
+    pub fn has_explicit_index(&self) -> bool {
+        self.index != TAB_AUTO
+    }
+
+    pub fn with_index(&self, index: u32) -> Self {
+        Self { index, ..*self }
+    }
+
+    pub fn with_alignment(&self, alignment: LineAlignment) -> Self {
+        Self { alignment, ..*self }
+    }
 }
 
 /// Alignment of the text cell preceding a dynamic tab.

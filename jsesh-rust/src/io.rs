@@ -74,6 +74,15 @@ pub fn write_jsesh_header(properties: &[(String, String)]) -> String {
     result
 }
 
+/// Decode raw `.gly` bytes to a UTF-8 string (UTF-8 with optional BOM, else MacRoman/Windows-1252).
+pub fn decode_gly_bytes(bytes: &[u8]) -> String {
+    let text = match std::str::from_utf8(bytes) {
+        Ok(text) => text.to_string(),
+        Err(_) => decode_legacy_8bit(bytes),
+    };
+    text.strip_prefix('\u{feff}').unwrap_or(&text).to_string()
+}
+
 /// Read a `.gly`/MDC file into a structural model (JSesh header tolerant).
 ///
 /// Header properties are preserved in [`ModelMetadata::header_properties`] so a
@@ -82,13 +91,7 @@ pub fn write_jsesh_header(properties: &[(String, String)]) -> String {
 pub fn read_gly(path: &str) -> ModelResult<HieroglyphicText> {
     let bytes =
         std::fs::read(path).map_err(|e| ModelError::ParserError(format!("read {path}: {e}")))?;
-    // UTF-8 first (with an optional BOM); fall back to a single-byte legacy
-    // encoding. Old `.gly` files are either MacRoman (Mac JSesh) or Windows-1252.
-    let text = match String::from_utf8(bytes.clone()) {
-        Ok(text) => text,
-        Err(_) => decode_legacy_8bit(&bytes),
-    };
-    let text = text.strip_prefix('\u{feff}').unwrap_or(&text).to_string();
+    let text = decode_gly_bytes(&bytes);
     let (properties, body) = parse_jsesh_header(&text);
     let ast = crate::parser::parse_document(body)
         .map_err(|error| ModelError::ParserError(error.to_string()))?;
