@@ -1070,3 +1070,141 @@ pub fn find_in_document_with_options(
 pub fn set_top_item_state(item: &mut TopItem, state: TopItemState) {
     item.set_state(state);
 }
+
+#[derive(Debug, Clone, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
+pub struct GroupEditorSign {
+    pub code: String,
+    pub x: i32,
+    pub y: i32,
+    pub scale_percent: i32,
+    pub angle: i32,
+    pub reversed: bool,
+}
+
+pub fn parse_group_for_visual_editor(
+    mdc: &str,
+    glyphs: &dyn crate::glyphs::GlyphProvider,
+) -> Result<Vec<GroupEditorSign>, String> {
+    let text = parse_mdc_structural(mdc).map_err(|e| format!("{e:?}"))?;
+    if let [TopItem::AbsoluteGroup(g)] = text.top_items.as_slice() {
+        return Ok(g
+            .hieroglyphs
+            .iter()
+            .map(|h| {
+                let info = resolve_hieroglyph_info(h);
+                GroupEditorSign {
+                    code: info.model.sign_code.code,
+                    x: info.explicit_x.round() as i32,
+                    y: info.explicit_y.round() as i32,
+                    scale_percent: info.scale.max(10),
+                    angle: info.angle.rem_euclid(360),
+                    reversed: info.is_reversed,
+                }
+            })
+            .collect());
+    }
+
+    let style = crate::render::style::JSeshStyle::default();
+    let gscale = (style.geometry.standard_sign_height / 1000.0).max(1e-6);
+    let measurer = crate::render::text::ApproximateTextMeasurer;
+    let laid_out = crate::render::lay_out_model(&text, style, glyphs, &measurer)?;
+
+    fn collect_leaf_signs(
+        view: &crate::render::view::MDCView,
+        ctm: crate::render::path::Matrix,
+        gscale: f64,
+        out: &mut Vec<GroupEditorSign>,
+    ) {
+        if let crate::render::view::ViewModel::Hieroglyph(info) = &view.model {
+            let scale_pct = (((ctm[0].abs() * view.x_scale) + (ctm[3].abs() * view.y_scale))
+                * 0.5
+                * 100.0)
+                .round()
+                .max(10.0) as i32;
+            out.push(GroupEditorSign {
+                code: info.model.sign_code.code.clone(),
+                x: (ctm[4] / gscale).round() as i32,
+                y: (ctm[5] / gscale).round() as i32,
+                scale_percent: scale_pct,
+                angle: info.angle.rem_euclid(360),
+                reversed: info.is_reversed,
+            });
+            return;
+        }
+        let inner_ctm = crate::render::path::concatenate(
+            ctm,
+            crate::render::path::scaling(view.x_scale, view.y_scale),
+        );
+        for i in 0..view.subviews.len() {
+            let b = view.get_subview_bounds(i);
+            let sub_ctm = crate::render::path::concatenate(
+                inner_ctm,
+                crate::render::path::translation(b.x, b.y),
+            );
+            collect_leaf_signs(&view.subviews[i], sub_ctm, gscale, out);
+        }
+    }
+
+    let mut out = Vec::new();
+    collect_leaf_signs(&laid_out.view, crate::render::path::IDENTITY, gscale, &mut out);
+    Ok(out)
+}
+
+pub fn serialize_group_from_visual_editor(signs: &[GroupEditorSign]) -> String {
+    signs
+        .iter()
+        .filter(|s| !s.code.trim().is_empty())
+        .map(|s| {
+            let mut out = s.code.trim().to_string();
+            let angle = s.angle.rem_euclid(360);
+            if angle != 0 {
+                out.push_str(&format!("\\R{angle}"));
+            }
+            if s.reversed {
+                out.push('\\');
+            }
+            let scale = s.scale_percent.clamp(10, 500);
+            out.push_str(&format!("{{{{{},{},{scale}}}}}", s.x, s.y));
+            out
+        })
+        .collect::<Vec<_>>()
+        .join("**")
+}
+
+#[cfg(test)]
+mod visual_group_tests {
+    use super::*;
+
+    #[test]
+    fn round_trips_visual_group_signs() {
+        let signs = vec![
+            GroupEditorSign {
+                code: "G17".to_string(),
+                x: 0,
+                y: 0,
+                scale_percent: 100,
+                angle: 0,
+                reversed: false,
+            },
+            GroupEditorSign {
+                code: "X1".to_string(),
+                x: 450,
+                y: 620,
+                scale_percent: 75,
+                angle: 90,
+                reversed: true,
+            },
+        ];
+        let mdc = serialize_group_from_visual_editor(&signs);
+        assert_eq!(mdc, "G17{{0,0,100}}**X1\\R90\\{{450,620,75}}");
+        let glyphs = crate::render::default_glyph_provider();
+        let parsed = parse_group_for_visual_editor(&mdc, glyphs).unwrap();
+        assert_eq!(parsed, signs);
+
+        let exploded = parse_group_for_visual_editor("p:t", glyphs).unwrap();
+        assert_eq!(exploded.len(), 2);
+        assert_eq!(exploded[0].code, "p");
+        assert_eq!(exploded[1].code, "t");
+        assert!(exploded[1].y > exploded[0].y);
+    }
+}

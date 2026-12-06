@@ -27,6 +27,7 @@ pub mod parser;
 pub mod render;
 pub mod search;
 pub mod shared_vocabulary;
+pub mod sign_import;
 pub mod sign_info_editor;
 pub mod sign_info_events;
 pub mod sign_info_xml;
@@ -53,6 +54,7 @@ pub use render::{
     render_mdc_to_svg, render_to_svg, render_to_svg_with_annotator, LaidOutText, RenderOptions,
 };
 pub use search::*;
+pub use sign_import::*;
 pub use sign_info_editor::*;
 pub use sign_info_events::*;
 pub use sign_info_xml::*;

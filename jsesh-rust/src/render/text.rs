@@ -177,6 +177,56 @@ pub fn convert_windows_transliteration(entry: &str) -> String {
         .replace('c', "s")
 }
 
+/// Egyptological ordering key mirroring `jsesh.mdc.utils.TransliterationUtilities.getOrderingForm`.
+pub fn transliteration_ordering_form(entry: &str) -> String {
+    const ORDER: &[char] = &[
+        ' ', '0', '1', '2', '3', '4', '5', '6', '7', '8', '9', 'A', 'i', 'a', 'w', 'b', 'p', 'f',
+        'm', 'n', 'r', 'l', 'h', 'H', 'x', 'X', 'z', 's', 'S', 'q', 'k', 'g', 't', 'T', 'd', 'D',
+        '[', ']', '/', '-',
+    ];
+    let normalized = convert_windows_transliteration(entry);
+    let mut out = String::with_capacity(normalized.len());
+    for ch in normalized.chars() {
+        if ch == '^' || ch == '\u{0313}' || ch == '\u{0486}' {
+            continue;
+        }
+        if matches!(ch, 'y' | 'Y') {
+            let i_code = char::from_u32(32 + 12).unwrap_or('i');
+            out.push(i_code);
+            out.push(i_code);
+            continue;
+        }
+        let mapped = match ch {
+            '\u{A722}' | '\u{A723}' => 'A',
+            '\u{A7BC}' | '\u{A7BD}' | 'I' | 'j' | 'J' => 'i',
+            '\u{A724}' | '\u{A725}' => 'a',
+            'Ḥ' | 'ḥ' => 'H',
+            'Ḫ' | 'ḫ' => 'x',
+            'ẖ' => 'X',
+            'Š' | 'š' => 'S',
+            'Ḳ' | 'ḳ' | 'Q' => 'q',
+            'Ṯ' | 'ṯ' => 'T',
+            'Ḏ' | 'ḏ' => 'D',
+            'W' | 'B' | 'P' | 'F' | 'M' | 'N' | 'R' | 'L' | 'Z' | 'K' | 'G' => {
+                ch.to_ascii_lowercase()
+            }
+            other => other,
+        };
+        if let Some(pos) = ORDER.iter().position(|&c| c == mapped) {
+            out.push(char::from_u32((32 + pos) as u32).unwrap_or(mapped));
+        } else {
+            out.push(char::from_u32(128 + (mapped as u32)).unwrap_or(mapped));
+        }
+    }
+    out
+}
+
+pub fn compare_transliterations(a: &str, b: &str) -> std::cmp::Ordering {
+    transliteration_ordering_form(a)
+        .cmp(&transliteration_ordering_form(b))
+        .then_with(|| a.cmp(b))
+}
+
 pub fn alphabetic_chars_from_mdc(
     mdc_script_code: &str,
     text: &str,
@@ -382,5 +432,24 @@ impl TextRun {
             i = end;
         }
         runs
+    }
+}
+
+#[cfg(test)]
+mod transliteration_order_tests {
+    use super::*;
+    use std::cmp::Ordering;
+
+    #[test]
+    fn compares_egyptological_transliteration_order() {
+        let mut words = vec!["D", "d", "t", "T", "s", "S", "H", "h", "a", "i", "A"];
+        words.sort_by(|a, b| compare_transliterations(a, b));
+        assert_eq!(
+            words,
+            vec!["A", "i", "a", "h", "H", "s", "S", "t", "T", "d", "D"]
+        );
+        assert_eq!(compare_transliterations("Ax", "anx"), Ordering::Less);
+        assert_eq!(compare_transliterations("ya", "iib"), Ordering::Less);
+        assert_eq!(compare_transliterations("ḥtp", "xpr"), Ordering::Less);
     }
 }

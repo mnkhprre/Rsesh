@@ -10,6 +10,7 @@ export const defaultApplicationPreferences = () => ({
     quadratHeightLarge: 20,
     quadratHeightFile: 12,
     quadratHeightWysiwyg: 12,
+    quickPdfFolder: '',
   },
   clipboard: {
     rtf: true,

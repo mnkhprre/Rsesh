@@ -43,6 +43,7 @@ pub enum ExportFormat {
     Svg,
     Png,
     Pdf,
+    Eps,
     Rtf,
     Html,
     Unicode,
@@ -54,6 +55,7 @@ impl ExportFormat {
             Self::Svg => "svg",
             Self::Png => "png",
             Self::Pdf => "pdf",
+            Self::Eps => "eps",
             Self::Rtf => "rtf",
             Self::Html => "html",
             Self::Unicode => "txt",
@@ -65,6 +67,7 @@ impl ExportFormat {
             Self::Svg => "image/svg+xml",
             Self::Png => "image/png",
             Self::Pdf => "application/pdf",
+            Self::Eps => "application/postscript",
             Self::Rtf => "application/rtf",
             Self::Html => "text/html; charset=utf-8",
             Self::Unicode => "text/plain; charset=utf-8",
@@ -76,6 +79,7 @@ impl ExportFormat {
             "svg" => Some(Self::Svg),
             "png" => Some(Self::Png),
             "pdf" => Some(Self::Pdf),
+            "eps" => Some(Self::Eps),
             "rtf" => Some(Self::Rtf),
             "html" | "htm" => Some(Self::Html),
             "txt" | "unicode" | "utf8" => Some(Self::Unicode),
@@ -181,6 +185,29 @@ impl Default for PdfExportOptions {
     }
 }
 
+#[derive(Debug, Clone)]
+pub struct EpsExportOptions {
+    pub scale: f64,
+    pub cadrat_height: Option<f64>,
+    pub title: Option<String>,
+    pub background: bool,
+    pub padding: f64,
+    pub style: Option<JSeshStyle>,
+}
+
+impl Default for EpsExportOptions {
+    fn default() -> Self {
+        Self {
+            scale: 1.0,
+            cadrat_height: None,
+            title: None,
+            background: false,
+            padding: 2.0,
+            style: None,
+        }
+    }
+}
+
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum RtfExportMode {
     OneLargePicture,
@@ -212,6 +239,7 @@ pub struct ExportOptions {
     pub svg: SvgExportOptions,
     pub png: PngExportOptions,
     pub pdf: PdfExportOptions,
+    pub eps: EpsExportOptions,
     pub rtf: RtfExportOptions,
     pub unicode: MdCToUnicodeOptions,
 }
@@ -389,6 +417,43 @@ pub fn export_model_to_pdf_with_glyphs(
     )
 }
 
+pub fn export_to_eps(mdc: &str, options: &EpsExportOptions) -> Result<String, String> {
+    export_to_eps_with_glyphs(mdc, options, None)
+}
+
+pub fn export_to_eps_with_glyphs(
+    mdc: &str,
+    options: &EpsExportOptions,
+    glyphs: Option<&dyn GlyphProvider>,
+) -> Result<String, String> {
+    let (properties, _) = parse_jsesh_header(mdc);
+    let text = parse_mdc_structural(mdc).map_err(|e| format!("{e:?}"))?;
+    with_laid_out_text_with_glyphs(&text, &properties, options.style.as_ref(), glyphs, |laid_out| {
+        Ok(render_laid_out_to_eps(laid_out, options))
+    })
+}
+
+pub fn export_model_to_eps(
+    text: &HieroglyphicText,
+    options: &EpsExportOptions,
+) -> Result<String, String> {
+    export_model_to_eps_with_glyphs(text, options, None)
+}
+
+pub fn export_model_to_eps_with_glyphs(
+    text: &HieroglyphicText,
+    options: &EpsExportOptions,
+    glyphs: Option<&dyn GlyphProvider>,
+) -> Result<String, String> {
+    with_laid_out_text_with_glyphs(
+        text,
+        &text.metadata.header_properties,
+        options.style.as_ref(),
+        glyphs,
+        |laid_out| Ok(render_laid_out_to_eps(laid_out, options)),
+    )
+}
+
 pub fn export_to_rtf(mdc: &str, options: &RtfExportOptions) -> Result<String, String> {
     export_to_rtf_with_glyphs(mdc, options, None)
 }
@@ -461,6 +526,9 @@ pub fn export_mdc_with_glyphs(
         }
         ExportFormat::Png => export_to_png_with_glyphs(mdc, &options.png, glyphs),
         ExportFormat::Pdf => export_to_pdf_with_glyphs(mdc, &options.pdf, glyphs),
+        ExportFormat::Eps => {
+            export_to_eps_with_glyphs(mdc, &options.eps, glyphs).map(|s| s.into_bytes())
+        }
         ExportFormat::Rtf => {
             export_to_rtf_with_glyphs(mdc, &options.rtf, glyphs).map(|s| s.into_bytes())
         }
@@ -2051,6 +2119,142 @@ fn render_laid_out_to_pdf(
     )
 }
 
+fn render_laid_out_to_eps(laid_out: &LaidOutText<'_>, options: &EpsExportOptions) -> String {
+    let scene = SceneCollector::collect(laid_out);
+    let scale = match options.cadrat_height {
+        Some(h) if laid_out.style.geometry.standard_sign_height > 0.0 => {
+            h / laid_out.style.geometry.standard_sign_height
+        }
+        _ => options.scale,
+    }
+    .max(0.05);
+
+    let pad = (options.padding - 1.0).max(0.0) * scale;
+    let page_w = (scene.width * scale + pad * 2.0).max(1.0);
+    let page_h = (scene.height * scale + pad * 2.0).max(1.0);
+    let bbox_w = page_w.ceil() as i64;
+    let bbox_h = page_h.ceil() as i64;
+
+    let mut eps = String::new();
+    eps.push_str("%!PS-Adobe-3.0 EPSF-3.0\n");
+    eps.push_str("%%Creator: jsesh-rust\n");
+    if let Some(title) = options.title.as_deref().filter(|t| !t.is_empty()) {
+        let safe_title = title.replace(['\r', '\n'], " ");
+        eps.push_str(&format!("%%Title: {safe_title}\n"));
+    }
+    eps.push_str(&format!("%%BoundingBox: 0 0 {bbox_w} {bbox_h}\n"));
+    eps.push_str(&format!(
+        "%%HiResBoundingBox: 0 0 {} {}\n",
+        pdf_num(page_w),
+        pdf_num(page_h)
+    ));
+    eps.push_str("%%LanguageLevel: 2\n%%Pages: 1\n%%EndComments\n");
+    eps.push_str("gsave\n/m {moveto} bind def\n/l {lineto} bind def\n/c {curveto} bind def\n/h {closepath} bind def\n");
+
+    if options.background {
+        let bg = Rgba::parse(&laid_out.style.painting.background_color);
+        if bg.a > 0 {
+            eps.push_str(&format!(
+                "{} {} {} setrgbcolor 0 0 {} {} rectfill\n",
+                pdf_num(bg.r as f64 / 255.0),
+                pdf_num(bg.g as f64 / 255.0),
+                pdf_num(bg.b as f64 / 255.0),
+                pdf_num(page_w),
+                pdf_num(page_h)
+            ));
+        }
+    }
+
+    let to_eps_xy = |x: f64, y: f64| -> (f64, f64) {
+        let px = pad + x * scale;
+        let py = page_h - (pad + y * scale);
+        (px, py)
+    };
+
+    for cmd in &scene.commands {
+        match cmd {
+            DrawCmd::FillPath {
+                segments,
+                color,
+                even_odd,
+            } => {
+                if color.a == 0 || segments.is_empty() {
+                    continue;
+                }
+                eps.push_str(&format!(
+                    "newpath\n{} {} {} setrgbcolor\n",
+                    pdf_num(color.r as f64 / 255.0),
+                    pdf_num(color.g as f64 / 255.0),
+                    pdf_num(color.b as f64 / 255.0)
+                ));
+                write_pdf_path(&mut eps, segments, &to_eps_xy);
+                eps.push_str(if *even_odd { "eofill\n" } else { "fill\n" });
+            }
+            DrawCmd::StrokePath {
+                segments,
+                color,
+                width,
+                cap_square,
+                dashed,
+            } => {
+                if color.a == 0 || segments.is_empty() {
+                    continue;
+                }
+                eps.push_str(&format!(
+                    "gsave\n{} {} {} setrgbcolor {} setlinewidth {} setlinecap 0 setlinejoin\n",
+                    pdf_num(color.r as f64 / 255.0),
+                    pdf_num(color.g as f64 / 255.0),
+                    pdf_num(color.b as f64 / 255.0),
+                    pdf_num((*width * scale).max(0.1)),
+                    if *cap_square { 2 } else { 0 }
+                ));
+                if let Some((on, off)) = dashed {
+                    eps.push_str(&format!(
+                        "[{} {}] 0 setdash\n",
+                        pdf_num(on * scale),
+                        pdf_num(off * scale)
+                    ));
+                }
+                eps.push_str("newpath\n");
+                write_pdf_path(&mut eps, segments, &to_eps_xy);
+                eps.push_str("stroke\ngrestore\n");
+            }
+            DrawCmd::Text {
+                text,
+                x,
+                y,
+                size,
+                bold,
+                italic,
+                color,
+            } => {
+                if color.a == 0 || text.trim().is_empty() {
+                    continue;
+                }
+                let (px, py) = to_eps_xy(*x, *y);
+                let font_name = match (*bold, *italic) {
+                    (true, _) => "/Times-Bold",
+                    (false, true) => "/Times-Italic",
+                    _ => "/Times-Roman",
+                };
+                eps.push_str(&format!(
+                    "gsave\n{} {} {} setrgbcolor\n{font_name} findfont {} scalefont setfont\n{} {} m ({}) show\ngrestore\n",
+                    pdf_num(color.r as f64 / 255.0),
+                    pdf_num(color.g as f64 / 255.0),
+                    pdf_num(color.b as f64 / 255.0),
+                    pdf_num((*size * scale).max(1.0)),
+                    pdf_num(px),
+                    pdf_num(py),
+                    pdf_escape_text(text)
+                ));
+            }
+        }
+    }
+
+    eps.push_str("grestore\n%%Trailer\n%%EOF\n");
+    eps
+}
+
 fn build_pdf_page_stream(
     scene: &Scene,
     page_w: f64,
@@ -2725,5 +2929,31 @@ fn glyph_5x7(c: u8) -> [u8; 7] {
         b'!' => [0x04, 0x04, 0x04, 0x04, 0x04, 0x00, 0x04],
         b'/' => [0x01, 0x02, 0x02, 0x04, 0x08, 0x08, 0x10],
         _ => [0x1F, 0x11, 0x11, 0x11, 0x11, 0x11, 0x1F],
+    }
+}
+
+#[cfg(test)]
+mod eps_tests {
+    use super::*;
+
+    #[test]
+    fn exports_valid_eps_vector_output() {
+        let eps = export_to_eps(
+            "A1-G17",
+            &EpsExportOptions {
+                title: Some("Test EPS".to_string()),
+                background: true,
+                ..EpsExportOptions::default()
+            },
+        )
+        .unwrap();
+        assert!(eps.starts_with("%!PS-Adobe-3.0 EPSF-3.0"));
+        assert!(eps.contains("%%Title: Test EPS"));
+        assert!(eps.contains("%%BoundingBox: 0 0 "));
+        assert!(eps.contains("rectfill"));
+        assert!(eps.contains("fill") || eps.contains("eofill"));
+        assert!(eps.ends_with("%%EOF\n"));
+        let bytes = export_mdc("A1", ExportFormat::Eps, &ExportOptions::default()).unwrap();
+        assert!(bytes.starts_with(b"%!PS-Adobe-3.0 EPSF-3.0"));
     }
 }

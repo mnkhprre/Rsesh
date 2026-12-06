@@ -293,6 +293,30 @@ fn load_glyph_shape_from_dir(dir: &Path, code: &str) -> ModelResult<GlyphShape> 
     Ok(shape)
 }
 
+fn load_user_glyph_entry(user_root: &Path, code: &str) -> Option<(GlyphShape, Option<(f64, f64)>)> {
+    for dir in [user_root.join("glyphs"), user_root.to_path_buf()] {
+        if let Ok(shape) = load_glyph_shape_from_dir(&dir, code) {
+            let bounds = crate::render::path::path_bounds(&crate::render::path::parse_path(&shape.d));
+            let size = (!bounds.is_empty()).then_some((bounds.width, bounds.height));
+            return Some((shape, size));
+        }
+        let mut svg_candidates = Vec::new();
+        if crate::sign_import::is_valid_glyph_code(code) {
+            svg_candidates.push(dir.join(format!("{code}.svg")));
+        }
+        let hashed = file_name_for_code(code);
+        svg_candidates.push(dir.join(format!("{hashed}.svg")));
+        for svg_path in svg_candidates {
+            if let Ok(bytes) = std::fs::read(&svg_path) {
+                if let Ok((shape, w, h)) = crate::sign_import::svg_bytes_to_shape_and_size(&bytes) {
+                    return Some((shape, Some((w, h))));
+                }
+            }
+        }
+    }
+    None
+}
+
 /// Load a single glyph shape JSON (`glyphs/<file>.json`).
 pub fn load_glyph_shape(glyphs_dir: &str, code: &str) -> ModelResult<GlyphShape> {
     load_glyph_shape_from_dir(Path::new(glyphs_dir), code)
@@ -340,6 +364,8 @@ pub struct FileGlyphProvider {
     ligatures: HashMap<Vec<String>, Vec<ExplicitPosition>>,
     /// Lazy shape cache keyed by canonical code.
     cache: std::sync::Mutex<HashMap<String, GlyphShape>>,
+    /// Cached user-dir glyph dimensions keyed by canonical code.
+    user_sizes: std::sync::Mutex<HashMap<String, Option<(f64, f64)>>>,
 }
 
 impl FileGlyphProvider {
@@ -358,6 +384,7 @@ impl FileGlyphProvider {
             embedded: None,
             ligatures,
             cache: std::sync::Mutex::new(HashMap::new()),
+            user_sizes: std::sync::Mutex::new(HashMap::new()),
         })
     }
 
@@ -383,6 +410,9 @@ impl FileGlyphProvider {
     pub fn clear_cache(&self) {
         if let Ok(mut cache) = self.cache.lock() {
             cache.clear();
+        }
+        if let Ok(mut sizes) = self.user_sizes.lock() {
+            sizes.clear();
         }
     }
 
@@ -433,13 +463,14 @@ impl GlyphProvider for FileGlyphProvider {
             }
             return Ok(shape);
         }
-        // 3. user font directory first (`<user_dir>/glyphs/*.json`, then `<user_dir>/*.json`)
+        // 3. user font directory first (`<user_dir>/glyphs/*.json|.svg`, then `<user_dir>/*.json|.svg`)
         let mut result: Option<GlyphShape> = None;
         if let Some(user_dir) = &self.user_glyphs_dir {
             let user_root = Path::new(user_dir);
-            if let Ok(shape) = load_glyph_shape_from_dir(&user_root.join("glyphs"), &canonical) {
-                result = Some(shape);
-            } else if let Ok(shape) = load_glyph_shape_from_dir(user_root, &canonical) {
+            if let Some((shape, size)) = load_user_glyph_entry(user_root, &canonical) {
+                if let Ok(mut sizes) = self.user_sizes.lock() {
+                    sizes.insert(canonical.clone(), size);
+                }
                 result = Some(shape);
             }
         }
@@ -456,6 +487,27 @@ impl GlyphProvider for FileGlyphProvider {
 
     fn codes(&self) -> Vec<String> {
         let mut codes = self.index.codes();
+        if let Some(user_dir) = &self.user_glyphs_dir {
+            let user_root = Path::new(user_dir);
+            for dir in [user_root.join("glyphs"), user_root.to_path_buf()] {
+                if let Ok(entries) = std::fs::read_dir(dir) {
+                    for entry in entries.flatten() {
+                        let path = entry.path();
+                        if path
+                            .extension()
+                            .and_then(|e| e.to_str())
+                            .is_some_and(|e| e.eq_ignore_ascii_case("svg"))
+                        {
+                            if let Some(stem) = path.file_stem().and_then(|s| s.to_str()) {
+                                if !codes.iter().any(|c| c == stem) {
+                                    codes.push(stem.to_string());
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
         if let Some(embedded) = &self.embedded {
             for sign in &embedded.signs {
                 if !self.index.glyphs.contains_key(&sign.code) {
@@ -471,6 +523,29 @@ impl GlyphProvider for FileGlyphProvider {
         if let Some(sign) = self.find_embedded(&canonical) {
             let rendering = crate::embedded_signs::embedded_sign_rendering(sign)?;
             return Some((rendering.w, rendering.h));
+        }
+        if let Some(user_dir) = &self.user_glyphs_dir {
+            if let Ok(sizes) = self.user_sizes.lock() {
+                if let Some(cached) = sizes.get(&canonical) {
+                    if cached.is_some() {
+                        return *cached;
+                    }
+                    return self.index.size_f64(&canonical);
+                }
+            }
+            if let Some((shape, size)) = load_user_glyph_entry(Path::new(user_dir), &canonical) {
+                if let Ok(mut cache) = self.cache.lock() {
+                    cache.insert(canonical.clone(), shape);
+                }
+                if let Ok(mut sizes) = self.user_sizes.lock() {
+                    sizes.insert(canonical.clone(), size);
+                }
+                if size.is_some() {
+                    return size;
+                }
+            } else if let Ok(mut sizes) = self.user_sizes.lock() {
+                sizes.insert(canonical.clone(), None);
+            }
         }
         self.index.size_f64(&canonical)
     }
@@ -502,4 +577,46 @@ pub fn load_glyph_index(path: &str) -> ModelResult<GlyphIndex> {
     let index: GlyphIndex = serde_json::from_str(&data)
         .map_err(|e| ModelError::ParserError(format!("parse glyph-index: {e}")))?;
     Ok(index)
+}
+
+#[cfg(test)]
+mod user_svg_tests {
+    use super::*;
+
+    #[test]
+    fn loads_custom_svg_from_user_glyph_directory() {
+        let root = std::env::temp_dir().join(format!("jsesh_user_svg_{}", std::process::id()));
+        let user_dir = root.join("user");
+        let built_in_dir = root.join("builtin");
+        let _ = std::fs::remove_dir_all(&root);
+        std::fs::create_dir_all(&user_dir).unwrap();
+        std::fs::create_dir_all(built_in_dir.join("glyphs")).unwrap();
+        std::fs::write(
+            built_in_dir.join("glyph-index.json"),
+            r#"{"glyphs":{"A1":{"w":15.0,"h":18.0}},"phonetic":{},"ligatures":{}}"#,
+        )
+        .unwrap();
+        std::fs::write(
+            built_in_dir.join("glyphs").join("_a1.json"),
+            r#"{"d":"M0 0L15 0L15 18L0 18Z"}"#,
+        )
+        .unwrap();
+        std::fs::write(
+            user_dir.join("Z99.svg"),
+            r#"<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 9 18"><path d="M0 0 H9 V18 H0 Z"/></svg>"#,
+        )
+        .unwrap();
+
+        let provider = FileGlyphProvider::new(built_in_dir.to_str().unwrap())
+            .unwrap()
+            .with_user_font_directory(user_dir.to_str().unwrap());
+        let shape = provider.shape("Z99").unwrap();
+        assert!(!shape.d.is_empty());
+        let sz = provider.size_f64("Z99").unwrap();
+        assert!((sz.0 - 9.0).abs() < 1e-3);
+        assert!((sz.1 - 18.0).abs() < 1e-3);
+        assert!(provider.codes().iter().any(|c| c == "Z99"));
+
+        let _ = std::fs::remove_dir_all(&root);
+    }
 }

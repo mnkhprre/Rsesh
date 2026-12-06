@@ -49,9 +49,7 @@ impl Glossary {
         }
         self.entries.push(entry);
         self.entries.sort_by(|left, right| {
-            left.key
-                .to_ascii_lowercase()
-                .cmp(&right.key.to_ascii_lowercase())
+            crate::render::text::compare_transliterations(&left.key, &right.key)
         });
         Ok(true)
     }

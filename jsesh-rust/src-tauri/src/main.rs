@@ -104,6 +104,10 @@ impl GlyphProviderCache {
         self.providers.insert(key, Arc::clone(&arc));
         Ok(arc)
     }
+
+    fn invalidate_all(&mut self) {
+        self.providers.clear();
+    }
 }
 
 /// JSON payload for `SignInfo` sent over Tauri IPC (`code` serialized as a string).
@@ -679,11 +683,13 @@ fn export_document_file_helper(
         options.svg.scale = Some(s);
         options.png.scale = s;
         options.pdf.scale = s;
+        options.eps.scale = s;
     }
     if let Some(h) = cadrat_height {
         options.svg.cadrat_height = Some(h);
         options.png.cadrat_height = Some(h);
         options.pdf.cadrat_height = Some(h);
+        options.eps.cadrat_height = Some(h);
         options.rtf.cadrat_height = h;
     }
     if let Some(p) = paginated {
@@ -692,6 +698,7 @@ fn export_document_file_helper(
     if let Some(value) = background {
         options.svg.background = value;
         options.pdf.background = value;
+        options.eps.background = value;
     }
     if let Some(value) = transparent {
         options.png.background = if value { None } else { Some("#ffffff".to_string()) };
@@ -747,6 +754,99 @@ fn export_document_file(
         rtf_mode,
         background,
         transparent,
+    )
+}
+
+fn next_quick_pdf_filename(folder: &Path) -> Result<PathBuf, String> {
+    std::fs::create_dir_all(folder)
+        .map_err(|e| format!("Unable to create Quick PDF folder: {e}"))?;
+    let mut max_id = 0u64;
+    if let Ok(entries) = std::fs::read_dir(folder) {
+        for entry in entries.flatten() {
+            let name = entry.file_name();
+            let Some(name_str) = name.to_str() else {
+                continue;
+            };
+            let lower = name_str.to_ascii_lowercase();
+            if let Some(num_part) = lower
+                .strip_prefix("jsesh")
+                .and_then(|s| s.strip_suffix(".pdf"))
+            {
+                if !num_part.is_empty() && num_part.bytes().all(|b| b.is_ascii_digit()) {
+                    if let Ok(n) = num_part.parse::<u64>() {
+                        max_id = max_id.max(n);
+                    }
+                }
+            }
+        }
+    }
+    let next = max_id + 1;
+    Ok(folder.join(format!("jsesh{next:06}.pdf")))
+}
+
+fn quick_pdf_export_helper(
+    glyphs: &dyn GlyphProvider,
+    folder: &Path,
+    mdc: &str,
+    cadrat_height: Option<f64>,
+) -> Result<String, String> {
+    let target = next_quick_pdf_filename(folder)?;
+    let mut options = jsesh_rust::ExportOptions::default();
+    options.pdf.paginated = false;
+    options.pdf.cadrat_height = Some(cadrat_height.unwrap_or(18.0));
+    options.pdf.background = false;
+    jsesh_rust::export_to_file_with_glyphs(
+        mdc,
+        &target,
+        Some(jsesh_rust::ExportFormat::Pdf),
+        &options,
+        Some(glyphs),
+    )?;
+    Ok(target.to_string_lossy().to_string())
+}
+
+#[tauri::command]
+#[allow(clippy::too_many_arguments)]
+fn quick_pdf_export_command(
+    app: tauri::AppHandle,
+    window: tauri::Window,
+    state: tauri::State<GlyphProviderState>,
+    editor_mgr: tauri::State<EditorManagerState>,
+    folder: String,
+    mdc: String,
+    selection_mdc: Option<String>,
+    cadrat_height: Option<f64>,
+    user_dir: Option<String>,
+) -> Result<String, String> {
+    let trimmed_folder = folder.trim();
+    if trimmed_folder.is_empty() {
+        return Err("Quick PDF export folder is not configured".to_string());
+    }
+    let data_path = default_glyph_data_dir(Some(&app));
+    let user_path = resolve_user_glyph_dir(user_dir, &editor_mgr, window.label());
+    let provider = {
+        let mut guard = state
+            .0
+            .lock()
+            .map_err(|e| format!("Glyph provider lock error: {e}"))?;
+        guard.get_or_load(data_path, user_path)?
+    };
+    let effective_mdc = match selection_mdc.as_deref().map(str::trim).filter(|s| !s.is_empty()) {
+        Some(sel) => {
+            let (props, _) = jsesh_rust::parse_jsesh_header(&mdc);
+            if props.is_empty() {
+                sel.to_string()
+            } else {
+                format!("{}{}", jsesh_rust::write_jsesh_header(&props), sel)
+            }
+        }
+        None => mdc,
+    };
+    quick_pdf_export_helper(
+        &*provider,
+        Path::new(trimmed_folder),
+        &effective_mdc,
+        cadrat_height,
     )
 }
 
@@ -1049,16 +1149,141 @@ fn list_embedded_signs_command(
     Ok(jsesh_rust::embedded_signs::embedded_signs_from_map(&props))
 }
 
-#[tauri::command]
-fn remove_embedded_sign_command(mdc: String, code: String) -> Result<String, String> {
-    let (existing, body) = jsesh_rust::parse_jsesh_header(&mdc);
+#[derive(Debug, Clone, serde::Serialize)]
+struct AddedEmbeddedSignPayload {
+    raw_text: String,
+    sign: jsesh_rust::embedded_signs::EmbeddedSign,
+}
+
+fn rewrite_document_embedded_signs(
+    mdc: &str,
+    embedded: &jsesh_rust::embedded_signs::EmbeddedSigns,
+) -> String {
+    let (existing, body) = jsesh_rust::parse_jsesh_header(mdc);
     let prefs = jsesh_rust::document_preferences::document_preferences_from_map(&existing);
-    let mut embedded = jsesh_rust::embedded_signs::embedded_signs_from_map(&existing);
-    embedded.signs.retain(|s| s.code != code);
-    let mut merged = jsesh_rust::embedded_signs::embedded_signs_to_map(&embedded);
+    let mut merged = jsesh_rust::embedded_signs::embedded_signs_to_map(embedded);
     merged.extend(jsesh_rust::document_preferences::document_preferences_to_map(&prefs));
     let header = jsesh_rust::write_jsesh_header(&merged);
-    Ok(format!("{header}{body}"))
+    format!("{header}{body}")
+}
+
+fn add_embedded_sign_from_svg_bytes_helper(
+    mdc: &str,
+    svg_bytes: &[u8],
+    variant_of: Option<&str>,
+    description: &str,
+) -> Result<AddedEmbeddedSignPayload, String> {
+    let (existing, _) = jsesh_rust::parse_jsesh_header(mdc);
+    let mut embedded = jsesh_rust::embedded_signs::embedded_signs_from_map(&existing);
+    let sign = embedded.add_sign_from_svg(svg_bytes, variant_of, description)?;
+    let raw_text = rewrite_document_embedded_signs(mdc, &embedded);
+    Ok(AddedEmbeddedSignPayload { raw_text, sign })
+}
+
+#[tauri::command]
+fn add_embedded_sign_from_svg_command(
+    mdc: String,
+    svg_path: String,
+    variant_of: Option<String>,
+    description: String,
+) -> Result<AddedEmbeddedSignPayload, String> {
+    let bytes = std::fs::read(&svg_path)
+        .map_err(|e| format!("Failed to read SVG file '{svg_path}': {e}"))?;
+    add_embedded_sign_from_svg_bytes_helper(&mdc, &bytes, variant_of.as_deref(), &description)
+}
+
+#[tauri::command]
+fn add_embedded_sign_svg_content_command(
+    mdc: String,
+    svg_content: String,
+    variant_of: Option<String>,
+    description: String,
+) -> Result<AddedEmbeddedSignPayload, String> {
+    add_embedded_sign_from_svg_bytes_helper(
+        &mdc,
+        svg_content.as_bytes(),
+        variant_of.as_deref(),
+        &description,
+    )
+}
+
+#[tauri::command]
+fn update_embedded_sign_command(
+    mdc: String,
+    code: String,
+    variant_of: Option<String>,
+    description: String,
+) -> Result<String, String> {
+    let (existing, _) = jsesh_rust::parse_jsesh_header(&mdc);
+    let mut embedded = jsesh_rust::embedded_signs::embedded_signs_from_map(&existing);
+    embedded.update_sign(&code, variant_of.as_deref(), &description)?;
+    Ok(rewrite_document_embedded_signs(&mdc, &embedded))
+}
+
+#[tauri::command]
+fn count_embedded_sign_uses_command(mdc: String, code: String) -> Result<usize, String> {
+    let text = jsesh_rust::parse_mdc_structural(&mdc).map_err(|e| format!("{e:?}"))?;
+    Ok(jsesh_rust::embedded_signs::count_embedded_sign_uses(&text, &code))
+}
+
+#[tauri::command]
+fn export_all_embedded_signs_command(mdc: String, folder: String) -> Result<usize, String> {
+    let target_dir = Path::new(folder.trim());
+    if folder.trim().is_empty() {
+        return Err("Export folder path is empty".to_string());
+    }
+    std::fs::create_dir_all(target_dir)
+        .map_err(|e| format!("Unable to create export directory: {e}"))?;
+    let (existing, _) = jsesh_rust::parse_jsesh_header(&mdc);
+    let embedded = jsesh_rust::embedded_signs::embedded_signs_from_map(&existing);
+    let mut count = 0usize;
+    for sign in &embedded.signs {
+        let mut svg_bytes = jsesh_rust::embedded_signs::embedded_sign_svg(sign);
+        if svg_bytes.is_empty() {
+            if let Some(r) = jsesh_rust::embedded_signs::embedded_sign_rendering(sign) {
+                svg_bytes = jsesh_rust::build_normalized_svg(r.w, r.h, &r.d, false).into_bytes();
+            }
+        }
+        if !svg_bytes.is_empty() {
+            std::fs::write(target_dir.join(format!("{}.svg", sign.code)), svg_bytes)
+                .map_err(|e| format!("Unable to write {}.svg: {e}", sign.code))?;
+            count += 1;
+        }
+    }
+    Ok(count)
+}
+
+#[tauri::command]
+fn remove_embedded_sign_command(mdc: String, code: String) -> Result<String, String> {
+    let (existing, _) = jsesh_rust::parse_jsesh_header(&mdc);
+    let mut embedded = jsesh_rust::embedded_signs::embedded_signs_from_map(&existing);
+    embedded.remove_sign(&code);
+    Ok(rewrite_document_embedded_signs(&mdc, &embedded))
+}
+
+#[tauri::command]
+fn inspect_import_signs_command(
+    path: String,
+) -> Result<Vec<jsesh_rust::ImportedSignCandidate>, String> {
+    jsesh_rust::inspect_sign_file(Path::new(path.trim()))
+}
+
+#[tauri::command]
+fn save_imported_sign_to_folder_command(
+    glyphs_state: tauri::State<GlyphProviderState>,
+    user_dir: String,
+    code: String,
+    svg: String,
+) -> Result<String, String> {
+    let trimmed = user_dir.trim();
+    if trimmed.is_empty() {
+        return Err("Custom glyph directory is not configured".to_string());
+    }
+    let saved = jsesh_rust::save_user_glyph_svg(Path::new(trimmed), code.trim(), &svg)?;
+    if let Ok(mut guard) = glyphs_state.0.lock() {
+        guard.invalidate_all();
+    }
+    Ok(saved.to_string_lossy().to_string())
 }
 
 fn corpus_root_dir(app: Option<&tauri::AppHandle>) -> Option<PathBuf> {
@@ -2096,6 +2321,47 @@ fn editor_get_target_group_mdc(
 }
 
 #[tauri::command]
+fn parse_group_for_visual_editor_command(
+    app: tauri::AppHandle,
+    window: tauri::Window,
+    glyphs_state: tauri::State<GlyphProviderState>,
+    editor_mgr: tauri::State<EditorManagerState>,
+    mdc: String,
+) -> Result<Vec<jsesh_rust::editor::GroupEditorSign>, String> {
+    let data_dir = default_glyph_data_dir(Some(&app));
+    let (user_dir, header_props) = {
+        let guard = editor_mgr
+            .0
+            .lock()
+            .map_err(|e| format!("Editor lock error: {e}"))?;
+        let win = guard.get(window.label());
+        (
+            win.and_then(|w| w.user_glyph_dir.clone()),
+            win.map(|w| w.header_properties.clone()).unwrap_or_default(),
+        )
+    };
+    let provider = {
+        let mut guard = glyphs_state
+            .0
+            .lock()
+            .map_err(|e| format!("Glyph provider lock error: {e}"))?;
+        guard.get_or_load(data_dir, user_dir)?
+    };
+    let embedded = jsesh_rust::embedded_signs::embedded_signs_from_map(&header_props);
+    let embedded_opt = (!embedded.signs.is_empty()).then_some(&embedded);
+    let overlay =
+        jsesh_rust::render::glyph_drawer::EmbeddedGlyphOverlay::new(&*provider, embedded_opt);
+    jsesh_rust::editor::parse_group_for_visual_editor(&mdc, &overlay)
+}
+
+#[tauri::command]
+fn serialize_group_from_visual_editor_command(
+    signs: Vec<jsesh_rust::editor::GroupEditorSign>,
+) -> String {
+    jsesh_rust::editor::serialize_group_from_visual_editor(&signs)
+}
+
+#[tauri::command]
 #[allow(clippy::too_many_arguments)]
 fn editor_find_in_document(
     app: tauri::AppHandle,
@@ -2287,6 +2553,7 @@ fn main() {
             export_to_unicode,
             export_to_png_base64,
             export_document_file,
+            quick_pdf_export_command,
             open_new_window,
             read_gly_file_content,
             import_document_file_command,
@@ -2294,7 +2561,14 @@ fn main() {
             parse_document_settings_command,
             apply_document_settings_command,
             list_embedded_signs_command,
+            add_embedded_sign_from_svg_command,
+            add_embedded_sign_svg_content_command,
+            update_embedded_sign_command,
+            count_embedded_sign_uses_command,
+            export_all_embedded_signs_command,
             remove_embedded_sign_command,
+            inspect_import_signs_command,
+            save_imported_sign_to_folder_command,
             list_corpus_files_command,
             list_templates_command,
             search_mdc_in_folder_command,
@@ -2308,6 +2582,8 @@ fn main() {
             editor_mutate,
             editor_get_selected_mdc,
             editor_get_target_group_mdc,
+            parse_group_for_visual_editor_command,
+            serialize_group_from_visual_editor_command,
             editor_find_in_document,
             editor_reset_find,
             get_startup_file_command,
@@ -2827,6 +3103,78 @@ mod tests {
                 .expect("import rtf");
         assert_eq!(rtf_payload.format, "rtf");
         assert_eq!(rtf_payload.raw_text, "A1-N35-!\n");
+
+        let _ = std::fs::remove_dir_all(&temp_dir);
+    }
+
+    #[test]
+    fn quick_pdf_eps_and_embedded_sign_helpers_work_end_to_end() {
+        let cache = Mutex::new(GlyphProviderCache::default());
+        let data_dir = default_glyph_data_dir(None);
+        let provider = {
+            let mut guard = cache.lock().unwrap();
+            guard.get_or_load(data_dir, None).expect("load provider")
+        };
+
+        let temp_dir =
+            std::env::temp_dir().join(format!("jsesh-quickpdf-eps-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&temp_dir);
+        std::fs::create_dir_all(&temp_dir).expect("mkdir");
+
+        // EPS export
+        let eps_path = temp_dir.join("out.eps");
+        export_document_file_helper(
+            &*provider,
+            "A1-G17",
+            &eps_path,
+            Some("eps".to_string()),
+            Some(1.5),
+            None,
+            None,
+            None,
+            Some(true),
+            None,
+        )
+        .expect("export eps");
+        let eps_content = std::fs::read_to_string(&eps_path).expect("read eps");
+        assert!(eps_content.starts_with("%!PS-Adobe-3.0 EPSF-3.0"));
+
+        // Quick PDF sequential naming
+        let q1 = quick_pdf_export_helper(&*provider, &temp_dir, "A1", Some(18.0)).expect("q1");
+        let q2 = quick_pdf_export_helper(&*provider, &temp_dir, "G17", Some(18.0)).expect("q2");
+        assert!(q1.ends_with("jsesh000001.pdf"));
+        assert!(q2.ends_with("jsesh000002.pdf"));
+        assert!(Path::new(&q1).exists());
+        assert!(Path::new(&q2).exists());
+
+        // Embedded signs add/update/count/export-all
+        let svg = r#"<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 12 18"><rect x="0" y="0" width="12" height="18"/></svg>"#;
+        let added = add_embedded_sign_from_svg_bytes_helper(
+            "++JSesh_Info 2.0 +s\nsign1-A1-sign1\n",
+            svg.as_bytes(),
+            Some("A1"),
+            "Test sign",
+        )
+        .expect("add embedded");
+        assert_eq!(added.sign.code, "sign1");
+        let updated = update_embedded_sign_command(
+            added.raw_text,
+            "sign1".to_string(),
+            Some("A2".to_string()),
+            "Edited desc".to_string(),
+        )
+        .expect("update embedded");
+        let count = count_embedded_sign_uses_command(updated.clone(), "sign1".to_string())
+            .expect("count uses");
+        assert_eq!(count, 2);
+        let export_dir = temp_dir.join("embedded_out");
+        let exported = export_all_embedded_signs_command(
+            updated,
+            export_dir.to_string_lossy().to_string(),
+        )
+        .expect("export all");
+        assert_eq!(exported, 1);
+        assert!(export_dir.join("sign1.svg").exists());
 
         let _ = std::fs::remove_dir_all(&temp_dir);
     }

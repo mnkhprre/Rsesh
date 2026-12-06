@@ -165,3 +165,177 @@ pub fn embedded_sign_rendering(sign: &EmbeddedSign) -> Option<EmbeddedSignRender
     let json = crate::base64::decode_to_string(&sign.rendering)?;
     serde_json::from_str(&json).ok()
 }
+
+pub fn is_valid_variant_of(code: &str) -> bool {
+    let trimmed = code.trim();
+    if trimmed.is_empty() {
+        return true;
+    }
+    trimmed
+        .chars()
+        .all(|c| c.is_ascii_alphanumeric() || c == '-' || c == '_')
+}
+
+impl EmbeddedSigns {
+    pub fn add_sign_from_svg(
+        &mut self,
+        svg_bytes: &[u8],
+        variant_of: Option<&str>,
+        description: &str,
+    ) -> Result<EmbeddedSign, String> {
+        let cleaned_variant = variant_of
+            .map(str::trim)
+            .filter(|s| !s.is_empty())
+            .map(str::to_string);
+        if let Some(ref v) = cleaned_variant {
+            if !is_valid_variant_of(v) {
+                return Err(format!("Invalid base Gardiner code: '{v}'"));
+            }
+        }
+        let (shape, w, h) = crate::sign_import::svg_bytes_to_shape_and_size(svg_bytes)?;
+        let code = next_embedded_sign_code(self);
+        self.max_id += 1;
+        let rendering = EmbeddedSignRendering {
+            w,
+            h,
+            d: shape.d,
+            zones: Vec::new(),
+        };
+        let rendering_json = serde_json::to_string(&rendering)
+            .map_err(|e| format!("Failed to encode embedded sign rendering: {e}"))?;
+        let sign = EmbeddedSign {
+            code,
+            variant_of: cleaned_variant,
+            description: description.trim().to_string(),
+            svg: crate::base64::encode(svg_bytes),
+            rendering: crate::base64::encode(rendering_json.as_bytes()),
+        };
+        self.signs.push(sign.clone());
+        Ok(sign)
+    }
+
+    pub fn update_sign(
+        &mut self,
+        code: &str,
+        variant_of: Option<&str>,
+        description: &str,
+    ) -> Result<(), String> {
+        let cleaned_variant = variant_of
+            .map(str::trim)
+            .filter(|s| !s.is_empty())
+            .map(str::to_string);
+        if let Some(ref v) = cleaned_variant {
+            if !is_valid_variant_of(v) {
+                return Err(format!("Invalid base Gardiner code: '{v}'"));
+            }
+        }
+        let Some(sign) = self.signs.iter_mut().find(|s| s.code == code) else {
+            return Err(format!("Embedded sign '{code}' not found"));
+        };
+        sign.variant_of = cleaned_variant;
+        sign.description = description.trim().to_string();
+        Ok(())
+    }
+
+    pub fn remove_sign(&mut self, code: &str) -> bool {
+        let before = self.signs.len();
+        self.signs.retain(|s| s.code != code);
+        self.signs.len() != before
+    }
+}
+
+pub fn count_embedded_sign_uses(text: &crate::model::HieroglyphicText, code: &str) -> usize {
+    fn count_in_items(items: &[crate::model::TopItem], target: &str) -> usize {
+        let mut total = 0usize;
+        for item in items {
+            total += count_in_item(item, target);
+        }
+        total
+    }
+
+    fn count_in_item(item: &crate::model::TopItem, target: &str) -> usize {
+        use crate::model::TopItem;
+        match item {
+            TopItem::Hieroglyph(h) => usize::from(h.sign_code.code == target),
+            TopItem::Cadrat(c) => {
+                if !c.h_boxes.is_empty() {
+                    c.h_boxes
+                        .iter()
+                        .map(|b| count_in_items(&b.elements, target))
+                        .sum()
+                } else {
+                    count_in_items(&c.children, target)
+                }
+            }
+            TopItem::Cartouche(c) => count_in_items(&c.text.top_items, target),
+            TopItem::Zone(z) => count_in_items(&z.content.items, target),
+            TopItem::ComplexLigature(l) => {
+                usize::from(l.hieroglyph.sign_code.code == target)
+                    + l.before_group
+                        .as_deref()
+                        .map_or(0, |b| count_in_item(b, target))
+                    + l.after_group
+                        .as_deref()
+                        .map_or(0, |a| count_in_item(a, target))
+            }
+            TopItem::SubCadrat(s) => count_in_items(&s.content, target),
+            TopItem::Ligature(l) => l
+                .hieroglyphs
+                .iter()
+                .filter(|h| h.sign_code.code == target)
+                .count(),
+            TopItem::AbsoluteGroup(g) => g
+                .hieroglyphs
+                .iter()
+                .filter(|h| h.sign_code.code == target)
+                .count(),
+            TopItem::Overwrite(o) => {
+                usize::from(o.first.sign_code.code == target)
+                    + usize::from(o.second.sign_code.code == target)
+            }
+            TopItem::Insert(i) => {
+                count_in_items(&i.first_items, target) + count_in_items(&i.second_items, target)
+            }
+            TopItem::Stack(s) => {
+                count_in_items(&s.first_items, target) + count_in_items(&s.second_items, target)
+            }
+            TopItem::Philology(p) => count_in_items(&p.content, target),
+            _ => 0,
+        }
+    }
+
+    count_in_items(&text.top_items, code)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::mdcreader::parse_mdc_structural;
+
+    #[test]
+    fn adds_updates_counts_and_removes_embedded_signs() {
+        let mut signs = EmbeddedSigns::default();
+        let svg = br#"<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 12 18"><path d="M0 0 L12 0 L12 18 L0 18 Z"/></svg>"#;
+        let added = signs
+            .add_sign_from_svg(svg, Some("A1"), "Custom seated man")
+            .unwrap();
+        assert_eq!(added.code, "sign1");
+        assert_eq!(signs.max_id, 1);
+        let r = embedded_sign_rendering(&added).unwrap();
+        assert!((r.w - 12.0).abs() < 1e-3);
+        assert!((r.h - 18.0).abs() < 1e-3);
+
+        signs.update_sign("sign1", Some("A2"), "Updated").unwrap();
+        assert_eq!(signs.signs[0].variant_of.as_deref(), Some("A2"));
+        assert_eq!(signs.signs[0].description, "Updated");
+
+        let doc = parse_mdc_structural("sign1-A1*sign1-G17").unwrap();
+        assert_eq!(count_embedded_sign_uses(&doc, "sign1"), 2);
+        assert_eq!(count_embedded_sign_uses(&doc, "sign2"), 0);
+
+        assert!(signs.remove_sign("sign1"));
+        assert!(!signs.remove_sign("sign1"));
+        assert_eq!(signs.max_id, 1);
+        assert_eq!(next_embedded_sign_code(&signs), "sign2");
+    }
+}

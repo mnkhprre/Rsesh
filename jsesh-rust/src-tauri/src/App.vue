@@ -31,8 +31,10 @@
           <button @click="executeCommand('file.save_as')">Save As…</button>
           <button @click="executeCommand('file.export')">Export…</button>
           <button @click="executeCommand('file.export_again')">Export Again</button>
+          <button @click="executeCommand('file.quick_pdf_export')">Quick PDF Export</button>
           <button @click="executeCommand('file.document_settings')">Document Settings…</button>
           <button @click="executeCommand('file.document_resources')">Document Resources…</button>
+          <button @click="executeCommand('file.import_custom_sign')">Import Custom Sign…</button>
           <button @click="executeCommand('file.browse_corpus')">Text Library ▸ Browse Corpus…</button>
           <button v-if="inTauri" @click="executeCommand('file.exit')">Exit</button>
         </div>
@@ -514,6 +516,12 @@
             <label>File export height (pt)<input v-model.number="preferencesDraft.export.quadratHeightFile" type="number" min="1" step="1" /></label>
             <label>WYSIWYG height (pt)<input v-model.number="preferencesDraft.export.quadratHeightWysiwyg" type="number" min="1" step="1" /></label>
           </div>
+          <label>Quick PDF export folder
+            <div class="preferences-path">
+              <input v-model="preferencesDraft.export.quickPdfFolder" type="text" placeholder="Ask on first Quick PDF Export" />
+              <button type="button" class="tb" @click="browseQuickPdfFolder">Browse...</button>
+            </div>
+          </label>
         </div>
 
         <div v-else-if="preferencesTab === 'clipboard'" class="preferences-content">
@@ -671,9 +679,21 @@
       :embedded-signs="documentEmbeddedSigns"
       @close="showDocumentResources = false"
       @insert-sign="insertPaletteSign"
+      @add-from-svg="addEmbeddedSignFromSvg"
+      @update-sign="updateEmbeddedSign"
+      @export-all="exportAllEmbeddedSigns"
       @remove-embedded-sign="removeEmbeddedSign"
       @number-sign-ids="numberSignIds"
       @strip-sign-ids="stripSignIds"
+    />
+
+    <ImportSignDialog
+      v-if="showImportSignDialog"
+      :initial-glyph-folder="appPreferences.fonts.glyphFolder"
+      :document-mdc="fullDocumentMdc()"
+      @close="showImportSignDialog = false"
+      @saved-to-folder="onImportedSignSavedToFolder"
+      @embedded-in-document="onImportedSignEmbedded"
     />
 
     <LibrarySearchDialog
@@ -754,26 +774,124 @@
       </section>
     </div>
 
-    <!-- 3. Edit Group MdC Modal -->
+    <!-- 3. Edit Group Visual & MdC Modal -->
     <div v-if="editGroupModal.visible" class="about-backdrop" @click.self="closeModal('editGroup')">
-      <section class="preferences-dialog compact-modal-wide" role="dialog" aria-modal="true" aria-labelledby="edit-group-modal-title" @keydown.esc.stop="closeModal('editGroup')">
+      <section class="preferences-dialog group-editor-modal" role="dialog" aria-modal="true" aria-labelledby="edit-group-modal-title" @keydown.esc.stop="closeModal('editGroup')">
         <button class="about-close" aria-label="Close Edit Group" @click="closeModal('editGroup')">×</button>
-        <h2 id="edit-group-modal-title">Edit Group MdC</h2>
+        <h2 id="edit-group-modal-title">Edit Group</h2>
         <form class="preferences-content" @submit.prevent="submitEditGroupModal">
-          <label>Group MdC
-            <textarea
-              ref="editGroupInputRef"
-              v-model="editGroupModal.mdc"
-              class="mdc-textarea modal-mdc-input"
-              rows="3"
-              @keydown.ctrl.enter.prevent="submitEditGroupModal"
-              @keydown.meta.enter.prevent="submitEditGroupModal"
-            ></textarea>
-          </label>
-          <div class="modal-preview-box">
-            <div v-if="editGroupModal.previewSvg" class="svg-preview" v-html="editGroupModal.previewSvg"></div>
-            <span v-else class="preferences-note">Preview updates as you type…</span>
+          <div class="visual-group-layout">
+            <div class="visual-canvas-col">
+              <div class="visual-toolbar">
+                <button type="button" class="tb" @click="addSignToVisualGroup">+ Add Sign</button>
+                <button type="button" class="tb" @click="loadVisualGroupFromMdc(editGroupModal.mdc)">Sync from MdC</button>
+                <span class="muted">Drag signs on the 0–1000 quadrat grid</span>
+              </div>
+              <svg
+                ref="visualGroupSvgRef"
+                class="visual-group-svg"
+                viewBox="-120 -120 1240 1240"
+                @pointermove="onVisualCanvasPointerMove"
+                @pointerup="stopVisualSignDrag"
+                @pointercancel="stopVisualSignDrag"
+              >
+                <rect x="0" y="0" width="1000" height="1000" class="visual-quadrat-bg" />
+                <line x1="250" y1="0" x2="250" y2="1000" class="visual-grid-line" />
+                <line x1="500" y1="0" x2="500" y2="1000" class="visual-grid-line" />
+                <line x1="750" y1="0" x2="750" y2="1000" class="visual-grid-line" />
+                <line x1="0" y1="250" x2="1000" y2="250" class="visual-grid-line" />
+                <line x1="0" y1="500" x2="1000" y2="500" class="visual-grid-line" />
+                <line x1="0" y1="750" x2="1000" y2="750" class="visual-grid-line" />
+                <g
+                  v-for="(sign, idx) in editGroupModal.signs"
+                  :key="idx"
+                  class="visual-sign-item"
+                  :class="{ selected: idx === editGroupModal.selectedIndex }"
+                  @pointerdown.stop="startVisualSignDrag($event, idx)"
+                >
+                  <g :transform="visualSignTransform(sign)">
+                    <template v-if="visualGlyphShapes[sign.code]?.paths?.length">
+                      <path
+                        v-for="(p, pIdx) in visualGlyphShapes[sign.code].paths"
+                        :key="pIdx"
+                        :d="p.d"
+                        :fill-rule="p.fillRule"
+                        class="visual-sign-path"
+                      />
+                    </template>
+                    <rect
+                      v-else
+                      x="0"
+                      y="0"
+                      width="10"
+                      height="16"
+                      fill="rgba(49, 106, 197, 0.18)"
+                      stroke="#316ac5"
+                      stroke-width="0.6"
+                    />
+                  </g>
+                  <rect
+                    :x="sign.x - 16"
+                    :y="sign.y - 16"
+                    :width="visualSignBoxSize(sign).w + 32"
+                    :height="visualSignBoxSize(sign).h + 32"
+                    class="visual-sign-hitbox"
+                  />
+                </g>
+              </svg>
+            </div>
+
+            <div class="visual-inspector-col">
+              <div v-if="selectedVisualSign" class="visual-inspector">
+                <div class="pane-subtitle">Sign #{{ editGroupModal.selectedIndex + 1 }} Properties</div>
+                <div class="preferences-grid">
+                  <label>Code
+                    <input v-model="selectedVisualSign.code" type="text" @input="onVisualSignEdited(true)" />
+                  </label>
+                  <label>Scale (%)
+                    <input v-model.number="selectedVisualSign.scale_percent" type="number" min="10" max="500" step="5" @input="onVisualSignEdited(false)" />
+                  </label>
+                  <label>X (0–1000)
+                    <input v-model.number="selectedVisualSign.x" type="number" min="-500" max="1500" step="10" @input="onVisualSignEdited(false)" />
+                  </label>
+                  <label>Y (0–1000)
+                    <input v-model.number="selectedVisualSign.y" type="number" min="-500" max="1500" step="10" @input="onVisualSignEdited(false)" />
+                  </label>
+                  <label>Angle (°)
+                    <input v-model.number="selectedVisualSign.angle" type="number" min="0" max="359" step="15" @input="onVisualSignEdited(false)" />
+                  </label>
+                  <label class="preferences-check visual-rev-check">
+                    <input v-model="selectedVisualSign.reversed" type="checkbox" @change="onVisualSignEdited(false)" />
+                    Reversed
+                  </label>
+                </div>
+                <div class="visual-sign-actions">
+                  <button type="button" class="tb" :disabled="editGroupModal.selectedIndex <= 0" @click="moveVisualSign(-1)">Send Back</button>
+                  <button type="button" class="tb" :disabled="editGroupModal.selectedIndex >= editGroupModal.signs.length - 1" @click="moveVisualSign(1)">Bring Forward</button>
+                  <button type="button" class="tb" @click="removeSelectedVisualSign">Remove</button>
+                </div>
+              </div>
+              <div v-else class="preferences-note">
+                Click a sign on the canvas or add a sign to adjust coordinates.
+              </div>
+
+              <label>Group MdC
+                <textarea
+                  ref="editGroupInputRef"
+                  v-model="editGroupModal.mdc"
+                  class="mdc-textarea modal-mdc-input"
+                  rows="3"
+                  @keydown.ctrl.enter.prevent="submitEditGroupModal"
+                  @keydown.meta.enter.prevent="submitEditGroupModal"
+                ></textarea>
+              </label>
+              <div class="modal-preview-box">
+                <div v-if="editGroupModal.previewSvg" class="svg-preview" v-html="editGroupModal.previewSvg"></div>
+                <span v-else class="preferences-note">Preview updates as you type…</span>
+              </div>
+            </div>
           </div>
+
           <p v-if="editGroupModal.error" class="preferences-error" role="alert">{{ editGroupModal.error }}</p>
           <div class="preferences-actions">
             <button type="button" class="tb" @click="closeModal('editGroup')">Cancel</button>
@@ -913,7 +1031,7 @@
 </template>
 
 <script setup>
-import { nextTick, onMounted, onUnmounted, ref, watch } from 'vue'
+import { computed, nextTick, onMounted, onUnmounted, ref, watch } from 'vue'
 import { invoke } from '@tauri-apps/api/core'
 import { getVersion } from '@tauri-apps/api/app'
 import { listen } from '@tauri-apps/api/event'
@@ -924,6 +1042,7 @@ import CommandFinderDialog from './CommandFinderDialog.vue'
 import ExportDialog from './ExportDialog.vue'
 import DocumentSettingsDialog from './DocumentSettingsDialog.vue'
 import DocumentResourcesDialog from './DocumentResourcesDialog.vue'
+import ImportSignDialog from './ImportSignDialog.vue'
 import LibrarySearchDialog from './LibrarySearchDialog.vue'
 import { ROTATION_ANGLES, SHADING_GRID_CHOICES } from './commands.js'
 import {
@@ -1058,6 +1177,7 @@ const showCommandFinder = ref(false)
 const showExportDialog = ref(false)
 const showDocumentSettings = ref(false)
 const showDocumentResources = ref(false)
+const showImportSignDialog = ref(false)
 const libraryDialogMode = ref('')
 
 const showToolbar = ref(true)
@@ -1093,7 +1213,23 @@ const rotationAngles = ROTATION_ANGLES
 
 const rotationModal = ref({ visible: false, angle: 90 })
 const shadingModal = ref({ visible: false })
-const editGroupModal = ref({ visible: false, mdc: '', previewSvg: '', error: '' })
+const editGroupModal = ref({
+  visible: false,
+  mdc: '',
+  previewSvg: '',
+  error: '',
+  signs: [],
+  selectedIndex: -1,
+})
+const visualGroupSvgRef = ref(null)
+const visualGlyphShapes = ref({})
+let visualDragState = null
+let skipNextVisualParse = false
+const selectedVisualSign = computed(() => {
+  const idx = editGroupModal.value.selectedIndex
+  const list = editGroupModal.value.signs
+  return idx >= 0 && idx < list.length ? list[idx] : null
+})
 const zoneModal = ref({ visible: false, content: '', layout: 'lines', dir: 'lr', scale: 100, frame: false, fill: false })
 const annotationModal = ref({ visible: false, kind: 'haplography', size: 100, fill: false })
 const shortTextModal = ref({ visible: false, script: 'l', text: '' })
@@ -1523,6 +1659,21 @@ const browseGlyphFolder = async () => {
   }
 }
 
+const browseQuickPdfFolder = async () => {
+  if (!isTauri()) {
+    preferencesError.value = 'Choose a Quick PDF folder from the desktop app.'
+    return
+  }
+  try {
+    const { open } = await import('@tauri-apps/plugin-dialog')
+    const selected = await open({ directory: true, multiple: false })
+    if (typeof selected === 'string') preferencesDraft.value.export.quickPdfFolder = selected
+  } catch (error) {
+    console.error('Unable to choose Quick PDF folder:', error)
+    preferencesError.value = 'The Quick PDF folder could not be selected.'
+  }
+}
+
 // ============================================================
 // WYSIWYG Editing Helpers (Rust EditorSession Mutations via Tauri)
 // ============================================================
@@ -1656,6 +1807,12 @@ const submitShadingModal = async (mask) => {
   closeModal('shading')
 }
 
+const embeddedHeaderOnly = () => (documentHeader.value || '')
+  .split('\n')
+  .filter(l => l.startsWith('++JSesh_embedded_sign_') || l.startsWith('++JSesh_max_embedded_sign_id'))
+  .map(l => `${l}\n`)
+  .join('')
+
 const refreshEditGroupPreview = async (mdcText) => {
   const clean = (mdcText || '').trim()
   if (!clean) {
@@ -1664,7 +1821,7 @@ const refreshEditGroupPreview = async (mdcText) => {
     return
   }
   try {
-    editGroupModal.value.previewSvg = await renderMdcToSvg(clean, 36)
+    editGroupModal.value.previewSvg = await renderMdcToSvg(embeddedHeaderOnly() + clean, 36)
     editGroupModal.value.error = ''
   } catch (error) {
     editGroupModal.value.previewSvg = ''
@@ -1672,10 +1829,204 @@ const refreshEditGroupPreview = async (mdcText) => {
   }
 }
 
+const fetchVisualGlyphShape = async (code) => {
+  const clean = (code || '').trim()
+  if (!clean || !isTauri()) return
+  try {
+    const svgText = await renderMdcToSvg(embeddedHeaderOnly() + clean, 18)
+    const doc = new DOMParser().parseFromString(svgText, 'image/svg+xml')
+    const svgEl = doc.querySelector('svg')
+    if (!svgEl) return
+    const vb = (svgEl.getAttribute('viewBox') || '0 0 20 20').trim().split(/[\s,]+/).map(Number)
+    const w = Math.max(1, (vb[2] || 20) - 2)
+    const h = Math.max(1, (vb[3] || 20) - 2)
+    const paths = Array.from(svgEl.querySelectorAll('path')).map(p => ({
+      d: p.getAttribute('d') || '',
+      fillRule: p.getAttribute('fill-rule') || 'nonzero',
+    })).filter(p => p.d)
+    visualGlyphShapes.value = {
+      ...visualGlyphShapes.value,
+      [clean]: { w, h, paths },
+    }
+  } catch {}
+}
+
+const ensureVisualGlyphShapes = async (signs) => {
+  const codes = [...new Set((signs || []).map(s => (s.code || '').trim()).filter(Boolean))]
+  await Promise.all(codes.filter(c => !visualGlyphShapes.value[c]).map(fetchVisualGlyphShape))
+}
+
+const visualSignBoxSize = (sign) => {
+  const shape = visualGlyphShapes.value[(sign?.code || '').trim()]
+  const baseW = shape?.w || 12
+  const baseH = shape?.h || 18
+  const scale = ((Number(sign?.scale_percent) || 100) / 100) * (1000 / 18)
+  return {
+    w: Math.max(60, baseW * scale),
+    h: Math.max(60, baseH * scale),
+  }
+}
+
+const visualSignTransform = (sign) => {
+  const clean = (sign?.code || '').trim()
+  const shape = visualGlyphShapes.value[clean]
+  const baseW = shape?.w || 12
+  const baseH = shape?.h || 18
+  const factor = ((Number(sign?.scale_percent) || 100) / 100) * (1000 / 18)
+  const wCanvas = baseW * factor
+  const hCanvas = baseH * factor
+  const cx = wCanvas / 2
+  const cy = hCanvas / 2
+  const angle = (((Number(sign?.angle) || 0) % 360) + 360) % 360
+  const ops = [`translate(${Number(sign?.x) || 0} ${Number(sign?.y) || 0})`]
+  if (angle !== 0) ops.push(`rotate(${angle} ${cx} ${cy})`)
+  if (sign?.reversed) ops.push(`translate(${wCanvas} 0) scale(-1 1)`)
+  ops.push(`scale(${factor})`)
+  return ops.join(' ')
+}
+
+const loadVisualGroupFromMdc = async (mdcText) => {
+  const clean = (mdcText || '').trim()
+  if (!clean || !isTauri()) {
+    editGroupModal.value.signs = []
+    editGroupModal.value.selectedIndex = -1
+    return
+  }
+  try {
+    const parsed = await invoke('parse_group_for_visual_editor_command', { mdc: clean })
+    const signs = Array.isArray(parsed) ? parsed.map(s => ({ ...s })) : []
+    editGroupModal.value.signs = signs
+    editGroupModal.value.selectedIndex = signs.length > 0 ? 0 : -1
+    await ensureVisualGlyphShapes(signs)
+  } catch (error) {
+    editGroupModal.value.error = String(error?.message || error)
+  }
+}
+
+const syncMdcFromVisualSigns = async () => {
+  if (!isTauri()) return
+  const signs = editGroupModal.value.signs
+    .filter(s => (s.code || '').trim())
+    .map(s => ({
+      code: s.code.trim(),
+      x: Math.round(Number(s.x) || 0),
+      y: Math.round(Number(s.y) || 0),
+      scale_percent: Math.max(10, Math.min(500, Math.round(Number(s.scale_percent) || 100))),
+      angle: (((Math.round(Number(s.angle) || 0)) % 360) + 360) % 360,
+      reversed: !!s.reversed,
+    }))
+  if (signs.length === 0) return
+  try {
+    const serialized = await invoke('serialize_group_from_visual_editor_command', { signs })
+    skipNextVisualParse = true
+    editGroupModal.value.mdc = serialized
+    refreshEditGroupPreview(serialized)
+  } catch (error) {
+    editGroupModal.value.error = String(error?.message || error)
+  }
+}
+
+const clientPointToQuadratCoords = (event) => {
+  const svg = visualGroupSvgRef.value
+  if (!svg) return { x: 0, y: 0 }
+  const ctm = svg.getScreenCTM?.()
+  if (ctm) {
+    const pt = svg.createSVGPoint()
+    pt.x = event.clientX
+    pt.y = event.clientY
+    const local = pt.matrixTransform(ctm.inverse())
+    return { x: local.x, y: local.y }
+  }
+  const rect = svg.getBoundingClientRect()
+  const scale = rect.width > 0 ? 1240 / rect.width : 1
+  return {
+    x: (event.clientX - rect.left) * scale - 120,
+    y: (event.clientY - rect.top) * scale - 120,
+  }
+}
+
+const startVisualSignDrag = (event, idx) => {
+  editGroupModal.value.selectedIndex = idx
+  const sign = editGroupModal.value.signs[idx]
+  if (!sign) return
+  const pt = clientPointToQuadratCoords(event)
+  visualDragState = {
+    idx,
+    startPtX: pt.x,
+    startPtY: pt.y,
+    origX: Number(sign.x) || 0,
+    origY: Number(sign.y) || 0,
+  }
+  event.currentTarget?.setPointerCapture?.(event.pointerId)
+}
+
+const onVisualCanvasPointerMove = (event) => {
+  if (!visualDragState) return
+  const sign = editGroupModal.value.signs[visualDragState.idx]
+  if (!sign) return
+  const pt = clientPointToQuadratCoords(event)
+  sign.x = Math.round(visualDragState.origX + (pt.x - visualDragState.startPtX))
+  sign.y = Math.round(visualDragState.origY + (pt.y - visualDragState.startPtY))
+  syncMdcFromVisualSigns()
+}
+
+const stopVisualSignDrag = () => {
+  if (!visualDragState) return
+  visualDragState = null
+  syncMdcFromVisualSigns()
+}
+
+const onVisualSignEdited = async (codeChanged) => {
+  const sign = selectedVisualSign.value
+  if (codeChanged && sign?.code?.trim()) {
+    await fetchVisualGlyphShape(sign.code.trim())
+  }
+  await syncMdcFromVisualSigns()
+}
+
+const addSignToVisualGroup = async () => {
+  const newSign = {
+    code: 'A1',
+    x: 350,
+    y: 250,
+    scale_percent: 100,
+    angle: 0,
+    reversed: false,
+  }
+  editGroupModal.value.signs.push(newSign)
+  editGroupModal.value.selectedIndex = editGroupModal.value.signs.length - 1
+  await fetchVisualGlyphShape(newSign.code)
+  await syncMdcFromVisualSigns()
+}
+
+const moveVisualSign = async (delta) => {
+  const idx = editGroupModal.value.selectedIndex
+  const list = editGroupModal.value.signs
+  const target = idx + delta
+  if (idx < 0 || target < 0 || target >= list.length) return
+  const [item] = list.splice(idx, 1)
+  list.splice(target, 0, item)
+  editGroupModal.value.selectedIndex = target
+  await syncMdcFromVisualSigns()
+}
+
+const removeSelectedVisualSign = async () => {
+  const idx = editGroupModal.value.selectedIndex
+  const list = editGroupModal.value.signs
+  if (idx < 0 || idx >= list.length) return
+  list.splice(idx, 1)
+  editGroupModal.value.selectedIndex = list.length > 0 ? Math.min(idx, list.length - 1) : -1
+  await syncMdcFromVisualSigns()
+}
+
 watch(
   () => editGroupModal.value.mdc,
   (val) => {
     if (!editGroupModal.value.visible) return
+    if (skipNextVisualParse) {
+      skipNextVisualParse = false
+      return
+    }
     if (editGroupPreviewTimer) clearTimeout(editGroupPreviewTimer)
     editGroupPreviewTimer = setTimeout(() => {
       refreshEditGroupPreview(val)
@@ -1691,8 +2042,16 @@ const editTargetGroupMdc = async () => {
     parseResult.value = 'Select a group or place cursor after one to edit'
     return
   }
-  editGroupModal.value = { visible: true, mdc: current, previewSvg: '', error: '' }
+  editGroupModal.value = {
+    visible: true,
+    mdc: current,
+    previewSvg: '',
+    error: '',
+    signs: [],
+    selectedIndex: -1,
+  }
   refreshEditGroupPreview(current)
+  loadVisualGroupFromMdc(current)
   nextTick(() => {
     editGroupInputRef.value?.focus()
     editGroupInputRef.value?.select?.()
@@ -2425,7 +2784,7 @@ const executeMergedExport = async (opts, explicitPath = '') => {
       a.click()
       URL.revokeObjectURL(a.href)
     } else {
-      throw new Error('PDF and RTF export require the desktop app.')
+      throw new Error('PDF, EPS, and RTF export require the desktop app.')
     }
 
     if (isTauri() && targetPath) await rememberWorkingDirectory(targetPath)
@@ -2449,6 +2808,84 @@ const exportAgain = async () => {
     return
   }
   await executeMergedExport(lastExportState.value.opts, lastExportState.value.path)
+}
+
+const runQuickPdfExport = async () => {
+  if (!isTauri()) {
+    parseResult.value = 'Quick PDF Export requires the desktop app.'
+    return
+  }
+  try {
+    let folder = (appPreferences.value.export.quickPdfFolder || '').trim()
+    if (!folder) {
+      const { open } = await import('@tauri-apps/plugin-dialog')
+      const selected = await open({
+        directory: true,
+        multiple: false,
+        title: 'Choose Quick PDF Export Folder',
+      })
+      if (typeof selected !== 'string' || !selected.trim()) return
+      folder = selected.trim()
+      appPreferences.value.export.quickPdfFolder = folder
+      try {
+        localStorage.setItem(preferencesStorageKey, JSON.stringify(appPreferences.value))
+      } catch {}
+    }
+    const selection = selectedItemCount.value > 0 ? await selectedMdc() : null
+    const savedPath = await invoke('quick_pdf_export_command', {
+      folder,
+      mdc: fullDocumentMdc(),
+      selectionMdc: selection && selection.trim() ? selection : null,
+      cadratHeight: appPreferences.value.export.quadratHeightFile || 18,
+      userDir: appPreferences.value.fonts.glyphFolder || null,
+    })
+    parseResult.value = `Quick PDF exported: ${recentFileLabel(savedPath)}`
+  } catch (error) {
+    parseResult.value = 'Quick PDF export failed: ' + (error?.message || error)
+  }
+}
+
+const openImportSignDialog = () => {
+  showImportSignDialog.value = true
+}
+
+const onImportedSignSavedToFolder = async ({ path, code, folder }) => {
+  if (folder && folder !== appPreferences.value.fonts.glyphFolder) {
+    appPreferences.value.fonts.glyphFolder = folder
+    try {
+      localStorage.setItem(preferencesStorageKey, JSON.stringify(appPreferences.value))
+    } catch {}
+  }
+  if (wysiwygEditor.value) {
+    await wysiwygEditor.value.setOptions({ glyphFolder: folder || '' })
+    await wysiwygEditor.value.render()
+  }
+  showImportSignDialog.value = false
+  parseResult.value = `Imported custom glyph ${code}: ${recentFileLabel(path)}`
+}
+
+const applyUpdatedDocumentHeader = async (updatedFull) => {
+  const { header } = await splitJSeshHeader(updatedFull)
+  documentHeader.value = header
+  mdcInput.value = updatedFull
+  isDirty.value = true
+  await wysiwygEditor.value?.setOptions({ header, clearHeader: !header.trim() })
+  await wysiwygEditor.value?.render()
+  if (isTauri()) {
+    documentEmbeddedSigns.value = await invoke('list_embedded_signs_command', { mdc: fullDocumentMdc() })
+  }
+}
+
+const onImportedSignEmbedded = async (payload) => {
+  try {
+    if (payload?.raw_text) {
+      await applyUpdatedDocumentHeader(payload.raw_text)
+    }
+    showImportSignDialog.value = false
+    parseResult.value = `Embedded custom sign ${payload?.sign?.code || ''}`
+  } catch (error) {
+    parseResult.value = 'Unable to embed imported sign: ' + (error?.message || error)
+  }
 }
 
 const copyUnicodeFromExport = async (opts) => {
@@ -2542,21 +2979,88 @@ const openDocumentResources = async () => {
   }
 }
 
+const addEmbeddedSignFromSvg = async ({ variantOf, description }) => {
+  if (!isTauri()) {
+    parseResult.value = 'Adding embedded signs from SVG requires the desktop app.'
+    return
+  }
+  try {
+    const { open } = await import('@tauri-apps/plugin-dialog')
+    const selected = await open({
+      multiple: false,
+      filters: [{ name: 'SVG Sign', extensions: ['svg'] }],
+    })
+    if (!selected) return
+    const svgPath = typeof selected === 'string' ? selected : selected.path
+    const payload = await invoke('add_embedded_sign_from_svg_command', {
+      mdc: fullDocumentMdc(),
+      svgPath,
+      variantOf: variantOf || null,
+      description: description || '',
+    })
+    await applyUpdatedDocumentHeader(payload.raw_text)
+    parseResult.value = `Added embedded sign ${payload.sign.code}`
+  } catch (error) {
+    parseResult.value = 'Unable to add embedded sign: ' + (error?.message || error)
+  }
+}
+
+const updateEmbeddedSign = async ({ code, variantOf, description }) => {
+  if (!isTauri()) return
+  try {
+    const updatedFull = await invoke('update_embedded_sign_command', {
+      mdc: fullDocumentMdc(),
+      code,
+      variantOf: variantOf || null,
+      description: description || '',
+    })
+    await applyUpdatedDocumentHeader(updatedFull)
+    parseResult.value = `Updated embedded sign ${code}`
+  } catch (error) {
+    parseResult.value = 'Unable to update embedded sign: ' + (error?.message || error)
+  }
+}
+
+const exportAllEmbeddedSigns = async () => {
+  if (!isTauri()) return
+  try {
+    const { open } = await import('@tauri-apps/plugin-dialog')
+    const folder = await open({ directory: true, multiple: false, title: 'Export All Embedded Signs' })
+    if (typeof folder !== 'string' || !folder.trim()) return
+    const count = await invoke('export_all_embedded_signs_command', {
+      mdc: fullDocumentMdc(),
+      folder,
+    })
+    parseResult.value = `Exported ${count} embedded sign(s) to ${recentFileLabel(folder)}`
+  } catch (error) {
+    parseResult.value = 'Unable to export embedded signs: ' + (error?.message || error)
+  }
+}
+
 const removeEmbeddedSign = async (code) => {
   try {
+    if (isTauri()) {
+      const uses = await invoke('count_embedded_sign_uses_command', {
+        mdc: fullDocumentMdc(),
+        code,
+      })
+      if (uses > 0) {
+        const { confirm } = await import('@tauri-apps/plugin-dialog')
+        const ok = await confirm(
+          `Embedded sign "${code}" is used ${uses} time(s) in this document. Remove it anyway?`,
+          { title: 'Remove Embedded Sign', kind: 'warning' },
+        )
+        if (!ok) return
+      }
+    }
     const updatedFull = await invoke('remove_embedded_sign_command', {
       mdc: fullDocumentMdc(),
       code,
     })
-    const { header } = await splitJSeshHeader(updatedFull)
-    documentHeader.value = header
-    mdcInput.value = updatedFull
-    isDirty.value = true
-    await wysiwygEditor.value?.setOptions({ header, clearHeader: !header.trim() })
-    documentEmbeddedSigns.value = await invoke('list_embedded_signs_command', { mdc: fullDocumentMdc() })
+    await applyUpdatedDocumentHeader(updatedFull)
     parseResult.value = `Removed embedded sign ${code}`
   } catch (error) {
-    parseResult.value = 'Unable to remove embedded sign: ' + (error.message || error)
+    parseResult.value = 'Unable to remove embedded sign: ' + (error?.message || error)
   }
 }
 
@@ -2878,8 +3382,10 @@ const executeCommand = async (id) => {
     case 'file.save_as': await saveGlyFile(); break
     case 'file.export': openExportDialog(); break
     case 'file.export_again': await exportAgain(); break
+    case 'file.quick_pdf_export': await runQuickPdfExport(); break
     case 'file.document_settings': await openDocumentSettings(); break
     case 'file.document_resources': await openDocumentResources(); break
+    case 'file.import_custom_sign': openImportSignDialog(); break
     case 'file.browse_corpus': await openCorpusDialog(); break
     case 'file.exit':
       if (isTauri() && (await confirmDiscardChanges())) {
@@ -3060,7 +3566,7 @@ const executeCommand = async (id) => {
 // ============================================================
 
 const handleKeydown = (e) => {
-  if (showSignInfoEditor.value || showCommandFinder.value || showExportDialog.value || showDocumentSettings.value || showDocumentResources.value || libraryDialogMode.value) {
+  if (showSignInfoEditor.value || showCommandFinder.value || showExportDialog.value || showDocumentSettings.value || showDocumentResources.value || showImportSignDialog.value || libraryDialogMode.value) {
     return
   }
   if (anyInlineModalOpen()) {
@@ -3440,6 +3946,30 @@ body { font-family: "Segoe UI", Tahoma, Arial, sans-serif; background: #d4d0c8; 
 .tb-select { min-height: 24px; }
 .compact-modal { width: min(420px, 100%); }
 .compact-modal-wide { width: min(560px, 100%); }
+.group-editor-modal { width: min(760px, calc(100vw - 32px)); }
+.visual-group-layout { display: grid; grid-template-columns: 300px 1fr; gap: 14px; align-items: start; }
+.visual-canvas-col, .visual-inspector-col { display: flex; flex-direction: column; gap: 10px; min-width: 0; }
+.visual-toolbar { display: flex; gap: 6px; align-items: center; flex-wrap: wrap; }
+.visual-toolbar .muted { font-size: 11px; color: #666; }
+.visual-group-svg {
+  width: 100%;
+  aspect-ratio: 1 / 1;
+  border: 1px solid #aaa;
+  background: #fafafa;
+  touch-action: none;
+  user-select: none;
+}
+.visual-quadrat-bg { fill: #fff; stroke: #888; stroke-width: 6; }
+.visual-grid-line { stroke: #e0e0e0; stroke-width: 4; stroke-dasharray: 16 14; }
+.visual-sign-item { cursor: grab; }
+.visual-sign-item:active { cursor: grabbing; }
+.visual-sign-path { fill: #111; }
+.visual-sign-item.selected .visual-sign-path { fill: #1c57a8; }
+.visual-sign-hitbox { fill: transparent; stroke: transparent; stroke-width: 8; }
+.visual-sign-item.selected .visual-sign-hitbox { stroke: #316ac5; stroke-dasharray: 18 12; }
+.visual-inspector { padding: 8px; border: 1px solid #ccc; background: #fff; display: flex; flex-direction: column; gap: 8px; }
+.visual-rev-check { align-self: end; min-height: 30px; }
+.visual-sign-actions { display: flex; gap: 6px; flex-wrap: wrap; }
 .modal-grid-4 { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 6px; margin-bottom: 10px; }
 .grid-cell-btn.active { background: #316ac5; color: #fff; border-color: #316ac5; }
 .shading-cell-btn {
@@ -3499,6 +4029,13 @@ body { font-family: "Segoe UI", Tahoma, Arial, sans-serif; background: #d4d0c8; 
 .theme-dark .preferences-content fieldset, .theme-dark .preferences-actions { border-color: #555; }
 .theme-dark .preferences-note { color: #bdc1c6; }
 .theme-dark .preferences-error { background: #3b2020; color: #ffb4ab; border-color: #a44; }
+.theme-dark .visual-group-svg { background: #1a1b1e; border-color: #555; }
+.theme-dark .visual-quadrat-bg { fill: #202124; stroke: #666; }
+.theme-dark .visual-grid-line { stroke: #3a3d42; }
+.theme-dark .visual-sign-path { fill: #e8eaed; }
+.theme-dark .visual-sign-item.selected .visual-sign-path { fill: #8ab4f8; }
+.theme-dark .visual-inspector { background: #202124; border-color: #555; }
+.theme-dark .visual-toolbar .muted { color: #bdc1c6; }
 
 /* Status bar */
 .statusbar { display: flex; justify-content: space-between; gap: 10px; padding: 3px 8px; background: #ece9d8; border-top: 1px solid #aca899; font-size: 11px; color: #444; }
@@ -3513,5 +4050,6 @@ body { font-family: "Segoe UI", Tahoma, Arial, sans-serif; background: #d4d0c8; 
   .workspace, .workspace.no-model { grid-template-columns: 1fr; }
   .editor-split { grid-template-columns: 1fr; }
   .glossary-entry-form, .glossary-entry { grid-template-columns: 1fr; }
+  .visual-group-layout { grid-template-columns: 1fr; }
 }
 </style>

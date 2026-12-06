@@ -57,7 +57,7 @@
             </label>
           </template>
 
-          <template v-else-if="draft.format === 'svg' || draft.format === 'html'">
+          <template v-else-if="draft.format === 'svg' || draft.format === 'eps' || draft.format === 'html'">
             <label>Quadrat height (pt)
               <input v-model.number="draft.cadratHeight" type="number" min="4" step="1" />
             </label>
@@ -99,7 +99,7 @@
           </template>
 
           <p class="preferences-note">
-            Rust native exporter generates PDF, RTF, SVG, PNG, HTML, and Unicode 17 directly.
+            Rust native exporter generates PDF, RTF, SVG, EPS, PNG, HTML, and Unicode 17 directly.
           </p>
         </div>
       </div>
@@ -137,6 +137,7 @@ const formats = [
   { id: 'pdf', label: 'PDF Document', ext: '.pdf' },
   { id: 'rtf', label: 'Rich Text (RTF)', ext: '.rtf' },
   { id: 'svg', label: 'SVG Vector', ext: '.svg' },
+  { id: 'eps', label: 'EPS Vector', ext: '.eps' },
   { id: 'html', label: 'HTML Document', ext: '.html' },
   { id: 'png', label: 'PNG Image', ext: '.png' },
   { id: 'jpg', label: 'JPEG Image', ext: '.jpg' },

@@ -7,10 +7,12 @@ export const COMMAND_CATALOG = [
   { id: 'file.close', label: 'Close', menuPath: 'File ▸ Close', shortcut: 'Mod+W', oldPaths: ['File ▸ Close'], keywords: ['close', 'clear'] },
   { id: 'file.save', label: 'Save', menuPath: 'File ▸ Save', shortcut: 'Mod+S', oldPaths: ['File ▸ Save'], keywords: ['write', 'gly'] },
   { id: 'file.save_as', label: 'Save As…', menuPath: 'File ▸ Save As…', shortcut: 'Mod+Shift+S', oldPaths: ['File ▸ Save As'], keywords: ['write', 'gly'] },
-  { id: 'file.export', label: 'Export…', menuPath: 'File ▸ Export…', shortcut: 'Mod+Shift+B', oldPaths: ['File ▸ Export ▸ Export as PDF / RTF / SVG / PNG / JPEG / Unicode'], keywords: ['pdf', 'rtf', 'svg', 'png', 'jpg', 'jpeg', 'bitmap', 'unicode'] },
+  { id: 'file.export', label: 'Export…', menuPath: 'File ▸ Export…', shortcut: 'Mod+Shift+B', oldPaths: ['File ▸ Export ▸ Export as PDF / RTF / SVG / PNG / JPEG / Unicode'], keywords: ['pdf', 'rtf', 'svg', 'eps', 'png', 'jpg', 'jpeg', 'bitmap', 'unicode'] },
   { id: 'file.export_again', label: 'Export Again', menuPath: 'File ▸ Export Again', shortcut: 'Mod+Shift+F1', oldPaths: ['File ▸ Export ▸ Quick PDF Export'], keywords: ['repeat', 'quick', 'pdf', 'export'] },
+  { id: 'file.quick_pdf_export', label: 'Quick PDF Export', menuPath: 'File ▸ Quick PDF Export', shortcut: '', oldPaths: ['File ▸ Export ▸ Quick PDF Export'], keywords: ['quick', 'pdf', 'export', 'folder', 'batch'] },
   { id: 'file.document_settings', label: 'Document Settings…', menuPath: 'File ▸ Document Settings…', shortcut: '', oldPaths: ['File ▸ Document Properties', 'File ▸ Pagination', 'File ▸ Format ▸ Text in Lines / Columns', 'File ▸ Format ▸ Left-to-Right / Right-to-Left', 'File ▸ Format ▸ Center small signs', 'File ▸ Set as Model', 'File ▸ Use Model preferences'], keywords: ['orientation', 'direction', 'columns', 'lines', 'rtl', 'ltr', 'margins', 'page', 'layout'] },
   { id: 'file.document_resources', label: 'Document Resources…', menuPath: 'File ▸ Document Resources…', shortcut: '', oldPaths: ['File ▸ Text-Specific Signs…', 'File ▸ Number Signs / Remove Sign Ids'], keywords: ['embedded', 'sign1', 'sid', 'ids', 'resources'] },
+  { id: 'file.import_custom_sign', label: 'Import Custom Sign…', menuPath: 'File ▸ Import Custom Sign…', shortcut: '', oldPaths: ['File ▸ Import Signs (SVG / BZR / TML)'], keywords: ['import', 'svg', 'bzr', 'tml', 'sign', 'glyph', 'custom'] },
   { id: 'file.browse_corpus', label: 'Browse Corpus…', menuPath: 'File ▸ Text Library ▸ Browse Corpus…', shortcut: '', oldPaths: ['File ▸ Text Library'], keywords: ['texts', 'library', 'sinuhe', 'corpus', 'gly'] },
   { id: 'file.exit', label: 'Exit', menuPath: 'File ▸ Exit', shortcut: '', oldPaths: ['File ▸ Exit'], keywords: ['quit'] },
 
@@ -191,8 +193,9 @@ export const ROTATION_ANGLES = [
 
 export const OLD_TO_NEW_MENU_GUIDE = [
   ['File ▸ Import ▸ Import PDF / Import RTF', 'File ▸ Import PDF / RTF…'],
-  ['File ▸ Export ▸ Export as PDF / RTF / SVG / PNG / JPEG', 'File ▸ Export…'],
-  ['File ▸ Export ▸ Quick PDF Export', 'File ▸ Export Again'],
+  ['File ▸ Export ▸ Export as PDF / RTF / SVG / PNG / JPEG', 'File ▸ Export… (PDF / RTF / SVG / EPS / PNG / JPEG / HTML / Unicode)'],
+  ['File ▸ Export ▸ Quick PDF Export', 'File ▸ Quick PDF Export (and File ▸ Export Again)'],
+  ['File ▸ Import Signs (SVG / BZR / TML)', 'File ▸ Import Custom Sign…'],
   ['File ▸ Document Properties / Pagination / Format', 'File ▸ Document Settings…'],
   ['File ▸ Text-Specific Signs… / Number Signs / Remove Sign Ids', 'File ▸ Document Resources…'],
   ['Edit ▸ Choose Sign from List…', 'Insert ▸ Choose Sign from List… (or Context Menu)'],
