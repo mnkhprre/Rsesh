@@ -55,7 +55,8 @@ impl InMemorySignDatabase {
 
     /// Insert one sign, indexing it by code and lowercase name.
     pub fn insert_sign(&mut self, sign_info: SignInfo) {
-        self.sign_by_code.insert(sign_info.code.clone(), sign_info.clone());
+        self.sign_by_code
+            .insert(sign_info.code.clone(), sign_info.clone());
         self.sign_by_name
             .insert(sign_info.name_en.to_lowercase(), sign_info.clone());
         self.all_signs.push(sign_info);
@@ -100,16 +101,23 @@ impl InMemorySignDatabase {
         self
     }
 
-
     /// Embedded `signN` as a `SignInfo`, if present.
     fn embedded_sign_info(&self, code: &str) -> Option<SignInfo> {
         let id = crate::embedded_signs::embedded_sign_id(code)?;
-        let sign = self.embedded.signs.iter().find(|s| {
-            crate::embedded_signs::embedded_sign_id(&s.code) == Some(id)
-        })?;
+        let sign = self
+            .embedded
+            .signs
+            .iter()
+            .find(|s| crate::embedded_signs::embedded_sign_id(&s.code) == Some(id))?;
         Some(SignInfo {
-            code: ManuelDeCodage::parse(&sign.code).unwrap_or_else(|_| ManuelDeCodage { code: sign.code.clone() }),
-            name_en: if sign.description.is_empty() { sign.code.clone() } else { sign.description.clone() },
+            code: ManuelDeCodage::parse(&sign.code).unwrap_or_else(|_| ManuelDeCodage {
+                code: sign.code.clone(),
+            }),
+            name_en: if sign.description.is_empty() {
+                sign.code.clone()
+            } else {
+                sign.description.clone()
+            },
             name_fr: None,
             unicode: None,
             category: SignCategory::Other,
@@ -125,14 +133,18 @@ impl InMemorySignDatabase {
 
 impl SignDatabase for InMemorySignDatabase {
     fn get_sign_by_code(&self, code: &ManuelDeCodage) -> ModelResult<SignInfo> {
-        self.sign_by_code.get(code)
+        self.sign_by_code
+            .get(code)
             .cloned()
             .or_else(|| self.embedded_sign_info(code.as_str()))
-            .ok_or_else(|| ModelError::ParserError(format!("Sign code not found: {}", code.as_str())))
+            .ok_or_else(|| {
+                ModelError::ParserError(format!("Sign code not found: {}", code.as_str()))
+            })
     }
 
     fn get_sign_by_name(&self, name: &str) -> ModelResult<SignInfo> {
-        self.sign_by_name.get(&name.to_lowercase())
+        self.sign_by_name
+            .get(&name.to_lowercase())
             .cloned()
             .ok_or_else(|| ModelError::ParserError(format!("Sign name not found: {}", name)))
     }
@@ -147,7 +159,9 @@ impl SignDatabase for InMemorySignDatabase {
 
     fn search_signs(&self, pattern: &str) -> ModelResult<Vec<SignInfo>> {
         let pattern_lower = pattern.to_lowercase();
-        let results: Vec<SignInfo> = self.all_signs.iter()
+        let results: Vec<SignInfo> = self
+            .all_signs
+            .iter()
             .filter(|sig| {
                 let category_str = match &sig.category {
                     SignCategory::Determinative => "determinative",
@@ -172,8 +186,6 @@ pub fn create_sign_database() -> ModelResult<Box<dyn SignDatabase>> {
     ))?;
     Ok(Box::new(db))
 }
-
-
 
 /// One entry in `sign-info.json` (`@jsesh/glyphs` exported sign data).
 #[derive(Debug, Clone, serde::Deserialize)]
@@ -202,7 +214,9 @@ impl SignInfoJson {
     fn into_sign_info(self) -> SignInfo {
         let name_en = self.t.first().cloned().unwrap_or_else(|| self.c.clone());
         SignInfo {
-            code: ManuelDeCodage::parse(&self.c).unwrap_or_else(|_| ManuelDeCodage { code: self.c.clone() }),
+            code: ManuelDeCodage::parse(&self.c).unwrap_or_else(|_| ManuelDeCodage {
+                code: self.c.clone(),
+            }),
             name_en,
             name_fr: None,
             unicode: None,

@@ -106,7 +106,12 @@ impl ChangeObserver {
     }
 
     /// Record a reordering of a top-level item.
-    pub fn record_reorder(&mut self, element_id: uuid::Uuid, old_position: usize, new_position: usize) {
+    pub fn record_reorder(
+        &mut self,
+        element_id: uuid::Uuid,
+        old_position: usize,
+        new_position: usize,
+    ) {
         self.push_change(ChangeRecord::ReorderElement {
             element_id,
             old_position,
@@ -289,22 +294,38 @@ pub fn redo_change(text: &mut HieroglyphicText, observer: &mut ChangeObserver) -
 /// Apply a change forward.
 fn apply_change(text: &mut HieroglyphicText, change: &ChangeRecord) -> ModelResult<()> {
     match change {
-        ChangeRecord::AddElement { hierarchoglyph, position } => {
+        ChangeRecord::AddElement {
+            hierarchoglyph,
+            position,
+        } => {
             let pos = (*position).min(text.top_items.len());
-            text.top_items.insert(pos, TopItem::Hieroglyph(hierarchoglyph.clone()));
+            text.top_items
+                .insert(pos, TopItem::Hieroglyph(hierarchoglyph.clone()));
         }
-        ChangeRecord::RemoveElement { element: _, position } => {
+        ChangeRecord::RemoveElement {
+            element: _,
+            position,
+        } => {
             if *position >= text.top_items.len() {
                 return Err(ModelError::ObserverNotFound);
             }
             text.top_items.remove(*position);
         }
-        ChangeRecord::ModifyElement { element_id, new_orientation, new_size, .. } => {
+        ChangeRecord::ModifyElement {
+            element_id,
+            new_orientation,
+            new_size,
+            ..
+        } => {
             let h = find_hieroglyph_mut(text, *element_id)?;
             h.orientation = *new_orientation;
             h.size = *new_size;
         }
-        ChangeRecord::ReorderElement { old_position, new_position, .. } => {
+        ChangeRecord::ReorderElement {
+            old_position,
+            new_position,
+            ..
+        } => {
             move_item(text, *old_position, *new_position)?;
         }
     }
@@ -324,12 +345,21 @@ fn apply_inverse(text: &mut HieroglyphicText, change: &ChangeRecord) -> ModelRes
             let pos = (*position).min(text.top_items.len());
             text.top_items.insert(pos, element.clone());
         }
-        ChangeRecord::ModifyElement { element_id, old_orientation, old_size, .. } => {
+        ChangeRecord::ModifyElement {
+            element_id,
+            old_orientation,
+            old_size,
+            ..
+        } => {
             let h = find_hieroglyph_mut(text, *element_id)?;
             h.orientation = *old_orientation;
             h.size = *old_size;
         }
-        ChangeRecord::ReorderElement { old_position, new_position, .. } => {
+        ChangeRecord::ReorderElement {
+            old_position,
+            new_position,
+            ..
+        } => {
             // Reverse: move back from new_position to old_position
             move_item(text, *new_position, *old_position)?;
         }
@@ -337,7 +367,10 @@ fn apply_inverse(text: &mut HieroglyphicText, change: &ChangeRecord) -> ModelRes
     Ok(())
 }
 
-fn find_hieroglyph_mut(text: &mut HieroglyphicText, id: uuid::Uuid) -> ModelResult<&mut Hieroglyph> {
+fn find_hieroglyph_mut(
+    text: &mut HieroglyphicText,
+    id: uuid::Uuid,
+) -> ModelResult<&mut Hieroglyph> {
     for item in &mut text.top_items {
         if let TopItem::Hieroglyph(h) = item {
             if h.id == id {

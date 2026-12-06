@@ -325,7 +325,9 @@ impl ParserState {
             MdcSymbolCode::TextSuper => {
                 self.advance();
                 match value {
-                    SymbolValue::TextSuper(text) => AstTopItem::Superscript(AstSuperscript { text }),
+                    SymbolValue::TextSuper(text) => {
+                        AstTopItem::Superscript(AstSuperscript { text })
+                    }
                     _ => return Err(self.value_error("superscript text")),
                 }
             }
@@ -373,12 +375,12 @@ impl ParserState {
                     options: self.parse_opt_option_list()?,
                 })
             }
-            MdcSymbolCode::Haplography => {
-                AstTopItem::RunningAnnotation(self.parse_running_annotation(AstRunningAnnotationKind::Haplography)?)
-            }
-            MdcSymbolCode::Lacuna => {
-                AstTopItem::RunningAnnotation(self.parse_running_annotation(AstRunningAnnotationKind::Lacuna)?)
-            }
+            MdcSymbolCode::Haplography => AstTopItem::RunningAnnotation(
+                self.parse_running_annotation(AstRunningAnnotationKind::Haplography)?,
+            ),
+            MdcSymbolCode::Lacuna => AstTopItem::RunningAnnotation(
+                self.parse_running_annotation(AstRunningAnnotationKind::Lacuna)?,
+            ),
             _ => {
                 if self.at_cadrat_start() {
                     AstTopItem::Cadrat(self.parse_cadrat_with_shading()?)
@@ -708,10 +710,7 @@ impl ParserState {
             MdcSymbolCode::Overwrite => {
                 self.advance();
                 let second = self.parse_hieroglyph()?;
-                Ok(AstInnerGroup::Overwrite(AstOverwrite {
-                    first,
-                    second,
-                }))
+                Ok(AstInnerGroup::Overwrite(AstOverwrite { first, second }))
             }
             _ => Ok(AstInnerGroup::Hieroglyph(first)),
         }
@@ -832,7 +831,9 @@ impl ParserState {
                         _ => return Err(self.value_error("toggle")),
                     }
                 }
-                _ if self.at_cadrat_start() => AstBasicItem::Cadrat(self.parse_cadrat_with_shading()?),
+                _ if self.at_cadrat_start() => {
+                    AstBasicItem::Cadrat(self.parse_cadrat_with_shading()?)
+                }
                 _ => break,
             };
             items.push(item);

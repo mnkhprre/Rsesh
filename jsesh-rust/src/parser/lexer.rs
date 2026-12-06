@@ -271,8 +271,7 @@ fn match_alphabetic_text(chars: &[char], pos: usize) -> Option<usize> {
             i += 2;
         } else if c != '+' {
             i += 1;
-        } else if i + 1 < chars.len()
-            && !(chars[i + 1].is_ascii_lowercase() || chars[i + 1] == '+')
+        } else if i + 1 < chars.len() && !(chars[i + 1].is_ascii_lowercase() || chars[i + 1] == '+')
         {
             // '+' not followed by lowercase/+ => consume as content
             i += 2;
@@ -820,7 +819,10 @@ static INITIAL_RULES: &[(TokenType, Matcher)] = &[
     (TokenType::SentenceEndCandidate, match_sentence_end),
     (TokenType::Separator, match_separator),
     (TokenType::Semicolon, match_semicolon),
-    (TokenType::ShadingToggleLiteral, match_shading_toggle_literal),
+    (
+        TokenType::ShadingToggleLiteral,
+        match_shading_toggle_literal,
+    ),
     (TokenType::HashDashOrSpaces, match_hash_dash_or_spaces),
     (TokenType::HashAlone, m_hash_alone),
     (TokenType::ShadingOn, m_shading_on),
@@ -836,28 +838,58 @@ static INITIAL_RULES: &[(TokenType, Matcher)] = &[
     (TokenType::Star, m_star),
     (TokenType::OpenBrace, m_open_brace),
     (TokenType::OldCartouchePlain, m_old_cartouche_plain),
-    (TokenType::OldCartoucheTypedPart, match_old_cartouche_typed_part),
+    (
+        TokenType::OldCartoucheTypedPart,
+        match_old_cartouche_typed_part,
+    ),
     (TokenType::OldCartoucheTyped, match_old_cartouche_typed),
     (TokenType::OldCartouchePart, match_old_cartouche_part),
-    (TokenType::CartoucheStartTypedPart, match_cartouche_start_typed_part),
+    (
+        TokenType::CartoucheStartTypedPart,
+        match_cartouche_start_typed_part,
+    ),
     (TokenType::CartoucheStartTyped, match_cartouche_start_typed),
     (TokenType::CartoucheStartPart, match_cartouche_start_part),
     (TokenType::CartoucheEndDefault, m_cartouche_end_default),
-    (TokenType::CartoucheEndTypedPart, match_cartouche_end_typed_part),
+    (
+        TokenType::CartoucheEndTypedPart,
+        match_cartouche_end_typed_part,
+    ),
     (TokenType::CartoucheEndTyped, match_cartouche_end_typed),
     (TokenType::CartoucheEndPart, match_cartouche_end_part),
     (TokenType::PhilErasedSignsBegin, m_phil_erased_begin),
-    (TokenType::PhilEditorSuperfluousBegin, m_phil_editor_superfluous_begin),
-    (TokenType::PhilPreviouslyReadableBegin, m_phil_previously_readable_begin),
-    (TokenType::PhilScribeAdditionBegin, m_phil_scribe_addition_begin),
-    (TokenType::PhilEditorAdditionBegin, m_phil_editor_addition_begin),
+    (
+        TokenType::PhilEditorSuperfluousBegin,
+        m_phil_editor_superfluous_begin,
+    ),
+    (
+        TokenType::PhilPreviouslyReadableBegin,
+        m_phil_previously_readable_begin,
+    ),
+    (
+        TokenType::PhilScribeAdditionBegin,
+        m_phil_scribe_addition_begin,
+    ),
+    (
+        TokenType::PhilEditorAdditionBegin,
+        m_phil_editor_addition_begin,
+    ),
     (TokenType::PhilErasedSignsEnd, m_phil_erased_end),
-    (TokenType::PhilEditorSuperfluousEnd, m_phil_editor_superfluous_end),
-    (TokenType::PhilPreviouslyReadableEnd, m_phil_previously_readable_end),
+    (
+        TokenType::PhilEditorSuperfluousEnd,
+        m_phil_editor_superfluous_end,
+    ),
+    (
+        TokenType::PhilPreviouslyReadableEnd,
+        m_phil_previously_readable_end,
+    ),
     (TokenType::PhilScribeAdditionEnd, m_phil_scribe_addition_end),
     (TokenType::PhilEditorAdditionEnd, m_phil_editor_addition_end),
     (TokenType::PhilMinorAdditionEnd, m_phil_minor_addition_end),
-    (TokenType::PhilMinorAdditionBegin, m_phil_minor_addition_begin),
+    (
+        TokenType::PhilMinorAdditionBegin,
+        m_phil_minor_addition_begin,
+    ),
     (TokenType::PhilDubiousEnd, m_phil_dubious_end),
     (TokenType::PhilDubiousBegin, m_phil_dubious_begin),
     (TokenType::LParen, m_lparen),
@@ -1004,7 +1036,11 @@ impl MdcLexer {
             TokenType::DoubleRightCurly | TokenType::CloseBrace => self.state = LexState::Initial,
             _ => {}
         }
-        Some((token_type, self.chars[start..self.pos].iter().collect(), start))
+        Some((
+            token_type,
+            self.chars[start..self.pos].iter().collect(),
+            start,
+        ))
     }
 
     /// Track whether the following whitespace is significant and whether `#`
@@ -1025,10 +1061,12 @@ impl MdcLexer {
             text: text.to_string(),
             position: start,
         };
-        let sign = |subtype: SignSubType| symbol(MdcSymbolCode::Hieroglyph, SymbolValue::Sign(subtype));
+        let sign =
+            |subtype: SignSubType| symbol(MdcSymbolCode::Hieroglyph, SymbolValue::Sign(subtype));
         let plain = |subtype: PlainSignSubType| sign(SignSubType::Plain(subtype));
         let toggle = |kind: ToggleType| symbol(MdcSymbolCode::Toggle, SymbolValue::Toggle(kind));
-        let character = |index: usize, fallback: char| chars.get(index).copied().unwrap_or(fallback);
+        let character =
+            |index: usize, fallback: char| chars.get(index).copied().unwrap_or(fallback);
         let digit = |index: usize| character(index, '0') as u8 - b'0';
 
         let result = match token_type {
@@ -1070,7 +1108,9 @@ impl MdcLexer {
                 MdcSymbolCode::Lacuna,
                 SymbolValue::Size(running_line_size(text)),
             ),
-            TokenType::StartHieroglyphs => symbol(MdcSymbolCode::StartHieroglyphs, SymbolValue::None),
+            TokenType::StartHieroglyphs => {
+                symbol(MdcSymbolCode::StartHieroglyphs, SymbolValue::None)
+            }
             TokenType::TextSuper => symbol(
                 MdcSymbolCode::TextSuper,
                 SymbolValue::TextSuper(text.chars().skip(1).collect()),
@@ -1094,7 +1134,10 @@ impl MdcLexer {
             TokenType::ShadingToggleLiteral => toggle(ToggleType::ShadingToggle),
             TokenType::HashDashOrSpaces => {
                 if self.just_after_sign {
-                    symbol(MdcSymbolCode::Shading, SymbolValue::Shading("#1234".to_string()))
+                    symbol(
+                        MdcSymbolCode::Shading,
+                        SymbolValue::Shading("#1234".to_string()),
+                    )
                 } else {
                     toggle(ToggleType::ShadingToggle)
                 }
@@ -1114,13 +1157,19 @@ impl MdcLexer {
             TokenType::ToggleLineLacuna => toggle(ToggleType::LineLacuna),
             TokenType::ToggleOmit => toggle(ToggleType::Omit),
             TokenType::ToggleBlackRed => toggle(ToggleType::BlackRed),
-            TokenType::Shading => symbol(MdcSymbolCode::Shading, SymbolValue::Shading(text.to_string())),
+            TokenType::Shading => symbol(
+                MdcSymbolCode::Shading,
+                SymbolValue::Shading(text.to_string()),
+            ),
             TokenType::Colon => symbol(MdcSymbolCode::Colon, SymbolValue::None),
             TokenType::Star => symbol(MdcSymbolCode::Star, SymbolValue::None),
             TokenType::OpenBrace => symbol(MdcSymbolCode::OpenBrace, SymbolValue::None),
             TokenType::OldCartouchePlain => symbol(
                 MdcSymbolCode::BeginOldCartouche,
-                SymbolValue::OldCartouche(OldCartoucheValue { code: 'c', part: 'a' }),
+                SymbolValue::OldCartouche(OldCartoucheValue {
+                    code: 'c',
+                    part: 'a',
+                }),
             ),
             TokenType::OldCartoucheTypedPart => symbol(
                 MdcSymbolCode::BeginOldCartouche,
@@ -1192,8 +1241,12 @@ impl MdcLexer {
                     part: digit(0),
                 }),
             ),
-            TokenType::PhilErasedSignsBegin => self.philology(PhilologyKind::ErasedSigns, true, text, start),
-            TokenType::PhilErasedSignsEnd => self.philology(PhilologyKind::ErasedSigns, false, text, start),
+            TokenType::PhilErasedSignsBegin => {
+                self.philology(PhilologyKind::ErasedSigns, true, text, start)
+            }
+            TokenType::PhilErasedSignsEnd => {
+                self.philology(PhilologyKind::ErasedSigns, false, text, start)
+            }
             TokenType::PhilEditorSuperfluousBegin => {
                 self.philology(PhilologyKind::EditorSuperfluous, true, text, start)
             }
@@ -1224,19 +1277,21 @@ impl MdcLexer {
             TokenType::PhilMinorAdditionEnd => {
                 self.philology(PhilologyKind::MinorAddition, false, text, start)
             }
-            TokenType::PhilDubiousBegin => self.philology(PhilologyKind::Dubious, true, text, start),
+            TokenType::PhilDubiousBegin => {
+                self.philology(PhilologyKind::Dubious, true, text, start)
+            }
             TokenType::PhilDubiousEnd => self.philology(PhilologyKind::Dubious, false, text, start),
             TokenType::LParen => symbol(MdcSymbolCode::LParen, SymbolValue::None),
             TokenType::RParen => symbol(MdcSymbolCode::RParen, SymbolValue::None),
             TokenType::OverwriteDoubleHash => symbol(MdcSymbolCode::Overwrite, SymbolValue::None),
             TokenType::Amp => symbol(MdcSymbolCode::Amp, SymbolValue::None),
             TokenType::GrammarEquals => symbol(MdcSymbolCode::Grammar, SymbolValue::None),
-            TokenType::ModifierQuestion
-            | TokenType::ModifierR
-            | TokenType::ModifierGeneric => symbol(
-                MdcSymbolCode::Modifier,
-                SymbolValue::Modifier(parse_modifier(text)),
-            ),
+            TokenType::ModifierQuestion | TokenType::ModifierR | TokenType::ModifierGeneric => {
+                symbol(
+                    MdcSymbolCode::Modifier,
+                    SymbolValue::Modifier(parse_modifier(text)),
+                )
+            }
             TokenType::SignBacktick | TokenType::SignCode => plain(PlainSignSubType::MdcCode),
             TokenType::SignRedPoint => plain(PlainSignSubType::RedPoint),
             TokenType::SignBlackPoint => plain(PlainSignSubType::BlackPoint),
@@ -1251,7 +1306,9 @@ impl MdcLexer {
             TokenType::LigAfter => symbol(MdcSymbolCode::LigAfter, SymbolValue::None),
             TokenType::LigBefore => symbol(MdcSymbolCode::LigBefore, SymbolValue::None),
             TokenType::DoubleLeftCurly => symbol(MdcSymbolCode::DoubleLeftCurly, SymbolValue::None),
-            TokenType::DoubleRightCurly => symbol(MdcSymbolCode::DoubleRightCurly, SymbolValue::None),
+            TokenType::DoubleRightCurly => {
+                symbol(MdcSymbolCode::DoubleRightCurly, SymbolValue::None)
+            }
             TokenType::CloseBrace => symbol(MdcSymbolCode::CloseBrace, SymbolValue::None),
             TokenType::Comma => symbol(MdcSymbolCode::Comma, SymbolValue::None),
             TokenType::Equal => symbol(MdcSymbolCode::Equal, SymbolValue::None),
@@ -1259,23 +1316,19 @@ impl MdcLexer {
                 MdcSymbolCode::Integer,
                 SymbolValue::Integer(parse_i32(text)),
             ),
-            TokenType::PropertyIdentifier => {
-                symbol(MdcSymbolCode::Identifier, SymbolValue::Identifier(text.to_string()))
-            }
-            TokenType::Unknown => {
-                symbol(MdcSymbolCode::Unknown, SymbolValue::Unknown(text.to_string()))
-            }
+            TokenType::PropertyIdentifier => symbol(
+                MdcSymbolCode::Identifier,
+                SymbolValue::Identifier(text.to_string()),
+            ),
+            TokenType::Unknown => symbol(
+                MdcSymbolCode::Unknown,
+                SymbolValue::Unknown(text.to_string()),
+            ),
         };
         Some(result)
     }
 
-    fn philology(
-        &self,
-        kind: PhilologyKind,
-        begin: bool,
-        text: &str,
-        start: usize,
-    ) -> MdcSymbol {
+    fn philology(&self, kind: PhilologyKind, begin: bool, text: &str, start: usize) -> MdcSymbol {
         if self.philology_as_signs {
             MdcSymbol {
                 code: MdcSymbolCode::Hieroglyph,

@@ -2,7 +2,6 @@
 ///
 /// Loads the glyph index exported by `jseshJsExport`
 /// (`jsesh-js/packages/glyphs/data/glyph-index.json`).
-
 use crate::model::{ModelError, ModelResult};
 use serde::{Deserialize, Serialize};
 use std::collections::HashMap;
@@ -40,7 +39,10 @@ impl GlyphIndex {
 
     /// Resolve canonical code.
     pub fn canonical_code(&self, code: &str) -> String {
-        self.canonical.get(code).cloned().unwrap_or_else(|| code.to_string())
+        self.canonical
+            .get(code)
+            .cloned()
+            .unwrap_or_else(|| code.to_string())
     }
 }
 
@@ -93,7 +95,9 @@ pub trait GlyphProvider {
     /// All known canonical codes.
     fn codes(&self) -> Vec<String>;
     /// Native glyph size (width, height) if known (Phase 5).
-    fn size(&self, _code: &str) -> Option<(f32, f32)> { None }
+    fn size(&self, _code: &str) -> Option<(f32, f32)> {
+        None
+    }
 }
 
 /// File-based provider reading `glyph-index.json` + `glyphs/*.json`.

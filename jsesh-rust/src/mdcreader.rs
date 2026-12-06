@@ -12,8 +12,8 @@
 
 use uuid::Uuid;
 
-use crate::model::*;
 use crate::layout_settings::{is_layout_setting_name, parse_flag, parse_layout_setting};
+use crate::model::*;
 use crate::parser::ast::*;
 use crate::parser::parser::parse_document;
 use crate::parser::symbols::SignSubType;
@@ -77,13 +77,12 @@ impl AstModelBuilder {
 /// and of `jsesh.io.document.JSeshInfoReader`.
 pub fn strip_jsesh_header(source: &str) -> &str {
     let mut pos = 0;
-    if let Some(rest) = source.strip_prefix('\u{feff}') {        pos = source.len() - rest.len();
+    if let Some(rest) = source.strip_prefix('\u{feff}') {
+        pos = source.len() - rest.len();
     }
     while source[pos..].starts_with("++JSesh_") {
         let rest = &source[pos..];
-        let end = rest
-            .find(|c| c == '\n' || c == '\r')
-            .unwrap_or(rest.len());
+        let end = rest.find(|c| c == '\n' || c == '\r').unwrap_or(rest.len());
         pos += end;
         if pos < source.len() {
             if source[pos..].starts_with("\r\n") {
@@ -379,12 +378,10 @@ fn basic_items_to_top_items_preserving(list: &AstBasicItemList) -> Vec<TopItem> 
     for item in &list.items {
         match item {
             AstBasicItem::Cadrat(cadrat) => out.extend(build_cadrat_items(cadrat)),
-            AstBasicItem::AlphabeticText(t) => {
-                out.push(TopItem::AlphabeticText(AlphabeticText {
-                    text: t.text.clone(),
-                    script: Some(t.script_code.clone()),
-                }))
-            }
+            AstBasicItem::AlphabeticText(t) => out.push(TopItem::AlphabeticText(AlphabeticText {
+                text: t.text.clone(),
+                script: Some(t.script_code.clone()),
+            })),
             AstBasicItem::StartHieroglyphicText(_) | AstBasicItem::Toggle(_) => {}
         }
     }
@@ -471,7 +468,10 @@ fn build_cartouche(c: &AstCartouche) -> TopItem {
     };
     TopItem::Cartouche(Cartouche {
         id: Uuid::new_v4(),
-        text: HieroglyphicText { top_items: inner, metadata: ModelMetadata::default() },
+        text: HieroglyphicText {
+            top_items: inner,
+            metadata: ModelMetadata::default(),
+        },
         orientation: TextOrientation::Horizontal,
         decoration: None,
         kind,
@@ -553,8 +553,12 @@ fn map_kerning_axis(axis: KerningAxis) -> ModelKerningAxis {
 fn map_philology_kind(kind: crate::parser::symbols::PhilologyKind) -> ModelPhilologyKind {
     match kind {
         crate::parser::symbols::PhilologyKind::ErasedSigns => ModelPhilologyKind::ErasedSigns,
-        crate::parser::symbols::PhilologyKind::EditorSuperfluous => ModelPhilologyKind::EditorSuperfluous,
-        crate::parser::symbols::PhilologyKind::PreviouslyReadable => ModelPhilologyKind::PreviouslyReadable,
+        crate::parser::symbols::PhilologyKind::EditorSuperfluous => {
+            ModelPhilologyKind::EditorSuperfluous
+        }
+        crate::parser::symbols::PhilologyKind::PreviouslyReadable => {
+            ModelPhilologyKind::PreviouslyReadable
+        }
         crate::parser::symbols::PhilologyKind::ScribeAddition => ModelPhilologyKind::ScribeAddition,
         crate::parser::symbols::PhilologyKind::EditorAddition => ModelPhilologyKind::EditorAddition,
         crate::parser::symbols::PhilologyKind::MinorAddition => ModelPhilologyKind::MinorAddition,
@@ -563,8 +567,9 @@ fn map_philology_kind(kind: crate::parser::symbols::PhilologyKind) -> ModelPhilo
 }
 
 fn to_model_hieroglyph(h: &AstHieroglyph) -> Hieroglyph {
-    let sign_code = ManuelDeCodage::parse(&h.code)
-        .unwrap_or_else(|_| ManuelDeCodage { code: h.code.clone() });
+    let sign_code = ManuelDeCodage::parse(&h.code).unwrap_or_else(|_| ManuelDeCodage {
+        code: h.code.clone(),
+    });
     let sub_type = match &h.sign_type {
         SignSubType::Plain(_) | SignSubType::Philology(_) => HieroglyphSubType::Regular,
     };

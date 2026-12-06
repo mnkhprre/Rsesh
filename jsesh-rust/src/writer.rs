@@ -1,3 +1,4 @@
+use crate::layout_settings::{format_layout_setting, SettingValue, LAYOUT_SETTINGS};
 /// MDC writer (Phase 3, Faz 2 canonical subset): model -> MDC string.
 ///
 /// Port direction of `jsesh-js` `MdCModelWriter`. Correct Manuel de Codage
@@ -5,9 +6,7 @@
 /// `?N`, `+script…+s`, `%tab`, `{l…}`/`{L…}`, `%zone`, `%haplography`,
 /// `%lacuna`, sign modifiers, cartouche/cadrat/complex-ligature grouping).
 /// Full `JSESH1` output and `.gly`-exact round-trip are a follow-up.
-
 use crate::model::*;
-use crate::layout_settings::{format_layout_setting, SettingValue, LAYOUT_SETTINGS};
 
 /// Serialize a hieroglyphic text back to MDC.
 pub fn to_mdc(text: &HieroglyphicText) -> String {
@@ -49,7 +48,12 @@ fn write_top_item(parts: &mut Vec<String>, item: &TopItem) {
             if inner.is_empty() {
                 parts.push(format!("{}{}", cartouche_open(c), cartouche_close(c)));
             } else {
-                parts.push(format!("{} {} {}", cartouche_open(c), inner, cartouche_close(c)));
+                parts.push(format!(
+                    "{} {} {}",
+                    cartouche_open(c),
+                    inner,
+                    cartouche_close(c)
+                ));
             }
         }
         TopItem::Cadrat(c) => {
@@ -143,9 +147,11 @@ fn write_top_item(parts: &mut Vec<String>, item: &TopItem) {
                 .collect::<Vec<_>>()
                 .join("&&"),
         ),
-        TopItem::Overwrite(o) => {
-            parts.push(format!("{}##{}", hieroglyph_mdc(&o.first), hieroglyph_mdc(&o.second)))
-        }
+        TopItem::Overwrite(o) => parts.push(format!(
+            "{}##{}",
+            hieroglyph_mdc(&o.first),
+            hieroglyph_mdc(&o.second)
+        )),
         TopItem::Insert(i) => parts.push(render_insert(i)),
         TopItem::Stack(s) => parts.push(format!(
             "%stack({},{})",
@@ -374,7 +380,10 @@ fn render_philology(p: &Philology) -> String {
     format!("{open}{}{}", render_children(&p.content), close)
 }
 
-fn philology_markers(open: ModelPhilologyKind, close: ModelPhilologyKind) -> (&'static str, &'static str) {
+fn philology_markers(
+    open: ModelPhilologyKind,
+    close: ModelPhilologyKind,
+) -> (&'static str, &'static str) {
     // Best-effort canonical markers; preserves common cases.
     let o = match open {
         ModelPhilologyKind::ErasedSigns => "[[",

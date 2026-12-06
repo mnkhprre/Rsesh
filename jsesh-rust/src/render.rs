@@ -4,14 +4,15 @@
 /// hieroglyph cells, line/page breaks, cartouche framing, cadrat grouping.
 /// Real glyph shapes require a GlyphProvider (JS port already renders those);
 /// here we emit structured SVG + codes for Rust-side rendering.
-
 use crate::model::*;
 
 const CELL: f32 = 40.0;
 const PADDING: f32 = 10.0;
 
 fn esc(s: &str) -> String {
-    s.replace('&', "&amp;").replace('<', "&lt;").replace('>', "&gt;")
+    s.replace('&', "&amp;")
+        .replace('<', "&lt;")
+        .replace('>', "&gt;")
 }
 
 /// Render a hieroglyphic text to an SVG string (basic layout).
@@ -22,7 +23,15 @@ pub fn render_to_svg(text: &HieroglyphicText) -> String {
     let mut max_w = CELL;
     let line_height = CELL;
 
-    render_items(&text.top_items, &mut body, &mut x, &mut y, PADDING, line_height, &mut max_w);
+    render_items(
+        &text.top_items,
+        &mut body,
+        &mut x,
+        &mut y,
+        PADDING,
+        line_height,
+        &mut max_w,
+    );
 
     let width = (max_w + PADDING).max(100.0);
     let height = (y + line_height + PADDING).max(100.0);
@@ -55,7 +64,9 @@ fn render_items(
             TopItem::Hieroglyph(h) => {
                 render_glyph(h, out, *x, *y);
                 *x += CELL;
-                if *x > *max_w { *max_w = *x; }
+                if *x > *max_w {
+                    *max_w = *x;
+                }
             }
             TopItem::LineBreak => {
                 *x = left;
@@ -73,7 +84,15 @@ fn render_items(
                 let mut ix = cx + 6.0;
                 let mut iy = cy + 6.0;
                 let mut imax = cx + inner_w;
-                render_items(&c.text.top_items, &mut inner_body, &mut ix, &mut iy, cx + 6.0, line_height - 8.0, &mut imax);
+                render_items(
+                    &c.text.top_items,
+                    &mut inner_body,
+                    &mut ix,
+                    &mut iy,
+                    cx + 6.0,
+                    line_height - 8.0,
+                    &mut imax,
+                );
                 let w = (imax - cx).max(CELL) + 12.0;
                 let h = line_height;
                 out.push_str(&format!(
@@ -82,7 +101,9 @@ fn render_items(
                 ));
                 out.push_str(&inner_body);
                 *x += w + 4.0;
-                if *x > *max_w { *max_w = *x; }
+                if *x > *max_w {
+                    *max_w = *x;
+                }
             }
             TopItem::Cadrat(c) => {
                 let inner_w = estimate_width(&c.children);
@@ -90,10 +111,20 @@ fn render_items(
                 let mut ix = *x + 2.0;
                 let mut iy = *y + 2.0;
                 let mut imax = *x + inner_w;
-                render_items(&c.children, &mut inner_body, &mut ix, &mut iy, *x + 2.0, line_height / 2.0, &mut imax);
+                render_items(
+                    &c.children,
+                    &mut inner_body,
+                    &mut ix,
+                    &mut iy,
+                    *x + 2.0,
+                    line_height / 2.0,
+                    &mut imax,
+                );
                 out.push_str(&inner_body);
                 *x += inner_w.max(CELL * 0.5);
-                if *x > *max_w { *max_w = *x; }
+                if *x > *max_w {
+                    *max_w = *x;
+                }
             }
             TopItem::AlphabeticText(t) => {
                 out.push_str(&format!(
@@ -101,7 +132,9 @@ fn render_items(
                     *x + 4.0, *y + CELL / 2.0, esc(&t.text)
                 ));
                 *x += (t.text.len() as f32 * 8.0).max(20.0);
-                if *x > *max_w { *max_w = *x; }
+                if *x > *max_w {
+                    *max_w = *x;
+                }
             }
             TopItem::Zone(z) => {
                 let inner_w = estimate_width(&z.content.items);
@@ -109,7 +142,15 @@ fn render_items(
                 let mut ix = *x + 4.0;
                 let mut iy = *y + 4.0;
                 let mut imax = *x + inner_w;
-                render_items(&z.content.items, &mut inner_body, &mut ix, &mut iy, *x + 4.0, line_height - 8.0, &mut imax);
+                render_items(
+                    &z.content.items,
+                    &mut inner_body,
+                    &mut ix,
+                    &mut iy,
+                    *x + 4.0,
+                    line_height - 8.0,
+                    &mut imax,
+                );
                 let w = (imax - *x).max(CELL) + 8.0;
                 out.push_str(&format!(
                     "<rect x=\"{}\" y=\"{}\" width=\"{}\" height=\"{}\" fill=\"none\" stroke=\"#5a6b8c\" stroke-dasharray=\"3 2\"/>",
@@ -117,12 +158,17 @@ fn render_items(
                 ));
                 out.push_str(&inner_body);
                 *x += w + 4.0;
-                if *x > *max_w { *max_w = *x; }
+                if *x > *max_w {
+                    *max_w = *x;
+                }
             }
             TopItem::HRule => {
                 out.push_str(&format!(
                     "<line x1=\"{}\" y1=\"{}\" x2=\"{}\" y2=\"{}\" stroke=\"#333\"/>",
-                    *x, *y + CELL / 2.0, *x + CELL, *y + CELL / 2.0
+                    *x,
+                    *y + CELL / 2.0,
+                    *x + CELL,
+                    *y + CELL / 2.0
                 ));
                 *x += CELL;
             }
@@ -149,7 +195,8 @@ fn render_glyph(h: &Hieroglyph, out: &mut String, x: f32, y: f32) {
     if !h.modifiers.is_empty() {
         out.push_str(&format!(
             "<circle cx=\"{}\" cy=\"{}\" r=\"3\" fill=\"#d33\"/>",
-            x + CELL - 6.0, y + 6.0
+            x + CELL - 6.0,
+            y + 6.0
         ));
     }
 }

@@ -88,7 +88,9 @@ pub fn embedded_signs_from_map(properties: &[(String, String)]) -> EmbeddedSigns
             continue;
         }
         let code = key[SIGN_PREFIX.len()..].to_string();
-        let Some(id) = embedded_sign_id(&code) else { continue };
+        let Some(id) = embedded_sign_id(&code) else {
+            continue;
+        };
         let parts: Vec<&str> = value.trim().split_whitespace().collect();
         let malformed = parts.len() != 5 || parts[1] != EMBEDDED_SIGN_FORMAT_VERSION;
         if malformed {
@@ -101,7 +103,11 @@ pub fn embedded_signs_from_map(properties: &[(String, String)]) -> EmbeddedSigns
         };
         let sign = EmbeddedSign {
             code,
-            variant_of: if parts[0] == NONE { None } else { Some(parts[0].to_string()) },
+            variant_of: if parts[0] == NONE {
+                None
+            } else {
+                Some(parts[0].to_string())
+            },
             description,
             svg: parts[3].to_string(),
             rendering: parts[4].to_string(),

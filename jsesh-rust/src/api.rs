@@ -1,6 +1,6 @@
 use crate::model::*;
-use crate::undo::*;
 use crate::signs::*;
+use crate::undo::*;
 
 // ============================================================
 // Convenience Functions
@@ -30,10 +30,7 @@ pub fn create_hieroglyph(code: &str) -> ModelResult<Hieroglyph> {
 }
 
 /// Convenience function to add a hierarch glyph to a document
-pub fn add_hieroglyph_to_document(
-    text: &mut HieroglyphicText,
-    code: &str,
-) -> ModelResult<()> {
+pub fn add_hieroglyph_to_document(text: &mut HieroglyphicText, code: &str) -> ModelResult<()> {
     let hieroglyph = create_hieroglyph(code)?;
     // Simplified: just push a top item
     text.top_items.push(TopItem::Hieroglyph(hieroglyph));
@@ -41,10 +38,7 @@ pub fn add_hieroglyph_to_document(
 }
 
 /// Convenience function to remove a hierarch glyph by ID
-pub fn remove_hieroglyph_by_id(
-    text: &mut HieroglyphicText,
-    id: &uuid::Uuid,
-) -> ModelResult<()> {
+pub fn remove_hieroglyph_by_id(text: &mut HieroglyphicText, id: &uuid::Uuid) -> ModelResult<()> {
     let original_len = text.top_items.len();
     let id_to_remove = *id;
     text.top_items.retain(|item| {
@@ -72,26 +66,22 @@ pub fn create_document_state_fn() -> DocumentState {
 }
 
 /// Convenience function to add a hierarch glyph with undo support
-pub fn add_hieroglyph_with_undo(
-    state: &mut DocumentState,
-    code: &str,
-) -> ModelResult<()> {
+pub fn add_hieroglyph_with_undo(state: &mut DocumentState, code: &str) -> ModelResult<()> {
     let mut text = state.document_mut().to_owned();
     add_hieroglyph_to_document(&mut text, code)?;
     // The added hieroglyph is pushed at the end; record it at that position.
     let position = text.top_items.len().saturating_sub(1);
     if let Some(TopItem::Hieroglyph(hieroglyph)) = text.top_items.last() {
-        state.observer_mut().record_add(hieroglyph.clone(), position);
+        state
+            .observer_mut()
+            .record_add(hieroglyph.clone(), position);
     }
     state.document_mut().replace_with(&text);
     Ok(())
 }
 
 /// Convenience function to remove a hierarch glyph with undo support
-pub fn remove_hieroglyph_with_undo(
-    state: &mut DocumentState,
-    id: &uuid::Uuid,
-) -> ModelResult<()> {
+pub fn remove_hieroglyph_with_undo(state: &mut DocumentState, id: &uuid::Uuid) -> ModelResult<()> {
     let mut text = state.document_mut().to_owned();
     // Find position, remove it, and record the complete removed item for restore.
     let position = text

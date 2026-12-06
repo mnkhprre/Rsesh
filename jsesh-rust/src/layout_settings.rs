@@ -63,25 +63,101 @@ pub struct LayoutSettingDef {
 
 /// The settings, in output order (`LayoutSetting` order).
 pub const LAYOUT_SETTINGS: &[LayoutSettingDef] = &[
-    LayoutSettingDef { name: "layout", kind: LayoutSettingKind::Orientation, document_default: SettingValue::Orientation(LayoutOrientation::Horizontal) },
-    LayoutSettingDef { name: "dir", kind: LayoutSettingKind::Direction, document_default: SettingValue::Direction(LayoutDirection::LeftToRight) },
-    LayoutSettingDef { name: "quadratheight", kind: LayoutSettingKind::Length, document_default: SettingValue::Length(100.0) },
-    LayoutSettingDef { name: "quadratwidth", kind: LayoutSettingKind::Length, document_default: SettingValue::Length(percent_of_default_unit(22.0)) },
-    LayoutSettingDef { name: "signheight", kind: LayoutSettingKind::Length, document_default: SettingValue::Length(100.0) },
-    LayoutSettingDef { name: "linegap", kind: LayoutSettingKind::Length, document_default: SettingValue::Length(percent_of_default_unit(6.0)) },
-    LayoutSettingDef { name: "columngap", kind: LayoutSettingKind::Length, document_default: SettingValue::Length(percent_of_default_unit(8.0)) },
-    LayoutSettingDef { name: "quadratgap", kind: LayoutSettingKind::Length, document_default: SettingValue::Length(percent_of_default_unit(2.0)) },
-    LayoutSettingDef { name: "innerquadratgap", kind: LayoutSettingKind::Length, document_default: SettingValue::Length(percent_of_default_unit(2.0)) },
-    LayoutSettingDef { name: "columnquadratgap", kind: LayoutSettingKind::Length, document_default: SettingValue::Length(percent_of_default_unit(2.0)) },
-    LayoutSettingDef { name: "cartouchelinewidth", kind: LayoutSettingKind::Length, document_default: SettingValue::Length(percent_of_default_unit(1.0)) },
-    LayoutSettingDef { name: "textbaseline", kind: LayoutSettingKind::Length, document_default: SettingValue::Length(percent_of_default_unit(4.0)) },
-    LayoutSettingDef { name: "underlinegap", kind: LayoutSettingKind::Length, document_default: SettingValue::Length(percent_of_default_unit(2.0)) },
-    LayoutSettingDef { name: "smalltextsize", kind: LayoutSettingKind::Length, document_default: SettingValue::Length(percent_of_default_unit(7.2)) },
-    LayoutSettingDef { name: "fitsigns", kind: LayoutSettingKind::Flag, document_default: SettingValue::Flag(true) },
-    LayoutSettingDef { name: "honourmaxquadratwidth", kind: LayoutSettingKind::Flag, document_default: SettingValue::Flag(true) },
-    LayoutSettingDef { name: "uniformquadratscaling", kind: LayoutSettingKind::Flag, document_default: SettingValue::Flag(false) },
-    LayoutSettingDef { name: "centresmallsigns", kind: LayoutSettingKind::Flag, document_default: SettingValue::Flag(false) },
-    LayoutSettingDef { name: "retrograde", kind: LayoutSettingKind::Flag, document_default: SettingValue::Flag(false) },
+    LayoutSettingDef {
+        name: "layout",
+        kind: LayoutSettingKind::Orientation,
+        document_default: SettingValue::Orientation(LayoutOrientation::Horizontal),
+    },
+    LayoutSettingDef {
+        name: "dir",
+        kind: LayoutSettingKind::Direction,
+        document_default: SettingValue::Direction(LayoutDirection::LeftToRight),
+    },
+    LayoutSettingDef {
+        name: "quadratheight",
+        kind: LayoutSettingKind::Length,
+        document_default: SettingValue::Length(100.0),
+    },
+    LayoutSettingDef {
+        name: "quadratwidth",
+        kind: LayoutSettingKind::Length,
+        document_default: SettingValue::Length(percent_of_default_unit(22.0)),
+    },
+    LayoutSettingDef {
+        name: "signheight",
+        kind: LayoutSettingKind::Length,
+        document_default: SettingValue::Length(100.0),
+    },
+    LayoutSettingDef {
+        name: "linegap",
+        kind: LayoutSettingKind::Length,
+        document_default: SettingValue::Length(percent_of_default_unit(6.0)),
+    },
+    LayoutSettingDef {
+        name: "columngap",
+        kind: LayoutSettingKind::Length,
+        document_default: SettingValue::Length(percent_of_default_unit(8.0)),
+    },
+    LayoutSettingDef {
+        name: "quadratgap",
+        kind: LayoutSettingKind::Length,
+        document_default: SettingValue::Length(percent_of_default_unit(2.0)),
+    },
+    LayoutSettingDef {
+        name: "innerquadratgap",
+        kind: LayoutSettingKind::Length,
+        document_default: SettingValue::Length(percent_of_default_unit(2.0)),
+    },
+    LayoutSettingDef {
+        name: "columnquadratgap",
+        kind: LayoutSettingKind::Length,
+        document_default: SettingValue::Length(percent_of_default_unit(2.0)),
+    },
+    LayoutSettingDef {
+        name: "cartouchelinewidth",
+        kind: LayoutSettingKind::Length,
+        document_default: SettingValue::Length(percent_of_default_unit(1.0)),
+    },
+    LayoutSettingDef {
+        name: "textbaseline",
+        kind: LayoutSettingKind::Length,
+        document_default: SettingValue::Length(percent_of_default_unit(4.0)),
+    },
+    LayoutSettingDef {
+        name: "underlinegap",
+        kind: LayoutSettingKind::Length,
+        document_default: SettingValue::Length(percent_of_default_unit(2.0)),
+    },
+    LayoutSettingDef {
+        name: "smalltextsize",
+        kind: LayoutSettingKind::Length,
+        document_default: SettingValue::Length(percent_of_default_unit(7.2)),
+    },
+    LayoutSettingDef {
+        name: "fitsigns",
+        kind: LayoutSettingKind::Flag,
+        document_default: SettingValue::Flag(true),
+    },
+    LayoutSettingDef {
+        name: "honourmaxquadratwidth",
+        kind: LayoutSettingKind::Flag,
+        document_default: SettingValue::Flag(true),
+    },
+    LayoutSettingDef {
+        name: "uniformquadratscaling",
+        kind: LayoutSettingKind::Flag,
+        document_default: SettingValue::Flag(false),
+    },
+    LayoutSettingDef {
+        name: "centresmallsigns",
+        kind: LayoutSettingKind::Flag,
+        document_default: SettingValue::Flag(false),
+    },
+    LayoutSettingDef {
+        name: "retrograde",
+        kind: LayoutSettingKind::Flag,
+        document_default: SettingValue::Flag(false),
+    },
 ];
 
 /// All layout settings, resolved to concrete values (`Required<TextLayoutSettings>`).
@@ -179,9 +255,15 @@ impl ResolvedLayoutSettings {
             ("linegap", SettingValue::Length(v)) => self.linegap = normalise_length(v),
             ("columngap", SettingValue::Length(v)) => self.columngap = normalise_length(v),
             ("quadratgap", SettingValue::Length(v)) => self.quadratgap = normalise_length(v),
-            ("innerquadratgap", SettingValue::Length(v)) => self.innerquadratgap = normalise_length(v),
-            ("columnquadratgap", SettingValue::Length(v)) => self.columnquadratgap = normalise_length(v),
-            ("cartouchelinewidth", SettingValue::Length(v)) => self.cartouchelinewidth = normalise_length(v),
+            ("innerquadratgap", SettingValue::Length(v)) => {
+                self.innerquadratgap = normalise_length(v)
+            }
+            ("columnquadratgap", SettingValue::Length(v)) => {
+                self.columnquadratgap = normalise_length(v)
+            }
+            ("cartouchelinewidth", SettingValue::Length(v)) => {
+                self.cartouchelinewidth = normalise_length(v)
+            }
             ("textbaseline", SettingValue::Length(v)) => self.textbaseline = normalise_length(v),
             ("underlinegap", SettingValue::Length(v)) => self.underlinegap = normalise_length(v),
             ("smalltextsize", SettingValue::Length(v)) => self.smalltextsize = normalise_length(v),
@@ -203,7 +285,10 @@ impl Default for ResolvedLayoutSettings {
 
 /// The kind of a setting, or `None` for an unknown name.
 pub fn layout_setting_kind(name: &str) -> Option<LayoutSettingKind> {
-    LAYOUT_SETTINGS.iter().find(|s| s.name == name).map(|s| s.kind)
+    LAYOUT_SETTINGS
+        .iter()
+        .find(|s| s.name == name)
+        .map(|s| s.kind)
 }
 
 pub fn is_layout_setting_name(name: &str) -> bool {

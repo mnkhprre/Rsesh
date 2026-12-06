@@ -2,7 +2,6 @@
 ///
 /// This module provides the core data types for the JSesh hieroglyphic editor ported to Rust.
 /// It mirrors the Java model structure from the original JSesh project, adapted for Rust idioms.
-
 use serde::{Deserialize, Serialize};
 
 /// Model Result Type
@@ -492,8 +491,6 @@ pub struct ModelMetadata {
     pub header_properties: Vec<(String, String)>,
 }
 
-
-
 // ---- Faz 2 model parity (additive) ------------------------------------------
 
 /// A parenthesised subgroup `(A1*A2)`.
@@ -534,7 +531,15 @@ pub struct Insert {
 /// `%insert` direction (`jsesh.model.constants.InsertDirection`).
 #[derive(Debug, Clone, Copy, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
 pub enum ModelInsertDirection {
-    Start, End, Top, Bottom, TopStart, BottomStart, TopEnd, BottomEnd, Center,
+    Start,
+    End,
+    Top,
+    Bottom,
+    TopStart,
+    BottomStart,
+    TopEnd,
+    BottomEnd,
+    Center,
 }
 
 /// `%stack(a,b)`.
@@ -552,7 +557,10 @@ pub struct Kerning {
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
-pub enum ModelKerningAxis { Horizontal, Vertical }
+pub enum ModelKerningAxis {
+    Horizontal,
+    Vertical,
+}
 
 /// A philological bracket (`[[...]]` etc.).
 #[derive(Debug, Clone, PartialEq, serde::Serialize, serde::Deserialize, Default)]
@@ -565,5 +573,12 @@ pub struct Philology {
 /// `jsesh.model.constants.ModelPhilologyKind`.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default, serde::Serialize, serde::Deserialize)]
 pub enum ModelPhilologyKind {
-    #[default] ErasedSigns, EditorSuperfluous, PreviouslyReadable, ScribeAddition, EditorAddition, MinorAddition, Dubious,
+    #[default]
+    ErasedSigns,
+    EditorSuperfluous,
+    PreviouslyReadable,
+    ScribeAddition,
+    EditorAddition,
+    MinorAddition,
+    Dubious,
 }

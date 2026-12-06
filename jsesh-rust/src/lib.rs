@@ -8,32 +8,34 @@
 //! - `signs`: sign database abstractions and in-memory data
 //! - `api`: convenience functions used by Tauri/frontend
 
-pub mod model;
-pub mod undo;
-pub mod signs;
-pub mod parser;
-pub mod mdcreader;
 pub mod api;
-pub mod writer;
-pub mod render;
+pub mod base64;
+pub mod bezier;
+pub mod document_preferences;
+pub mod embedded_signs;
 pub mod glyphs;
 pub mod io;
 pub mod layout_settings;
-pub mod document_preferences;
-pub mod base64;
-pub mod embedded_signs;
-pub mod sign_info_events;
+pub mod mdcreader;
+pub mod model;
+pub mod parser;
+pub mod render;
 pub mod sign_info_editor;
+pub mod sign_info_events;
+pub mod signs;
+pub mod undo;
+pub mod writer;
 
-pub use model::*;
-pub use undo::*;
-pub use signs::*;
-pub use parser::*;
-pub use mdcreader::*;
 pub use api::*;
-pub use writer::*;
-pub use render::*;
+pub use bezier::*;
 pub use glyphs::*;
 pub use io::*;
-pub use sign_info_events::*;
+pub use mdcreader::*;
+pub use model::*;
+pub use parser::*;
+pub use render::*;
 pub use sign_info_editor::*;
+pub use sign_info_events::*;
+pub use signs::*;
+pub use undo::*;
+pub use writer::*;

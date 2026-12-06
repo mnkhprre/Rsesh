@@ -60,12 +60,18 @@ const LEGACY_KEYS: &[(&str, &str)] = &[
     ("cartouchelinewidth", "JSesh_cartouche_line_width"),
     ("textbaseline", "JSesh_alphabetic_text_baseline"),
     ("fitsigns", "JSesh_fit_lone_signs"),
-    ("honourmaxquadratwidth", "JSesh_limit_quadrat_width_in_lines"),
+    (
+        "honourmaxquadratwidth",
+        "JSesh_limit_quadrat_width_in_lines",
+    ),
     ("centresmallsigns", "JSesh_small_sign_centered"),
 ];
 
 fn legacy_key(name: &str) -> Option<&'static str> {
-    LEGACY_KEYS.iter().find(|(n, _)| *n == name).map(|(_, k)| *k)
+    LEGACY_KEYS
+        .iter()
+        .find(|(n, _)| *n == name)
+        .map(|(_, k)| *k)
 }
 
 /// Per-document layout preferences.
@@ -186,7 +192,10 @@ pub fn document_preferences_from_map(map: &[(String, String)]) -> DocumentPrefer
     let unit_key = map_get(map, UNIT);
     // A header without `JSesh_unit` is an old one, with every length in points.
     let legacy = !map.iter().any(|(k, _)| k == UNIT);
-    prefs.unit = positive(unit_key.or(map_get(map, "JSesh_max_quadrantHeight")), DEFAULT_UNIT);
+    prefs.unit = positive(
+        unit_key.or(map_get(map, "JSesh_max_quadrantHeight")),
+        DEFAULT_UNIT,
+    );
 
     // layout settings, in output order so `innerquadratgap` can inherit `quadratgap`
     let mut settings = ResolvedLayoutSettings::document_defaults();
@@ -215,7 +224,8 @@ pub fn document_preferences_from_map(map: &[(String, String)]) -> DocumentPrefer
         Some(s) => s.trim() == "lines",
         None => flag(map_get(map, "JSesh_use_lines_for_shading")).unwrap_or(false),
     };
-    prefs.use_underline_for_red = matches!(map_get(map, RED_SIGNS).map(str::trim), Some("underline"));
+    prefs.use_underline_for_red =
+        matches!(map_get(map, RED_SIGNS).map(str::trim), Some("underline"));
 
     prefs.small_body_scale_limit = positive(
         map_get(map, SMALL_BODY_LIMIT).or(map_get(map, "JSesh_small_body_scale_limit")),
@@ -236,11 +246,7 @@ pub fn document_preferences_from_map(map: &[(String, String)]) -> DocumentPrefer
     prefs
 }
 
-fn read_legacy(
-    def: &LayoutSettingDef,
-    text: Option<&str>,
-    unit: f64,
-) -> Option<SettingValue> {
+fn read_legacy(def: &LayoutSettingDef, text: Option<&str>, unit: f64) -> Option<SettingValue> {
     match def.kind {
         LayoutSettingKind::Length => {
             // A missing length had its old default value, in points.
@@ -285,11 +291,21 @@ pub fn document_preferences_to_map(preferences: &DocumentPreferences) -> Vec<(St
     );
     result.insert(
         SHADING.to_string(),
-        (if preferences.use_lines_for_shading { "lines" } else { "gray" }).to_string(),
+        (if preferences.use_lines_for_shading {
+            "lines"
+        } else {
+            "gray"
+        })
+        .to_string(),
     );
     result.insert(
         RED_SIGNS.to_string(),
-        (if preferences.use_underline_for_red { "underline" } else { "colour" }).to_string(),
+        (if preferences.use_underline_for_red {
+            "underline"
+        } else {
+            "colour"
+        })
+        .to_string(),
     );
 
     if WRITE_LEGACY_KEYS {
@@ -297,18 +313,42 @@ pub fn document_preferences_to_map(preferences: &DocumentPreferences) -> Vec<(St
     }
 
     if preferences.page_width > 0.0 {
-        result.insert(PAGE_WIDTH.to_string(), java_double_to_string(preferences.page_width));
-        result.insert(PAGE_HEIGHT.to_string(), java_double_to_string(preferences.page_height));
-        result.insert(MARGIN_LEFT.to_string(), java_double_to_string(preferences.margin_left));
-        result.insert(MARGIN_RIGHT.to_string(), java_double_to_string(preferences.margin_right));
-        result.insert(MARGIN_TOP.to_string(), java_double_to_string(preferences.margin_top));
-        result.insert(MARGIN_BOTTOM.to_string(), java_double_to_string(preferences.margin_bottom));
+        result.insert(
+            PAGE_WIDTH.to_string(),
+            java_double_to_string(preferences.page_width),
+        );
+        result.insert(
+            PAGE_HEIGHT.to_string(),
+            java_double_to_string(preferences.page_height),
+        );
+        result.insert(
+            MARGIN_LEFT.to_string(),
+            java_double_to_string(preferences.margin_left),
+        );
+        result.insert(
+            MARGIN_RIGHT.to_string(),
+            java_double_to_string(preferences.margin_right),
+        );
+        result.insert(
+            MARGIN_TOP.to_string(),
+            java_double_to_string(preferences.margin_top),
+        );
+        result.insert(
+            MARGIN_BOTTOM.to_string(),
+            java_double_to_string(preferences.margin_bottom),
+        );
 
         let has_page_texts = preferences.page_number_position != "NONE"
             || (preferences.page_title_position != "NONE" && !preferences.page_title.is_empty());
         if has_page_texts {
-            result.insert(PAGE_NUMBER_POSITION.to_string(), preferences.page_number_position.clone());
-            result.insert(PAGE_TITLE_POSITION.to_string(), preferences.page_title_position.clone());
+            result.insert(
+                PAGE_NUMBER_POSITION.to_string(),
+                preferences.page_number_position.clone(),
+            );
+            result.insert(
+                PAGE_TITLE_POSITION.to_string(),
+                preferences.page_title_position.clone(),
+            );
             if preferences.page_texts_alternate {
                 result.insert(PAGE_TEXTS_ALTERNATE.to_string(), "true".to_string());
             }
@@ -331,7 +371,9 @@ fn put_legacy_keys(p: &DocumentPreferences, result: &mut BTreeMap<String, String
         if def.name == "columnquadratgap" {
             continue;
         }
-        let Some(legacy_key) = legacy_key(def.name) else { continue };
+        let Some(legacy_key) = legacy_key(def.name) else {
+            continue;
+        };
         let value = match p.settings.get(def.name) {
             Some(v) => v,
             None => continue,
