@@ -16,7 +16,7 @@ use jsesh_rust::{parse_mdc, GlyphProvider, SignDatabase};
 
 struct GlossaryState {
     path: PathBuf,
-    glossary: Mutex<jsesh_rust::Glossary>,
+    glossary: Arc<Mutex<jsesh_rust::Glossary>>,
 }
 
 struct SignDatabaseState(Arc<dyn SignDatabase>);
@@ -1235,6 +1235,869 @@ fn search_mdc_in_folder_command(
     search_mdc_in_folder_helper(Path::new(&folder), &query, max_results.unwrap_or(200))
 }
 
+// ============================================================
+// Editor Session & View IPC (Pure Rust Replacement for @jsesh/editor)
+// ============================================================
+
+const EDITOR_MARGIN: f64 = 6.0;
+
+#[derive(Debug, Clone, serde::Serialize)]
+#[serde(rename_all = "camelCase")]
+struct HeaderSplitPayload {
+    header: String,
+    body: String,
+    properties: Vec<(String, String)>,
+}
+
+#[derive(Debug, Clone, serde::Serialize)]
+#[serde(rename_all = "camelCase")]
+struct EditorSnapshot {
+    state: jsesh_rust::editor::EditorState,
+    layout_changed: bool,
+    svg: Option<String>,
+    areas: Vec<jsesh_rust::editor::Area>,
+    caret_area: jsesh_rust::editor::Area,
+    selection_boxes: Vec<jsesh_rust::editor::Area>,
+    is_right_to_left: bool,
+    is_vertical: bool,
+}
+
+#[derive(Debug, Clone, serde::Serialize)]
+#[serde(rename_all = "camelCase")]
+struct EditorSetMdcResponse {
+    parsed_ok: bool,
+    snapshot: EditorSnapshot,
+}
+
+#[derive(Debug, Clone, serde::Serialize)]
+#[serde(rename_all = "camelCase")]
+struct EditorKeyResponse {
+    handled: bool,
+    snapshot: Option<EditorSnapshot>,
+}
+
+#[derive(Debug, Clone, serde::Serialize)]
+#[serde(rename_all = "camelCase")]
+struct EditorCommandResponse {
+    changed: bool,
+    snapshot: EditorSnapshot,
+}
+
+#[derive(Debug, Clone, serde::Serialize)]
+#[serde(rename_all = "camelCase")]
+struct EditorMutateResponse {
+    applied: bool,
+    message: String,
+    snapshot: EditorSnapshot,
+}
+
+#[derive(Debug, Clone, serde::Serialize)]
+#[serde(rename_all = "camelCase")]
+struct EditorFindResponse {
+    found: bool,
+    item_index: Option<usize>,
+    span: usize,
+    message: String,
+    snapshot: EditorSnapshot,
+}
+
+#[derive(Debug, Clone, Default, serde::Deserialize)]
+#[serde(rename_all = "camelCase")]
+struct EditorSetOptionsPayload {
+    header: Option<String>,
+    clear_header: Option<bool>,
+    text_direction: Option<String>,
+    text_orientation: Option<String>,
+    arrow_policy: Option<String>,
+    arrow_direction: Option<String>,
+    glyph_folder: Option<String>,
+}
+
+struct EditorWindowState {
+    window_id: String,
+    session: jsesh_rust::editor::EditorSession,
+    header_properties: Vec<(String, String)>,
+    cached_areas: Vec<jsesh_rust::editor::Area>,
+    cached_origin: f64,
+    has_rendered: bool,
+    cadrat_height: f64,
+    show_kerning_marks: bool,
+    show_tabs: bool,
+    wrap_lines: bool,
+    client_width: f64,
+    user_glyph_dir: Option<PathBuf>,
+    last_found_index: Option<usize>,
+}
+
+#[derive(Default)]
+struct EditorManagerState(Mutex<HashMap<String, EditorWindowState>>);
+
+fn normalize_glossary_key(key: &str) -> String {
+    key.chars()
+        .filter(|c| *c != '-')
+        .map(|c| c.to_ascii_lowercase())
+        .collect()
+}
+
+fn build_possibility_provider(
+    sign_db: Arc<dyn SignDatabase>,
+    glossary: Option<Arc<Mutex<jsesh_rust::Glossary>>>,
+) -> jsesh_rust::editor::PossibilityProvider {
+    Arc::new(move |code: &str| {
+        let mut glossary_matches: Vec<String> = Vec::new();
+        if let Some(glossary_arc) = &glossary {
+            if let Ok(guard) = glossary_arc.lock() {
+                let target = normalize_glossary_key(code);
+                for entry in guard.entries() {
+                    if normalize_glossary_key(&entry.key) == target
+                        && !glossary_matches.iter().any(|existing| existing == &entry.mdc)
+                    {
+                        glossary_matches.push(entry.mdc.clone());
+                    }
+                }
+            }
+        }
+        let db_matches = sign_db.possibility_list_for(code);
+        if glossary_matches.is_empty() {
+            return db_matches;
+        }
+        if !(db_matches.len() == 1 && db_matches[0] == code) {
+            for candidate in db_matches {
+                if !glossary_matches.iter().any(|existing| existing == &candidate) {
+                    glossary_matches.push(candidate);
+                }
+            }
+        }
+        glossary_matches
+    })
+}
+
+fn parse_text_direction(value: &str) -> Option<jsesh_rust::TextDirection> {
+    match value.trim().to_ascii_uppercase().as_str() {
+        "RIGHT_TO_LEFT" | "RTL" | "RIGHTTOLEFT" => Some(jsesh_rust::TextDirection::RightToLeft),
+        "LEFT_TO_RIGHT" | "LTR" | "LEFTTORIGHT" => Some(jsesh_rust::TextDirection::LeftToRight),
+        _ => None,
+    }
+}
+
+fn parse_text_orientation(value: &str) -> Option<jsesh_rust::TextOrientation> {
+    match value.trim().to_ascii_uppercase().as_str() {
+        "VERTICAL" | "COLUMNS" => Some(jsesh_rust::TextOrientation::Vertical),
+        "HORIZONTAL" | "LINES" => Some(jsesh_rust::TextOrientation::Horizontal),
+        _ => None,
+    }
+}
+
+fn apply_header_properties(win_state: &mut EditorWindowState, header_raw: &str) {
+    let (props, _) = jsesh_rust::parse_jsesh_header(header_raw);
+    win_state.header_properties = props.clone();
+    if props.is_empty() {
+        win_state.session.set_options(jsesh_rust::editor::EditorOptions {
+            text_direction: Some(jsesh_rust::TextDirection::LeftToRight),
+            text_orientation: Some(jsesh_rust::TextOrientation::Horizontal),
+        });
+    } else {
+        let prefs = jsesh_rust::document_preferences::document_preferences_from_map(&props);
+        let td = match prefs.settings.dir {
+            jsesh_rust::layout_settings::LayoutDirection::RightToLeft => {
+                jsesh_rust::TextDirection::RightToLeft
+            }
+            jsesh_rust::layout_settings::LayoutDirection::LeftToRight => {
+                jsesh_rust::TextDirection::LeftToRight
+            }
+        };
+        let to = match prefs.settings.layout {
+            jsesh_rust::layout_settings::LayoutOrientation::Vertical => {
+                jsesh_rust::TextOrientation::Vertical
+            }
+            jsesh_rust::layout_settings::LayoutOrientation::Horizontal => {
+                jsesh_rust::TextOrientation::Horizontal
+            }
+        };
+        win_state.session.set_options(jsesh_rust::editor::EditorOptions {
+            text_direction: Some(td),
+            text_orientation: Some(to),
+        });
+    }
+}
+
+fn ensure_editor_window<'a>(
+    windows: &'a mut HashMap<String, EditorWindowState>,
+    window_id: &str,
+    sign_db: Arc<dyn SignDatabase>,
+    glossary: Option<Arc<Mutex<jsesh_rust::Glossary>>>,
+) -> &'a mut EditorWindowState {
+    windows.entry(window_id.to_string()).or_insert_with(|| {
+        let mut session = jsesh_rust::editor::EditorSession::new();
+        session.set_possibilities(build_possibility_provider(sign_db, glossary));
+        EditorWindowState {
+            window_id: window_id.to_string(),
+            session,
+            header_properties: Vec::new(),
+            cached_areas: Vec::new(),
+            cached_origin: EDITOR_MARGIN,
+            has_rendered: false,
+            cadrat_height: 45.0,
+            show_kerning_marks: false,
+            show_tabs: false,
+            wrap_lines: true,
+            client_width: 0.0,
+            user_glyph_dir: None,
+            last_found_index: None,
+        }
+    })
+}
+
+fn build_editor_snapshot(
+    win_state: &mut EditorWindowState,
+    force_render: bool,
+    glyph_cache: &Mutex<GlyphProviderCache>,
+    data_dir: PathBuf,
+) -> Result<EditorSnapshot, String> {
+    let need_layout = force_render || !win_state.has_rendered;
+    let svg = if need_layout {
+        let provider = {
+            let mut guard = glyph_cache
+                .lock()
+                .map_err(|e| format!("Glyph provider lock error: {e}"))?;
+            guard.get_or_load(data_dir, win_state.user_glyph_dir.clone())?
+        };
+        let embedded =
+            jsesh_rust::embedded_signs::embedded_signs_from_map(&win_state.header_properties);
+        let embedded_opt = (!embedded.signs.is_empty()).then_some(&embedded);
+        let overlay =
+            jsesh_rust::render::glyph_drawer::EmbeddedGlyphOverlay::new(&*provider, embedded_opt);
+
+        let mut style = if win_state.header_properties.is_empty() {
+            jsesh_rust::render::style::JSeshStyle::default()
+        } else {
+            let prefs = jsesh_rust::document_preferences::document_preferences_from_map(
+                &win_state.header_properties,
+            );
+            jsesh_rust::render::style::apply_document_preferences(
+                &prefs,
+                &jsesh_rust::render::style::JSeshStyle::default(),
+            )
+        };
+        if !style.geometry.page.is_defined() {
+            style.geometry.left_margin = EDITOR_MARGIN;
+            style.geometry.top_margin = EDITOR_MARGIN;
+        }
+        let opts = win_state.session.options();
+        if let Some(dir) = opts.text_direction {
+            style.options.text_direction = dir;
+        }
+        if let Some(orient) = opts.text_orientation {
+            style.options.text_orientation = orient;
+        }
+        let scale = win_state.cadrat_height / style.geometry.standard_sign_height;
+        if win_state.wrap_lines
+            && win_state.client_width > 0.0
+            && !style.geometry.page.is_defined()
+        {
+            style.geometry.wrap_width = win_state.client_width / scale;
+            style.options.ignore_line_alignment = true;
+        }
+
+        let laid_out = jsesh_rust::lay_out_model(
+            win_state.session.text(),
+            style,
+            &overlay,
+            &jsesh_rust::render::text::ApproximateTextMeasurer,
+        )?;
+        let svg_text = jsesh_rust::draw_laid_out_text(
+            &laid_out,
+            &jsesh_rust::RenderOptions {
+                cadrat_height: Some(win_state.cadrat_height),
+                id_prefix: Some(format!("jsesh-editor-{}", win_state.window_id)),
+                show_kerning_marks: win_state.show_kerning_marks,
+                show_tabs: win_state.show_tabs,
+                ..jsesh_rust::RenderOptions::default()
+            },
+        );
+        win_state.cached_areas = jsesh_rust::editor::item_areas_for_text(
+            win_state.session.text(),
+            &laid_out,
+            win_state.cadrat_height,
+        );
+        let actual_scale = win_state.cadrat_height / laid_out.style.geometry.standard_sign_height;
+        win_state.cached_origin = EDITOR_MARGIN * actual_scale;
+        win_state.has_rendered = true;
+        Some(svg_text)
+    } else {
+        None
+    };
+
+    let state = win_state.session.state();
+    let flow = jsesh_rust::editor::TextFlow {
+        vertical: win_state.session.is_vertical(),
+        right_to_left: win_state.session.is_right_to_left(),
+    };
+    let caret_area = jsesh_rust::editor::caret_area(
+        &win_state.cached_areas,
+        state.caret,
+        flow,
+        win_state.cadrat_height,
+        win_state.cached_origin,
+    );
+    let end = state.selection_end.min(win_state.cached_areas.len());
+    let start = state.selection_start.min(end);
+    let selection_boxes = win_state.cached_areas[start..end].to_vec();
+
+    Ok(EditorSnapshot {
+        state,
+        layout_changed: need_layout,
+        svg,
+        areas: win_state.cached_areas.clone(),
+        caret_area,
+        selection_boxes,
+        is_right_to_left: flow.right_to_left,
+        is_vertical: flow.vertical,
+    })
+}
+
+#[tauri::command]
+fn strip_jsesh_header_command(text: String) -> HeaderSplitPayload {
+    let (properties, body) = jsesh_rust::parse_jsesh_header(&text);
+    let header_len = text.len().saturating_sub(body.len());
+    let header = text[..header_len]
+        .strip_prefix('\u{feff}')
+        .unwrap_or(&text[..header_len])
+        .to_string();
+    HeaderSplitPayload {
+        header,
+        body: body.to_string(),
+        properties,
+    }
+}
+
+#[tauri::command]
+#[allow(clippy::too_many_arguments)]
+fn editor_set_mdc(
+    app: tauri::AppHandle,
+    window: tauri::Window,
+    editor_mgr: tauri::State<EditorManagerState>,
+    glyphs_state: tauri::State<GlyphProviderState>,
+    sign_db_state: tauri::State<SignDatabaseState>,
+    mdc: String,
+    undoable: Option<bool>,
+    header: Option<String>,
+    clear_header: Option<bool>,
+) -> Result<EditorSetMdcResponse, String> {
+    let glossary = app
+        .try_state::<GlossaryState>()
+        .map(|g| Arc::clone(&g.glossary));
+    let data_dir = default_glyph_data_dir(Some(&app));
+    let mut guard = editor_mgr
+        .0
+        .lock()
+        .map_err(|e| format!("Editor lock error: {e}"))?;
+    let win_state = ensure_editor_window(
+        &mut guard,
+        window.label(),
+        Arc::clone(&sign_db_state.0),
+        glossary,
+    );
+    if let Some(h) = header {
+        apply_header_properties(win_state, &h);
+    } else if clear_header == Some(true) {
+        apply_header_properties(win_state, "");
+    }
+    let undo = undoable.unwrap_or(false);
+    let parsed_ok = win_state.session.set_mdc(&mdc, undo);
+    if !parsed_ok {
+        win_state.session.set_mdc("", undo);
+    }
+    win_state.last_found_index = None;
+    let snapshot = build_editor_snapshot(win_state, true, &glyphs_state.0, data_dir)?;
+    Ok(EditorSetMdcResponse {
+        parsed_ok,
+        snapshot,
+    })
+}
+
+#[tauri::command]
+#[allow(clippy::too_many_arguments)]
+fn editor_set_options(
+    app: tauri::AppHandle,
+    window: tauri::Window,
+    editor_mgr: tauri::State<EditorManagerState>,
+    glyphs_state: tauri::State<GlyphProviderState>,
+    sign_db_state: tauri::State<SignDatabaseState>,
+    options: EditorSetOptionsPayload,
+) -> Result<EditorSnapshot, String> {
+    let glossary = app
+        .try_state::<GlossaryState>()
+        .map(|g| Arc::clone(&g.glossary));
+    let data_dir = default_glyph_data_dir(Some(&app));
+    let mut guard = editor_mgr
+        .0
+        .lock()
+        .map_err(|e| format!("Editor lock error: {e}"))?;
+    let win_state = ensure_editor_window(
+        &mut guard,
+        window.label(),
+        Arc::clone(&sign_db_state.0),
+        glossary,
+    );
+    let mut layout_needed = false;
+    if let Some(h) = options.header {
+        apply_header_properties(win_state, &h);
+        layout_needed = true;
+    } else if options.clear_header == Some(true) {
+        apply_header_properties(win_state, "");
+        layout_needed = true;
+    }
+    let td = options.text_direction.as_deref().and_then(parse_text_direction);
+    let to = options
+        .text_orientation
+        .as_deref()
+        .and_then(parse_text_orientation);
+    if td.is_some() || to.is_some() {
+        win_state
+            .session
+            .set_options(jsesh_rust::editor::EditorOptions {
+                text_direction: td,
+                text_orientation: to,
+            });
+        layout_needed = true;
+    }
+    if options.arrow_policy.is_some() || options.arrow_direction.is_some() {
+        let policy_str = options
+            .arrow_policy
+            .as_deref()
+            .unwrap_or("LOGICAL_FIXED")
+            .trim()
+            .to_ascii_uppercase();
+        if policy_str == "VISUAL" {
+            win_state.session.arrow_policy = jsesh_rust::editor::ArrowKeyPolicy::visual();
+        } else {
+            let dir = match options
+                .arrow_direction
+                .as_deref()
+                .unwrap_or("LEFT_TO_RIGHT")
+                .trim()
+                .to_ascii_uppercase()
+                .as_str()
+            {
+                "RIGHT_TO_LEFT" | "RTL" => jsesh_rust::editor::ArrowDirection::Rtl,
+                _ => jsesh_rust::editor::ArrowDirection::Ltr,
+            };
+            win_state.session.arrow_policy = jsesh_rust::editor::ArrowKeyPolicy::logical(
+                dir,
+                jsesh_rust::editor::ArrowOrientation::Horizontal,
+            );
+        }
+    }
+    if let Some(folder) = options.glyph_folder {
+        let next = normalize_optional_dir(Some(folder));
+        if next != win_state.user_glyph_dir {
+            win_state.user_glyph_dir = next;
+            layout_needed = true;
+        }
+    }
+    build_editor_snapshot(win_state, layout_needed, &glyphs_state.0, data_dir)
+}
+
+#[tauri::command]
+#[allow(clippy::too_many_arguments)]
+fn editor_render(
+    app: tauri::AppHandle,
+    window: tauri::Window,
+    editor_mgr: tauri::State<EditorManagerState>,
+    glyphs_state: tauri::State<GlyphProviderState>,
+    sign_db_state: tauri::State<SignDatabaseState>,
+    cadrat_height: Option<f64>,
+    show_kerning_marks: Option<bool>,
+    show_tabs: Option<bool>,
+    wrap_lines: Option<bool>,
+    client_width: Option<f64>,
+) -> Result<EditorSnapshot, String> {
+    let glossary = app
+        .try_state::<GlossaryState>()
+        .map(|g| Arc::clone(&g.glossary));
+    let data_dir = default_glyph_data_dir(Some(&app));
+    let mut guard = editor_mgr
+        .0
+        .lock()
+        .map_err(|e| format!("Editor lock error: {e}"))?;
+    let win_state = ensure_editor_window(
+        &mut guard,
+        window.label(),
+        Arc::clone(&sign_db_state.0),
+        glossary,
+    );
+    if let Some(h) = cadrat_height {
+        if h > 0.0 && h.is_finite() {
+            win_state.cadrat_height = h;
+        }
+    }
+    if let Some(v) = show_kerning_marks {
+        win_state.show_kerning_marks = v;
+    }
+    if let Some(v) = show_tabs {
+        win_state.show_tabs = v;
+    }
+    if let Some(v) = wrap_lines {
+        win_state.wrap_lines = v;
+    }
+    if let Some(w) = client_width {
+        if w >= 0.0 && w.is_finite() {
+            win_state.client_width = w;
+        }
+    }
+    build_editor_snapshot(win_state, true, &glyphs_state.0, data_dir)
+}
+
+#[tauri::command]
+#[allow(clippy::too_many_arguments)]
+fn editor_handle_key(
+    app: tauri::AppHandle,
+    window: tauri::Window,
+    editor_mgr: tauri::State<EditorManagerState>,
+    glyphs_state: tauri::State<GlyphProviderState>,
+    sign_db_state: tauri::State<SignDatabaseState>,
+    key_input: jsesh_rust::editor::KeyInput,
+) -> Result<EditorKeyResponse, String> {
+    let glossary = app
+        .try_state::<GlossaryState>()
+        .map(|g| Arc::clone(&g.glossary));
+    let data_dir = default_glyph_data_dir(Some(&app));
+    let mut guard = editor_mgr
+        .0
+        .lock()
+        .map_err(|e| format!("Editor lock error: {e}"))?;
+    let win_state = ensure_editor_window(
+        &mut guard,
+        window.label(),
+        Arc::clone(&sign_db_state.0),
+        glossary,
+    );
+    let (handled, change) = win_state.session.handle_key(&key_input);
+    let snapshot = match change {
+        Some(ch) => Some(build_editor_snapshot(
+            win_state,
+            ch.layout,
+            &glyphs_state.0,
+            data_dir,
+        )?),
+        None => None,
+    };
+    Ok(EditorKeyResponse { handled, snapshot })
+}
+
+#[tauri::command]
+#[allow(clippy::too_many_arguments)]
+fn editor_mouse_down(
+    app: tauri::AppHandle,
+    window: tauri::Window,
+    editor_mgr: tauri::State<EditorManagerState>,
+    glyphs_state: tauri::State<GlyphProviderState>,
+    sign_db_state: tauri::State<SignDatabaseState>,
+    x: f64,
+    y: f64,
+    extend: bool,
+) -> Result<EditorSnapshot, String> {
+    let glossary = app
+        .try_state::<GlossaryState>()
+        .map(|g| Arc::clone(&g.glossary));
+    let data_dir = default_glyph_data_dir(Some(&app));
+    let mut guard = editor_mgr
+        .0
+        .lock()
+        .map_err(|e| format!("Editor lock error: {e}"))?;
+    let win_state = ensure_editor_window(
+        &mut guard,
+        window.label(),
+        Arc::clone(&sign_db_state.0),
+        glossary,
+    );
+    let flow = jsesh_rust::editor::TextFlow {
+        vertical: win_state.session.is_vertical(),
+        right_to_left: win_state.session.is_right_to_left(),
+    };
+    let pos = jsesh_rust::editor::position_at(&win_state.cached_areas, x, y, flow);
+    let ch = win_state.session.move_caret(pos, extend);
+    build_editor_snapshot(win_state, ch.layout, &glyphs_state.0, data_dir)
+}
+
+#[tauri::command]
+#[allow(clippy::too_many_arguments)]
+fn editor_command(
+    app: tauri::AppHandle,
+    window: tauri::Window,
+    editor_mgr: tauri::State<EditorManagerState>,
+    glyphs_state: tauri::State<GlyphProviderState>,
+    sign_db_state: tauri::State<SignDatabaseState>,
+    command: String,
+    arg: Option<String>,
+) -> Result<EditorCommandResponse, String> {
+    let glossary = app
+        .try_state::<GlossaryState>()
+        .map(|g| Arc::clone(&g.glossary));
+    let data_dir = default_glyph_data_dir(Some(&app));
+    let mut guard = editor_mgr
+        .0
+        .lock()
+        .map_err(|e| format!("Editor lock error: {e}"))?;
+    let win_state = ensure_editor_window(
+        &mut guard,
+        window.label(),
+        Arc::clone(&sign_db_state.0),
+        glossary,
+    );
+    let mut changed = true;
+    let layout = match command.as_str() {
+        "insertSign" => win_state
+            .session
+            .insert_sign(arg.as_deref().unwrap_or_default())
+            .layout,
+        "insertMdc" => win_state
+            .session
+            .insert_mdc(arg.as_deref().unwrap_or_default())
+            .layout,
+        "group" => win_state
+            .session
+            .group(arg.as_deref().unwrap_or(":"))
+            .layout,
+        "cartouche" => win_state.session.cartouche().layout,
+        "toggleRed" => win_state.session.toggle_red().layout,
+        "insertTab" => win_state.session.insert_tab().layout,
+        "moveTabToNextStop" => {
+            changed = win_state.session.move_tab_to_next_stop();
+            changed
+        }
+        "moveTabToPreviousStop" => {
+            changed = win_state.session.move_tab_to_previous_stop();
+            changed
+        }
+        "setTabAlignment" => {
+            let align = match arg
+                .as_deref()
+                .unwrap_or("START")
+                .trim()
+                .to_ascii_uppercase()
+                .as_str()
+            {
+                "CENTER" => jsesh_rust::LineAlignment::Center,
+                "END" => jsesh_rust::LineAlignment::End,
+                "JUSTIFY" => jsesh_rust::LineAlignment::Justify,
+                _ => jsesh_rust::LineAlignment::Start,
+            };
+            changed = win_state.session.set_tab_alignment(align);
+            changed
+        }
+        "undo" => {
+            let res = win_state.session.undo();
+            changed = res.is_some();
+            res.map(|c| c.layout).unwrap_or(false)
+        }
+        "redo" => {
+            let res = win_state.session.redo();
+            changed = res.is_some();
+            res.map(|c| c.layout).unwrap_or(false)
+        }
+        "backspace" => {
+            let res = win_state.session.backspace();
+            changed = res.is_some();
+            res.map(|c| c.layout).unwrap_or(false)
+        }
+        "delete" => {
+            let res = win_state.session.delete();
+            changed = res.is_some();
+            res.map(|c| c.layout).unwrap_or(false)
+        }
+        "selectAll" => win_state.session.select_all().layout,
+        "escape" => win_state.session.escape().layout,
+        other => return Err(format!("Unknown editor command: {other}")),
+    };
+    let snapshot = build_editor_snapshot(win_state, layout, &glyphs_state.0, data_dir)?;
+    Ok(EditorCommandResponse { changed, snapshot })
+}
+
+#[tauri::command]
+#[allow(clippy::too_many_arguments)]
+fn editor_mutate(
+    app: tauri::AppHandle,
+    window: tauri::Window,
+    editor_mgr: tauri::State<EditorManagerState>,
+    glyphs_state: tauri::State<GlyphProviderState>,
+    sign_db_state: tauri::State<SignDatabaseState>,
+    action: String,
+    arg: Option<serde_json::Value>,
+) -> Result<EditorMutateResponse, String> {
+    let glossary = app
+        .try_state::<GlossaryState>()
+        .map(|g| Arc::clone(&g.glossary));
+    let data_dir = default_glyph_data_dir(Some(&app));
+    let mut guard = editor_mgr
+        .0
+        .lock()
+        .map_err(|e| format!("Editor lock error: {e}"))?;
+    let win_state = ensure_editor_window(
+        &mut guard,
+        window.label(),
+        Arc::clone(&sign_db_state.0),
+        glossary,
+    );
+    let s = &mut win_state.session;
+    let outcome = match action.as_str() {
+        "applyShadingMask" => {
+            let mask = arg.as_ref().and_then(|v| v.as_u64()).unwrap_or(0) as u8;
+            jsesh_rust::editor::apply_shading_mask(s, mask)
+        }
+        "applyRotationAngle" => {
+            let angle = arg
+                .as_ref()
+                .and_then(|v| v.as_i64().or_else(|| v.as_f64().map(|f| f.round() as i64)))
+                .unwrap_or(0) as i32;
+            jsesh_rust::editor::apply_rotation_angle(s, angle)
+        }
+        "applyReverseSign" => jsesh_rust::editor::apply_reverse_sign(s),
+        "applySignSize" => {
+            let percent = arg
+                .as_ref()
+                .and_then(|v| v.as_i64().or_else(|| v.as_f64().map(|f| f.round() as i64)))
+                .unwrap_or(100) as i32;
+            jsesh_rust::editor::apply_sign_size(s, percent)
+        }
+        "paintSelectionColor" => {
+            let red = arg.as_ref().and_then(|v| v.as_bool()).unwrap_or(true);
+            jsesh_rust::editor::paint_selection_color(s, red)
+        }
+        "setWordEnding" => {
+            let ending = match arg
+                .as_ref()
+                .and_then(|v| v.as_str())
+                .unwrap_or("NONE")
+                .trim()
+                .to_ascii_uppercase()
+                .as_str()
+            {
+                "WORD_END" => jsesh_rust::shared_vocabulary::WordEnding::WordEnd,
+                "SENTENCE_END" => jsesh_rust::shared_vocabulary::WordEnding::SentenceEnd,
+                _ => jsesh_rust::shared_vocabulary::WordEnding::None,
+            };
+            jsesh_rust::editor::set_word_ending(s, ending)
+        }
+        "toggleGrammar" => jsesh_rust::editor::toggle_grammar(s),
+        "toggleFillTabCell" => jsesh_rust::editor::toggle_fill_tab_cell(s),
+        "wrapSelectionInCartouche" => {
+            let code = arg
+                .as_ref()
+                .and_then(|v| v.as_str())
+                .map(str::trim)
+                .filter(|c| !c.is_empty());
+            jsesh_rust::editor::wrap_selection_in_cartouche(s, code)
+        }
+        "wrapSelectionInPhilology" => {
+            let kind = arg.as_ref().and_then(|v| v.as_str()).unwrap_or("");
+            jsesh_rust::editor::wrap_selection_in_philology(s, kind)
+        }
+        "explodeTargetGroup" => jsesh_rust::editor::explode_target_group(s),
+        "stackTargetGroup" => jsesh_rust::editor::stack_target_group(s),
+        "editTargetGroupMdc" => {
+            let edited = arg.as_ref().and_then(|v| v.as_str()).unwrap_or("");
+            jsesh_rust::editor::edit_target_group_mdc(s, edited)
+        }
+        "numberSignIds" => jsesh_rust::editor::number_sign_ids(s),
+        "stripSignIds" => jsesh_rust::editor::strip_sign_ids(s),
+        other => return Err(format!("Unknown editor mutation: {other}")),
+    };
+    let snapshot = build_editor_snapshot(win_state, outcome.applied, &glyphs_state.0, data_dir)?;
+    Ok(EditorMutateResponse {
+        applied: outcome.applied,
+        message: outcome.message,
+        snapshot,
+    })
+}
+
+#[tauri::command]
+fn editor_get_selected_mdc(
+    window: tauri::Window,
+    editor_mgr: tauri::State<EditorManagerState>,
+) -> Result<String, String> {
+    let guard = editor_mgr
+        .0
+        .lock()
+        .map_err(|e| format!("Editor lock error: {e}"))?;
+    Ok(guard
+        .get(window.label())
+        .map(|w| jsesh_rust::editor::selected_mdc(&w.session))
+        .unwrap_or_default())
+}
+
+#[tauri::command]
+fn editor_get_target_group_mdc(
+    window: tauri::Window,
+    editor_mgr: tauri::State<EditorManagerState>,
+) -> Result<Option<String>, String> {
+    let guard = editor_mgr
+        .0
+        .lock()
+        .map_err(|e| format!("Editor lock error: {e}"))?;
+    Ok(guard
+        .get(window.label())
+        .and_then(|w| jsesh_rust::editor::target_group_mdc(&w.session)))
+}
+
+#[tauri::command]
+#[allow(clippy::too_many_arguments)]
+fn editor_find_in_document(
+    app: tauri::AppHandle,
+    window: tauri::Window,
+    editor_mgr: tauri::State<EditorManagerState>,
+    glyphs_state: tauri::State<GlyphProviderState>,
+    sign_db_state: tauri::State<SignDatabaseState>,
+    query: String,
+    continue_from_last: bool,
+) -> Result<EditorFindResponse, String> {
+    let glossary = app
+        .try_state::<GlossaryState>()
+        .map(|g| Arc::clone(&g.glossary));
+    let data_dir = default_glyph_data_dir(Some(&app));
+    let mut guard = editor_mgr
+        .0
+        .lock()
+        .map_err(|e| format!("Editor lock error: {e}"))?;
+    let win_state = ensure_editor_window(
+        &mut guard,
+        window.label(),
+        Arc::clone(&sign_db_state.0),
+        glossary,
+    );
+    let (outcome, message) = jsesh_rust::editor::find_in_document(
+        &mut win_state.session,
+        &query,
+        win_state.last_found_index,
+        continue_from_last,
+    );
+    win_state.last_found_index = outcome.item_index;
+    let snapshot = build_editor_snapshot(win_state, false, &glyphs_state.0, data_dir)?;
+    Ok(EditorFindResponse {
+        found: outcome.found,
+        item_index: outcome.item_index,
+        span: outcome.span,
+        message,
+        snapshot,
+    })
+}
+
+#[tauri::command]
+fn editor_reset_find(
+    window: tauri::Window,
+    editor_mgr: tauri::State<EditorManagerState>,
+) -> Result<(), String> {
+    let mut guard = editor_mgr
+        .0
+        .lock()
+        .map_err(|e| format!("Editor lock error: {e}"))?;
+    if let Some(win_state) = guard.get_mut(window.label()) {
+        win_state.last_found_index = None;
+    }
+    Ok(())
+}
+
 fn main() {
     let sign_db = shared_sign_database().expect("failed to initialize sign database");
     tauri::Builder::default()
@@ -1288,12 +2151,22 @@ fn main() {
             };
             let _ = app.manage(GlossaryState {
                 path,
-                glossary: Mutex::new(glossary),
+                glossary: Arc::new(Mutex::new(glossary)),
             });
             Ok(())
         })
+        .on_window_event(|window, event| {
+            if let tauri::WindowEvent::Destroyed = event {
+                if let Some(mgr) = window.try_state::<EditorManagerState>() {
+                    if let Ok(mut guard) = mgr.0.lock() {
+                        guard.remove(window.label());
+                    }
+                }
+            }
+        })
         .manage(SignDatabaseState(sign_db))
         .manage(GlyphProviderState(Mutex::new(GlyphProviderCache::default())))
+        .manage(EditorManagerState::default())
         .manage(std::sync::Mutex::new(jsesh_rust::DocumentState::new()))
         .manage(Mutex::new(
             jsesh_rust::SignInfoModel::from_codes(Vec::new()),
@@ -1333,7 +2206,19 @@ fn main() {
             remove_embedded_sign_command,
             list_corpus_files_command,
             list_templates_command,
-            search_mdc_in_folder_command
+            search_mdc_in_folder_command,
+            strip_jsesh_header_command,
+            editor_set_mdc,
+            editor_set_options,
+            editor_render,
+            editor_handle_key,
+            editor_mouse_down,
+            editor_command,
+            editor_mutate,
+            editor_get_selected_mdc,
+            editor_get_target_group_mdc,
+            editor_find_in_document,
+            editor_reset_find
         ])
         .run(tauri::generate_context!())
         .expect("error while running tauri application")
@@ -1528,5 +2413,81 @@ mod tests {
         assert_eq!(hits[0].file_name, "sample.gly");
         assert_eq!(hits[0].line_number, 1);
         let _ = std::fs::remove_dir_all(&temp_dir);
+    }
+
+    #[test]
+    fn editor_ipc_helpers_render_cycle_possibilities_and_mutate() {
+        let sign_db = shared_sign_database().expect("sign database");
+        let mut glossary = jsesh_rust::Glossary::default();
+        glossary.add("myphrase", "F35-G17").expect("add glossary");
+        let glossary_arc = Arc::new(Mutex::new(glossary));
+
+        let cache = Mutex::new(GlyphProviderCache::default());
+        let data_dir = default_glyph_data_dir(None);
+        let mut windows = HashMap::new();
+        let win = ensure_editor_window(&mut windows, "main", Arc::clone(&sign_db), Some(glossary_arc));
+
+        // Empty document render has caret at origin and valid SVG
+        let empty_snap = build_editor_snapshot(win, true, &cache, data_dir.clone()).expect("empty snap");
+        assert!(empty_snap.svg.as_deref().unwrap_or("").starts_with("<svg"));
+        assert!(empty_snap.areas.is_empty());
+        assert!(empty_snap.caret_area.height > 0.0);
+
+        // Possibility provider matches glossary first, and sign DB for codes
+        for ch in "myphrase ".chars() {
+            win.session.handle_key(&jsesh_rust::editor::KeyInput {
+                key: ch.to_string(),
+                ..Default::default()
+            });
+        }
+        assert_eq!(win.session.state().mdc, "F35-G17");
+
+        // Header stripping + RTL/vertical options + rendering snapshot
+        let header = "++JSesh_Info 2.0 +s\n++JSesh_layout columns +s\n++JSesh_dir rl +s\n";
+        let split = strip_jsesh_header_command(format!("{header}A1-G17"));
+        assert_eq!(split.body, "A1-G17");
+        assert_eq!(split.header, header);
+
+        apply_header_properties(win, &split.header);
+        assert!(win.session.set_mdc(&split.body, false));
+        let snap = build_editor_snapshot(win, true, &cache, data_dir.clone()).expect("snap");
+        assert!(snap.is_right_to_left);
+        assert!(snap.is_vertical);
+        assert_eq!(snap.areas.len(), 2);
+        assert!(snap.svg.as_deref().unwrap_or("").contains("<path"));
+
+        // Navigation skips SVG re-layout
+        let (_, nav_change) = win.session.handle_key(&jsesh_rust::editor::KeyInput {
+            key: "Home".to_string(),
+            ..Default::default()
+        });
+        let nav_snap = build_editor_snapshot(
+            win,
+            nav_change.map(|c| c.layout).unwrap_or(false),
+            &cache,
+            data_dir,
+        )
+        .expect("nav snap");
+        assert!(nav_snap.svg.is_none());
+        assert!(!nav_snap.layout_changed);
+        assert_eq!(nav_snap.state.caret, 0);
+    }
+
+    #[test]
+    fn strip_jsesh_header_strips_bom_and_splits_header() {
+        let bom_only = strip_jsesh_header_command("\u{feff}A1-G17".to_string());
+        assert_eq!(bom_only.header, "");
+        assert_eq!(bom_only.body, "A1-G17");
+        assert!(bom_only.properties.is_empty());
+
+        let with_header = strip_jsesh_header_command(
+            "\u{feff}++JSesh_Info 2.0 +s\n++JSesh_dir rl +s\nA1-G17".to_string(),
+        );
+        assert_eq!(
+            with_header.header,
+            "++JSesh_Info 2.0 +s\n++JSesh_dir rl +s\n"
+        );
+        assert_eq!(with_header.body, "A1-G17");
+        assert_eq!(with_header.properties.len(), 2);
     }
 }

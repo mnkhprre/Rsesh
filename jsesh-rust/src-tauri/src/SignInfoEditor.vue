@@ -313,6 +313,7 @@
 
 <script setup>
 import { computed, nextTick, onMounted, ref, watch } from 'vue'
+import { invoke } from '@tauri-apps/api/core'
 
 const props = defineProps({
   signCodes: { type: Array, default: () => [] },
@@ -760,35 +761,6 @@ const copyPreviousSignTags = () => {
 
 const glyphFor = code => props.signs.find(sign => sign.code === code)?.unicode || code || '—'
 
-let glyphProviderPromise
-const getGlyphPreviewRenderer = async () => {
-  const core = await import('@jsesh/core')
-  if (!glyphProviderPromise) {
-    glyphProviderPromise = (async () => {
-      const glyphs = await import('@jsesh/glyphs')
-      const candidates = [
-        new URL('glyphs-data/', window.location.origin + import.meta.env.BASE_URL).href,
-      ]
-      try {
-        const indexUrl = new URL('../../../jsesh-js/packages/glyphs/data/glyph-index.json', import.meta.url).href
-        candidates.push(indexUrl.replace(/glyph-index\.json$/, ''))
-      } catch {}
-      candidates.push(undefined)
-
-      let lastError
-      for (const base of candidates) {
-        try {
-          return await glyphs.loadGlyphProvider(base)
-        } catch (reason) {
-          lastError = reason
-        }
-      }
-      throw lastError || new Error('Could not load glyph data.')
-    })()
-  }
-  return { renderToSvg: core.renderToSvg, glyphs: await glyphProviderPromise }
-}
-
 const previewCodes = computed(() => [...new Set([
   currentCode.value,
   ...currentRecord.value.parts.map(item => item.code),
@@ -796,11 +768,11 @@ const previewCodes = computed(() => [...new Set([
 ].filter(Boolean))])
 
 const loadGlyphPreviews = async codesToRender => {
+  if (!window.__TAURI_INTERNALS__) return
   for (const code of codesToRender) {
     if (Object.prototype.hasOwnProperty.call(glyphPreviews.value, code)) continue
     try {
-      const { renderToSvg, glyphs } = await getGlyphPreviewRenderer()
-      const svg = await renderToSvg(code, { glyphs, cadratHeight: 34 })
+      const svg = await invoke('render_mdc_to_svg', { mdc: code, cadratHeight: 34 })
       glyphPreviews.value = { ...glyphPreviews.value, [code]: svg }
       glyphPreviewError.value = ''
     } catch (reason) {

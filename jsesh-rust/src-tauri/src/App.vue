@@ -296,15 +296,18 @@
         </div>
 
         <div class="wysiwyg-stage" @contextmenu.prevent="openContextMenu($event)">
-          <jsesh-editor
+          <JSeshEditor
             ref="wysiwygEditor"
             class="jsesh-editor-primary"
             :cadrat-height="Math.round((appPreferences.export.quadratHeightWysiwyg || 12) * 3 * zoom)"
             :show-kerning-marks="showKerningMarks"
             :show-tabs="showTabs"
             :wrap-lines="wrapLines"
+            :arrow-policy="appPreferences.other.arrowKeyPolicy"
+            :arrow-direction="editorArrowDirection"
+            :glyph-folder="appPreferences.fonts.glyphFolder"
             @jsesh-change="onWysiwygChange"
-          ></jsesh-editor>
+          />
         </div>
 
         <div v-if="showMdcPanels" class="editor-split">
@@ -636,26 +639,7 @@ import { invoke } from '@tauri-apps/api/core'
 import { getVersion } from '@tauri-apps/api/app'
 import { listen } from '@tauri-apps/api/event'
 import { getCurrentWindow } from '@tauri-apps/api/window'
-import { LogicalArrowKeyPolicy, VisualArrowKeyPolicy } from '@jsesh/editor'
-import {
-  Cadrat,
-  Cartouche,
-  DEFAULT_DOCUMENT_PREFERENCES,
-  HBox,
-  Hieroglyph,
-  HieroglyphicText,
-  Ligature,
-  Philology,
-  Stack,
-  SubCadrat,
-  documentPreferencesFromMap,
-  documentPreferencesToMap,
-  embeddedSignsFromMap,
-  parseMdc,
-  stripJSeshHeader,
-  toMdc,
-  writeJSeshHeader,
-} from '@jsesh/core'
+import JSeshEditor from './JSeshEditor.vue'
 import SignInfoEditor from './SignInfoEditor.vue'
 import CommandFinderDialog from './CommandFinderDialog.vue'
 import ExportDialog from './ExportDialog.vue'
@@ -936,9 +920,30 @@ const runContextCommand = async (id) => {
   await executeCommand(id)
 }
 
+const splitJSeshHeader = async (rawText) => {
+  const source = rawText || ''
+  if (isTauri()) {
+    return await invoke('strip_jsesh_header_command', { text: source })
+  }
+  const normalized = source.startsWith('\uFEFF') ? source.slice(1) : source
+  let idx = 0
+  while (idx < normalized.length) {
+    const nl = normalized.indexOf('\n', idx)
+    const lineEnd = nl === -1 ? normalized.length : nl + 1
+    const line = normalized.slice(idx, lineEnd)
+    if (!line.startsWith('++')) break
+    idx = lineEnd
+  }
+  return {
+    header: normalized.slice(0, idx),
+    body: normalized.slice(idx),
+    properties: [],
+  }
+}
+
 const onWysiwygChange = (event) => {
-  const detail = event?.detail
-  if (!detail) return
+  const detail = event?.detail ?? event
+  if (!detail || typeof detail.mdc !== 'string') return
   const prevMdc = wysiwygState.value.mdc
   wysiwygState.value = { ...detail }
   selectedItemCount.value = detail.selection
@@ -951,14 +956,13 @@ const onWysiwygChange = (event) => {
   }
 }
 
-const setEditorBodyMdc = (body, { undoable = false, dirty = false } = {}) => {
+const setEditorBodyMdc = async (body, { undoable = false, dirty = false, header = null, clearHeader = false } = {}) => {
   const editor = wysiwygEditor.value
   suppressNextDirty = true
   try {
-    if (editor?.session) {
-      const ok = editor.session.setMdc(body, { undoable })
-      if (!ok) {
-        editor.session.setMdc('', { undoable })
+    if (editor) {
+      const res = await editor.setMdc(body, { undoable, header, clearHeader })
+      if (res && !res.parsedOk) {
         parseResult.value = 'Warning: some MdC constructs could not be opened in WYSIWYG mode'
       }
       wysiwygState.value = { ...editor.state }
@@ -971,25 +975,17 @@ const setEditorBodyMdc = (body, { undoable = false, dirty = false } = {}) => {
   }
 }
 
-const applyHeaderOptionsToEditor = (rawHeaderOrDoc) => {
+const applyHeaderOptionsToEditor = async (rawHeaderOrDoc) => {
   const editor = wysiwygEditor.value
-  if (!editor?.session) return
-  try {
-    const { properties } = stripJSeshHeader(rawHeaderOrDoc || '')
-    const prefs = documentPreferencesFromMap(properties)
-    editor.session.setOptions({
-      textDirection: prefs.settings.textDirection,
-      textOrientation: prefs.settings.textOrientation,
-    })
-  } catch {
-    editor.session.setOptions({
-      textDirection: 'LEFT_TO_RIGHT',
-      textOrientation: 'HORIZONTAL',
-    })
-  }
+  if (!editor) return
+  const raw = rawHeaderOrDoc || ''
+  await editor.setOptions({
+    header: raw,
+    clearHeader: !raw.trim(),
+  })
 }
 
-const isCurrentDocRtl = () => wysiwygEditor.value?.session?.isRightToLeft ?? false
+const isCurrentDocRtl = () => !!wysiwygEditor.value?.isRightToLeft
 
 const markDocumentDirty = () => {
   isDirty.value = true
@@ -1024,16 +1020,6 @@ const setupWindowCloseGuard = async () => {
 // Glossary
 // ============================================================
 
-const normalizeGlossaryKey = key => key.replaceAll('-', '').toLowerCase()
-
-const configureGlossaryPossibilities = () => {
-  const session = wysiwygEditor.value?.session
-  if (!session) return
-  session.possibilities = code => glossaryEntries.value
-    .filter(entry => normalizeGlossaryKey(entry.key) === normalizeGlossaryKey(code))
-    .map(entry => entry.mdc)
-}
-
 const loadGlossary = async () => {
   if (!isTauri()) return
   try {
@@ -1041,27 +1027,16 @@ const loadGlossary = async () => {
     if (!Array.isArray(entries)) throw new Error('Glossary response must be an array')
     glossaryEntries.value = entries
     glossaryError.value = ''
-    configureGlossaryPossibilities()
   } catch (error) {
     console.error('Unable to load glossary:', error)
     glossaryError.value = 'The glossary could not be loaded: ' + (error.message || error)
   }
 }
 
-const selectedMdc = () => {
+const selectedMdc = async () => {
   const editor = wysiwygEditor.value
-  if (!editor || editor.state.selection === 0) return ''
-  const { selectionStart, selectionEnd } = editor.state
-  const items = editor.session.text.topItems
-    .slice(selectionStart, selectionEnd)
-    .map(item => item.deepCopy())
-  const text = new HieroglyphicText(items)
-  const strip = element => {
-    if (element instanceof Hieroglyph) element.modifiers.unsetInteger('sid')
-    for (const child of element.children) strip(child)
-  }
-  for (const item of text.topItems) strip(item)
-  return toMdc(text)
+  if (!editor || wysiwygState.value.selection === 0) return ''
+  return await editor.getSelectedMdc()
 }
 
 const openGlossaryEditor = () => {
@@ -1072,9 +1047,9 @@ const openGlossaryEditor = () => {
   loadGlossary()
 }
 
-const prepareToAddGlossaryEntry = () => {
+const prepareToAddGlossaryEntry = async () => {
   try {
-    const mdc = selectedMdc()
+    const mdc = await selectedMdc()
     if (!mdc) return
     glossaryDraftKey.value = ''
     glossaryDraftMdc.value = mdc
@@ -1099,7 +1074,6 @@ const addGlossaryEntry = async () => {
     glossaryDraftKey.value = ''
     glossaryDraftMdc.value = ''
     glossaryError.value = ''
-    configureGlossaryPossibilities()
   } catch (error) {
     console.error('Unable to add glossary entry:', error)
     glossaryError.value = 'The glossary entry could not be added: ' + (error.message || error)
@@ -1112,7 +1086,6 @@ const removeGlossaryEntry = async entry => {
       key: entry.key,
       mdc: entry.mdc,
     })
-    configureGlossaryPossibilities()
   } catch (error) {
     console.error('Unable to remove glossary entry:', error)
     glossaryError.value = 'The glossary entry could not be removed: ' + (error.message || error)
@@ -1164,13 +1137,13 @@ const savePreferences = () => {
   parseResult.value = 'Application preferences saved'
 }
 
-const applyEditorArrowPolicy = () => {
-  const session = wysiwygEditor.value?.session
-  if (!session) return
-  const { arrowKeyPolicy } = appPreferences.value.other
-  session.arrowPolicy = arrowKeyPolicy === 'VISUAL'
-    ? new VisualArrowKeyPolicy()
-    : new LogicalArrowKeyPolicy(editorArrowDirection.value === 'RIGHT_TO_LEFT' ? 'rtl' : 'ltr')
+const applyEditorArrowPolicy = async () => {
+  const editor = wysiwygEditor.value
+  if (!editor) return
+  await editor.setOptions({
+    arrowPolicy: appPreferences.value.other.arrowKeyPolicy,
+    arrowDirection: editorArrowDirection.value,
+  })
 }
 
 const toggleEditorArrowDirection = () => {
@@ -1195,393 +1168,83 @@ const browseGlyphFolder = async () => {
 }
 
 // ============================================================
-// WYSIWYG Editing Helpers (Single-Source Session Mutations)
+// WYSIWYG Editing Helpers (Rust EditorSession Mutations via Tauri)
 // ============================================================
 
-const getTargetSliceRange = () => {
+const runEditorMutation = async (action, arg = null) => {
   const editor = wysiwygEditor.value
-  if (!editor?.session) return null
-  const st = editor.state
-  if (st.selection > 0) return [st.selectionStart, st.selectionEnd]
-  if (st.caret > 0) return [st.caret - 1, st.caret]
-  return null
-}
-
-const walkElements = (root, visitor) => {
-  visitor(root)
-  for (const child of root.children || []) walkElements(child, visitor)
-}
-
-const mutateTargetItems = (mutator, statusLabel) => {
-  const editor = wysiwygEditor.value
-  if (!editor?.session) return false
-  const range = getTargetSliceRange()
-  if (!range) {
-    parseResult.value = 'Select a sign or place the cursor after one'
-    return false
-  }
-  const [start, end] = range
-  const items = editor.session.text.topItems.slice(start, end).map(item => item.deepCopy())
-  const changed = mutator(items)
-  if (changed === false) return false
-  const updatedMdc = toMdc(new HieroglyphicText(items))
-  const hadSelection = editor.state.selection > 0
-  if (!hadSelection) {
-    editor.session.moveCaret(start, false)
-    editor.session.moveCaret(end, true)
-  }
-  editor.session.insertMdc(updatedMdc)
+  if (!editor) return false
+  const res = await editor.mutate(action, arg)
   editor.focus()
-  if (statusLabel) parseResult.value = statusLabel
-  return true
+  if (res?.message) parseResult.value = res.message
+  return !!res?.applied
 }
 
-const insertPaletteSign = (code) => {
+const insertPaletteSign = async (code) => {
   const clean = (code || '').trim()
   if (!clean) return
   signCode.value = clean
   const editor = wysiwygEditor.value
-  if (editor?.session) {
-    editor.session.insertSign(clean)
+  if (editor) {
+    await editor.insertSign(clean)
     editor.focus()
     parseResult.value = 'Inserted ' + clean
   }
 }
 
-const insertMdcIntoEditor = (mdc, statusLabel) => {
+const insertMdcIntoEditor = async (mdc, statusLabel) => {
   const editor = wysiwygEditor.value
-  if (!editor?.session) return
-  editor.session.insertMdc(mdc)
+  if (!editor) return
+  await editor.insertMdc(mdc)
   editor.focus()
   if (statusLabel) parseResult.value = statusLabel
 }
 
-const applyShadingMask = (mask) => {
-  mutateTargetItems((items) => {
-    for (const item of items) {
-      if (item instanceof Cadrat) {
-        item.setShading(mask)
-      } else {
-        walkElements(item, (el) => {
-          if (el instanceof Cadrat) el.setShading(mask)
-        })
-      }
-      if (mask === 0) item.state.isShaded = false
-    }
-    return true
-  }, mask === 0 ? 'Shading cleared' : `Applied shading #${mask}`)
-}
+const applyShadingMask = (mask) => runEditorMutation('applyShadingMask', mask)
 
 const applyRotationAngle = (angle) => {
   const normalized = ((Math.round(Number(angle)) % 360) + 360) % 360
-  mutateTargetItems((items) => {
-    let any = false
-    for (const item of items) {
-      walkElements(item, (el) => {
-        if (el instanceof Hieroglyph) {
-          el.modifiers.setAngle(normalized)
-          any = true
-        }
-      })
-    }
-    if (!any) parseResult.value = 'No hieroglyph in target range'
-    return any
-  }, `Rotated ${normalized}°`)
+  return runEditorMutation('applyRotationAngle', normalized)
 }
 
-const applyReverseSign = () => {
-  mutateTargetItems((items) => {
-    const signs = []
-    for (const item of items) {
-      walkElements(item, (el) => {
-        if (el instanceof Hieroglyph) signs.push(el)
-      })
-    }
-    if (!signs.length) {
-      parseResult.value = 'No hieroglyph in target range'
-      return false
-    }
-    const targetReversed = !signs[0].isReversed
-    for (const s of signs) s.modifiers.setReversed(targetReversed)
-    return true
-  }, 'Toggled sign orientation')
-}
+const applyReverseSign = () => runEditorMutation('applyReverseSign')
+const applySignSize = (percent) => runEditorMutation('applySignSize', Number(percent))
+const paintSelectionColor = (red) => runEditorMutation('paintSelectionColor', !!red)
+const setWordEnding = (ending) => runEditorMutation('setWordEnding', ending)
+const toggleGrammar = () => runEditorMutation('toggleGrammar')
+const toggleFillTabCell = () => runEditorMutation('toggleFillTabCell')
+const wrapSelectionInCartouche = (typeCode) => runEditorMutation('wrapSelectionInCartouche', typeCode || '')
+const wrapSelectionInPhilology = (kind) => runEditorMutation('wrapSelectionInPhilology', kind)
+const explodeTargetGroup = () => runEditorMutation('explodeTargetGroup')
+const stackTargetGroup = () => runEditorMutation('stackTargetGroup')
 
-const applySignSize = (percent) => {
-  mutateTargetItems((items) => {
-    let any = false
-    for (const item of items) {
-      walkElements(item, (el) => {
-        if (el instanceof Hieroglyph) {
-          el.modifiers.setScale(percent)
-          any = true
-        }
-      })
-    }
-    return any
-  }, `Sign size ${percent}%`)
-}
-
-const paintSelectionColor = (red) => {
-  mutateTargetItems((items) => {
-    for (const item of items) item.state.isRed = red
-    return true
-  }, red ? 'Painted in red' : 'Painted in black')
-}
-
-const setWordEnding = (ending) => {
-  mutateTargetItems((items) => {
-    const signs = []
-    for (const item of items) {
-      walkElements(item, (el) => {
-        if (el instanceof Hieroglyph) signs.push(el)
-      })
-    }
-    if (!signs.length) return false
-    const last = signs[signs.length - 1]
-    last.setEndingCode(ending)
-    return true
-  }, `Word ending: ${ending}`)
-}
-
-const toggleGrammar = () => {
-  mutateTargetItems((items) => {
-    const signs = []
-    for (const item of items) {
-      walkElements(item, (el) => {
-        if (el instanceof Hieroglyph) signs.push(el)
-      })
-    }
-    if (!signs.length) return false
-    const next = !signs[0].grammar
-    for (const s of signs) s.setGrammar(next)
-    return true
-  }, 'Toggled grammar')
-}
-
-const toggleFillTabCell = () => {
-  mutateTargetItems((items) => {
-    let any = false
-    for (const item of items) {
-      if (item instanceof Cadrat) {
-        const cart = item.loneCartouche()
-        if (cart) {
-          cart.fill = !cart.fill
-          any = true
-        }
-      }
-    }
-    if (!any) parseResult.value = 'Place the cursor after or select a cartouche'
-    return any
-  }, 'Toggled cartouche cell fill')
-}
-
-const wrapSelectionInCartouche = (typeCode) => {
+const editTargetGroupMdc = async () => {
   const editor = wysiwygEditor.value
-  if (!editor?.session) return
-  const range = getTargetSliceRange()
-  if (!range) {
-    const open = typeCode ? `<${typeCode}-` : '<-'
-    insertMdcIntoEditor(`${open}A1->`, 'Inserted cartouche')
-    return
-  }
-  const [start, end] = range
-  const items = editor.session.text.topItems.slice(start, end).map(item => item.deepCopy())
-  const inner = toMdc(new HieroglyphicText(items)).replace(/-+$/, '').trim()
-  const open = typeCode ? `<${typeCode}-` : '<-'
-  if (editor.state.selection === 0) {
-    editor.session.moveCaret(start, false)
-    editor.session.moveCaret(end, true)
-  }
-  editor.session.insertMdc(`${open}${inner}->`)
-  editor.focus()
-  parseResult.value = 'Wrapped in enclosure'
-}
-
-const wrapSelectionInPhilology = (kind) => {
-  const editor = wysiwygEditor.value
-  if (!editor?.session) return
-  const pairs = {
-    erased: ['[[', ']]'],
-    superfluous: ['[{', '}]'],
-    readable: ['["', '"]'],
-    scribe: ["['", "']"],
-    editor: ['[&', '&]'],
-    minor: ['[(', ')]'],
-    dubious: ['[?', '?]'],
-  }
-  const pair = pairs[kind]
-  if (!pair) return
-  const range = getTargetSliceRange()
-  if (!range) {
-    insertMdcIntoEditor(`${pair[0]}-..-${pair[1]}`, `Inserted ${kind} markup`)
-    return
-  }
-  const [start, end] = range
-  const items = editor.session.text.topItems.slice(start, end).map(item => item.deepCopy())
-  const inner = toMdc(new HieroglyphicText(items)).replace(/-+$/, '').trim() || '..'
-  if (editor.state.selection === 0) {
-    editor.session.moveCaret(start, false)
-    editor.session.moveCaret(end, true)
-  }
-  editor.session.insertMdc(`${pair[0]}-${inner}-${pair[1]}`)
-  editor.focus()
-  parseResult.value = `Applied philology (${pair[0]}…${pair[1]})`
-}
-
-const explodeTargetGroup = () => {
-  const editor = wysiwygEditor.value
-  if (!editor?.session) return
-  const range = getTargetSliceRange()
-  if (!range) {
-    parseResult.value = 'Select or place cursor after a group to explode'
-    return
-  }
-  const [start, end] = range
-  const outItems = []
-  const pushElementAsCadrat = (el) => {
-    const cadrat = new Cadrat([new HBox([el.deepCopy()])])
-    outItems.push(cadrat)
-  }
-  for (const raw of editor.session.text.topItems.slice(start, end)) {
-    const item = raw.deepCopy()
-    if (!(item instanceof Cadrat)) {
-      outItems.push(item)
-      continue
-    }
-    const lone = item.loneCartouche()
-    if (lone) {
-      for (const inner of lone.basicItemList.children) outItems.push(inner.deepCopy())
-      continue
-    }
-    const firstBox = item.numberOfHBoxes === 1 ? item.getHBox(0) : null
-    const firstElem = firstBox && firstBox.numberOfChildren === 1 ? firstBox.getElementAt(0) : null
-    if (firstElem instanceof Stack) {
-      for (const b of firstElem.first.basicItemList.children) outItems.push(b.deepCopy())
-      for (const b of firstElem.second.basicItemList.children) outItems.push(b.deepCopy())
-      continue
-    }
-    if (firstElem instanceof SubCadrat || firstElem instanceof Philology) {
-      for (const b of firstElem.basicItemList.children) outItems.push(b.deepCopy())
-      continue
-    }
-    for (const box of item.hBoxes) {
-      for (const el of box.elements) {
-        if (el instanceof Ligature) {
-          for (const h of el.hieroglyphs) pushElementAsCadrat(h)
-        } else if (el instanceof SubCadrat || el instanceof Philology) {
-          for (const b of el.basicItemList.children) outItems.push(b.deepCopy())
-        } else {
-          pushElementAsCadrat(el)
-        }
-      }
-    }
-  }
-  if (outItems.length === 0) {
-    parseResult.value = 'Nothing to explode in selection'
-    return
-  }
-  const nextMdc = toMdc(new HieroglyphicText(outItems))
-  if (editor.state.selection === 0) {
-    editor.session.moveCaret(start, false)
-    editor.session.moveCaret(end, true)
-  }
-  editor.session.insertMdc(nextMdc)
-  editor.focus()
-  parseResult.value = 'Exploded group'
-}
-
-const stackTargetGroup = () => {
-  const editor = wysiwygEditor.value
-  if (!editor?.session) return
-  const st = editor.state
-  const [start, end] = st.selection >= 2
-    ? [st.selectionStart, st.selectionEnd]
-    : st.caret >= 2
-      ? [st.caret - 2, st.caret]
-      : [0, 0]
-  if (end - start < 2) {
-    parseResult.value = 'Select or place cursor after two quadrats to stack'
-    return
-  }
-  const items = editor.session.text.topItems.slice(start, end).map(i => i.deepCopy())
-  const firstMdc = toMdc(new HieroglyphicText([items[0]])).replace(/-+$/, '').trim()
-  const secondMdc = toMdc(new HieroglyphicText(items.slice(1))).replace(/-+$/, '').trim()
-  if (st.selection === 0) {
-    editor.session.moveCaret(start, false)
-    editor.session.moveCaret(end, true)
-  }
-  editor.session.insertMdc(`%stack(${firstMdc},${secondMdc})`)
-  editor.focus()
-  parseResult.value = 'Stacked quadrats'
-}
-
-const editTargetGroupMdc = () => {
-  const editor = wysiwygEditor.value
-  if (!editor?.session) return
-  const range = getTargetSliceRange()
-  if (!range) {
+  if (!editor) return
+  const current = await editor.getTargetGroupMdc()
+  if (current === null || current === undefined) {
     parseResult.value = 'Select a group or place cursor after one to edit'
     return
   }
-  const [start, end] = range
-  const items = editor.session.text.topItems.slice(start, end).map(i => i.deepCopy())
-  const current = toMdc(new HieroglyphicText(items)).replace(/-+$/, '').trim()
   const edited = window.prompt('Edit MdC for group:', current)
   if (edited === null || !edited.trim()) return
-  try {
-    parseMdc(edited)
-  } catch (error) {
-    parseResult.value = 'Invalid MdC: ' + (error.message || error)
-    return
-  }
-  if (editor.state.selection === 0) {
-    editor.session.moveCaret(start, false)
-    editor.session.moveCaret(end, true)
-  }
-  editor.session.insertMdc(edited)
-  editor.focus()
-  parseResult.value = 'Updated group MdC'
+  await runEditorMutation('editTargetGroupMdc', edited)
 }
 
-const numberSignIds = () => {
-  const editor = wysiwygEditor.value
-  if (!editor?.session) return
-  const copy = editor.session.text.deepCopy()
-  let nextId = 1
-  walkElements(copy, (el) => {
-    if (el instanceof Hieroglyph) el.modifiers.setInteger('sid', nextId++)
-  })
-  editor.session.setText(copy, { undoable: true })
-  parseResult.value = `Numbered ${nextId - 1} signs`
-}
-
-const stripSignIds = () => {
-  const editor = wysiwygEditor.value
-  if (!editor?.session) return
-  const copy = editor.session.text.deepCopy()
-  let removed = 0
-  walkElements(copy, (el) => {
-    if (el instanceof Hieroglyph && el.modifiers.hasInteger('sid')) {
-      el.modifiers.unsetInteger('sid')
-      removed++
-    }
-  })
-  editor.session.setText(copy, { undoable: true })
-  parseResult.value = `Removed sign IDs from ${removed} signs`
-}
+const numberSignIds = () => runEditorMutation('numberSignIds')
+const stripSignIds = () => runEditorMutation('stripSignIds')
 
 // ============================================================
 // Clipboard & Find
 // ============================================================
 
-const getCopySourceMdc = () => {
-  if (selectedItemCount.value > 0) return selectedMdc()
+const getCopySourceMdc = async () => {
+  if (selectedItemCount.value > 0) return await selectedMdc()
   return wysiwygState.value.mdc || ''
 }
 
 const copyAsFormat = async (format) => {
-  const source = getCopySourceMdc()
+  const source = await getCopySourceMdc()
   if (!source.trim()) {
     parseResult.value = 'Nothing to copy'
     return
@@ -1607,12 +1270,7 @@ const copyAsFormat = async (format) => {
       return
     }
     if (format === 'svg') {
-      const svg = isTauri()
-        ? await invoke('render_mdc_to_svg', {
-            mdc: source,
-            cadratHeight: appPreferences.value.export.quadratHeightFile || 36,
-          })
-        : await renderMdcToSvg(source, 45)
+      const svg = await renderMdcToSvg(source, appPreferences.value.export.quadratHeightFile || 36)
       await navigator.clipboard.writeText(svg)
       parseResult.value = 'Copied SVG'
       return
@@ -1640,8 +1298,8 @@ const pasteFromClipboard = async () => {
       parseResult.value = 'Clipboard is empty'
       return
     }
-    const { body } = stripJSeshHeader(raw)
-    insertMdcIntoEditor(body || raw, 'Pasted MdC')
+    const { body } = await splitJSeshHeader(raw)
+    await insertMdcIntoEditor(body || raw, 'Pasted MdC')
   } catch (error) {
     console.error('Paste failed:', error)
     parseResult.value = 'Paste failed: ' + (error.message || error)
@@ -1656,61 +1314,38 @@ const openFindBar = () => {
   })
 }
 
-const findInDocument = (continueFromLast = true) => {
-  const needle = (findQuery.value || '').trim().toLowerCase()
+const findInDocument = async (continueFromLast = true) => {
+  const query = (findQuery.value || '').trim()
   const editor = wysiwygEditor.value
-  if (!needle || !editor?.session) return
-  const items = editor.session.text.topItems
-  if (items.length === 0) {
-    parseResult.value = 'Document is empty'
-    return
-  }
-  const itemMdcs = items.map(it => toMdc(new HieroglyphicText([it.deepCopy()])).toLowerCase())
-  const startIdx = continueFromLast && lastFoundIndex.value >= 0
-    ? (lastFoundIndex.value + 1) % items.length
-    : 0
-  for (let offset = 0; offset < items.length; offset++) {
-    const idx = (startIdx + offset) % items.length
-    // Try single item or up to 8-item span so multi-quadrat queries match.
-    let combined = ''
-    for (let span = 1; span <= Math.min(8, items.length - idx); span++) {
-      combined += (span > 1 ? '-' : '') + itemMdcs[idx + span - 1].replace(/-+$/, '')
-      if (combined.includes(needle)) {
-        lastFoundIndex.value = idx
-        editor.session.moveCaret(idx, false)
-        editor.session.moveCaret(idx + span, true)
-        editor.focus()
-        parseResult.value = `Found "${findQuery.value}" at quadrat ${idx + 1}`
-        return
-      }
-    }
-  }
-  lastFoundIndex.value = -1
-  parseResult.value = `Not found: "${findQuery.value}"`
+  if (!query || !editor) return
+  const res = await editor.findInDocument(query, continueFromLast)
+  lastFoundIndex.value = res?.itemIndex ?? -1
+  if (res?.found) editor.focus()
+  parseResult.value = res?.message || `Not found: "${findQuery.value}"`
 }
 
 // ============================================================
 // Undo / Redo (Single Source)
 // ============================================================
 
-const undo = () => {
+const undo = async () => {
   const editor = wysiwygEditor.value
-  if (!editor?.session?.state?.canUndo) {
+  if (!editor || !wysiwygState.value.canUndo) {
     parseResult.value = 'Nothing to undo'
     return
   }
-  editor.undo()
+  await editor.undo()
   editor.focus()
   parseResult.value = 'Undone'
 }
 
-const redo = () => {
+const redo = async () => {
   const editor = wysiwygEditor.value
-  if (!editor?.session?.state?.canRedo) {
+  if (!editor || !wysiwygState.value.canRedo) {
     parseResult.value = 'Nothing to redo'
     return
   }
-  editor.redo()
+  await editor.redo()
   editor.focus()
   parseResult.value = 'Redone'
 }
@@ -1769,15 +1404,18 @@ const clearRecentFiles = () => {
 
 const openMdcText = async (rawText, name, path = '') => {
   if (!confirmDiscardChanges()) return false
-  const { body } = stripJSeshHeader(rawText || '')
-  const headerLen = (rawText || '').length - body.length
-  documentHeader.value = headerLen > 0 ? (rawText || '').slice(0, headerLen) : ''
+  const { header, body } = await splitJSeshHeader(rawText || '')
+  documentHeader.value = header
   docName.value = (name || 'document').replace(/\.[^.]+$/, '')
   currentFilePath.value = path
   lastFoundIndex.value = -1
 
-  applyHeaderOptionsToEditor(documentHeader.value)
-  setEditorBodyMdc(body, { undoable: false, dirty: false })
+  await setEditorBodyMdc(body, {
+    undoable: false,
+    dirty: false,
+    header: documentHeader.value,
+    clearHeader: !documentHeader.value.trim(),
+  })
 
   if (path) {
     recordRecentFile(path)
@@ -1898,8 +1536,12 @@ const newDocument = async () => {
   jsonOutput.value = ''
   currentDocument.value = null
   lastFoundIndex.value = -1
-  applyHeaderOptionsToEditor(documentHeader.value)
-  setEditorBodyMdc('', { undoable: false, dirty: false })
+  await setEditorBodyMdc('', {
+    undoable: false,
+    dirty: false,
+    header: documentHeader.value,
+    clearHeader: !documentHeader.value.trim(),
+  })
   parseResult.value = 'New document'
 }
 
@@ -2010,7 +1652,7 @@ const saveExportPreferencesLocal = (opts) => {
 
 const executeMergedExport = async (opts, explicitPath = '') => {
   const source = opts.selectionOnly && selectedItemCount.value > 0
-    ? selectedMdc()
+    ? await selectedMdc()
     : fullDocumentMdc()
   if (!source.trim()) {
     exportDialogError.value = 'There is no MdC text to export.'
@@ -2143,7 +1785,7 @@ const exportAgain = async () => {
 
 const copyUnicodeFromExport = async (opts) => {
   const source = opts.selectionOnly && selectedItemCount.value > 0
-    ? selectedMdc()
+    ? await selectedMdc()
     : fullDocumentMdc()
   if (!source.trim()) {
     exportDialogError.value = 'There is no MdC text to copy.'
@@ -2189,16 +1831,16 @@ const applyDocumentSettings = async (prefs) => {
         preferencesJson: JSON.stringify(prefs),
       })
     } else {
-      const mapped = documentPreferencesToMap(DEFAULT_DOCUMENT_PREFERENCES)
-      mapped.JSesh_layout = prefs.settings.layout === 'Vertical' ? 'columns' : 'lines'
-      mapped.JSesh_dir = prefs.settings.dir === 'RightToLeft' ? 'rl' : 'lr'
-      updatedFull = writeJSeshHeader(mapped) + (wysiwygState.value.mdc || '')
+      const dirLine = prefs.settings.dir === 'RightToLeft' ? 'rl' : 'lr'
+      const layoutLine = prefs.settings.layout === 'Vertical' ? 'columns' : 'lines'
+      updatedFull = `++JSesh_Info 2.0 +s\n++JSesh_layout ${layoutLine} +s\n++JSesh_dir ${dirLine} +s\n` + (wysiwygState.value.mdc || '')
     }
-    const { body } = stripJSeshHeader(updatedFull)
-    documentHeader.value = updatedFull.slice(0, updatedFull.length - body.length)
+    const { header } = await splitJSeshHeader(updatedFull)
+    documentHeader.value = header
     mdcInput.value = updatedFull
     isDirty.value = true
-    wysiwygEditor.value?.session?.setOptions({
+    await wysiwygEditor.value?.setOptions({
+      header,
       textDirection: prefs.settings.dir === 'RightToLeft' ? 'RIGHT_TO_LEFT' : 'LEFT_TO_RIGHT',
       textOrientation: prefs.settings.layout === 'Vertical' ? 'VERTICAL' : 'HORIZONTAL',
     })
@@ -2224,8 +1866,7 @@ const openDocumentResources = async () => {
     if (isTauri()) {
       documentEmbeddedSigns.value = await invoke('list_embedded_signs_command', { mdc: fullDocumentMdc() })
     } else {
-      const { properties } = stripJSeshHeader(fullDocumentMdc())
-      documentEmbeddedSigns.value = embeddedSignsFromMap(properties)
+      documentEmbeddedSigns.value = { max_id: 0, signs: [] }
     }
     showDocumentResources.value = true
   } catch (error) {
@@ -2239,10 +1880,11 @@ const removeEmbeddedSign = async (code) => {
       mdc: fullDocumentMdc(),
       code,
     })
-    const { body } = stripJSeshHeader(updatedFull)
-    documentHeader.value = updatedFull.slice(0, updatedFull.length - body.length)
+    const { header } = await splitJSeshHeader(updatedFull)
+    documentHeader.value = header
     mdcInput.value = updatedFull
     isDirty.value = true
+    await wysiwygEditor.value?.setOptions({ header, clearHeader: !header.trim() })
     documentEmbeddedSigns.value = await invoke('list_embedded_signs_command', { mdc: fullDocumentMdc() })
     parseResult.value = `Removed embedded sign ${code}`
   } catch (error) {
@@ -2334,18 +1976,22 @@ const searchMdcInFolder = async ({ folder, query }) => {
 // MdC / Rust Model Split Panels & SVG Preview
 // ============================================================
 
-const applyMdcInputToEditor = () => {
+const applyMdcInputToEditor = async () => {
   const raw = mdcInput.value || ''
-  const { body } = stripJSeshHeader(raw)
-  const headerLen = raw.length - body.length
-  documentHeader.value = headerLen > 0 ? raw.slice(0, headerLen) : ''
-  applyHeaderOptionsToEditor(documentHeader.value)
-  setEditorBodyMdc(body, { undoable: true, dirty: true })
+  const { header, body } = await splitJSeshHeader(raw)
+  documentHeader.value = header
+  await setEditorBodyMdc(body, {
+    undoable: true,
+    dirty: true,
+    header,
+    clearHeader: !header.trim(),
+  })
   parseResult.value = 'Applied MdC to editor'
 }
 
 const parseMDC = async () => {
-  const source = stripJSeshHeader(mdcInput.value || fullDocumentMdc()).body.trim()
+  const { body } = await splitJSeshHeader(mdcInput.value || fullDocumentMdc())
+  const source = body.trim()
   try {
     if (source.length > 4000) {
       parseResult.value = 'Large text: Rust model parse skipped'
@@ -2362,46 +2008,11 @@ const parseMDC = async () => {
   }
 }
 
-let jseshGlyphs = null
-let renderToSvgFn = null
-
-async function getJSeshRenderer() {
-  if (!renderToSvgFn) {
-    const core = await import('@jsesh/core')
-    renderToSvgFn = core.renderToSvg
-  }
-  if (!jseshGlyphs) {
-    const glyphs = await import('@jsesh/glyphs')
-    const candidates = [
-      new URL('glyphs-data/', window.location.origin + import.meta.env.BASE_URL).href,
-    ]
-    try {
-      const indexUrl = new URL('../../../jsesh-js/packages/glyphs/data/glyph-index.json', import.meta.url).href
-      candidates.push(indexUrl.replace(/glyph-index\.json$/, ''))
-    } catch {}
-    candidates.push(undefined)
-    for (const base of candidates) {
-      try {
-        jseshGlyphs = await glyphs.loadGlyphProvider(base)
-        break
-      } catch {}
-    }
-    if (!jseshGlyphs) throw new Error('Could not load glyph data')
-  }
-  return { renderToSvgFn, glyphs: jseshGlyphs }
-}
-
 const renderMdcToSvg = async (source, cadratHeight) => {
-  if (isTauri()) {
-    try {
-      return await invoke('render_mdc_to_svg', {
-        mdc: source,
-        cadratHeight: cadratHeight || 45,
-      })
-    } catch {}
-  }
-  const { renderToSvgFn, glyphs } = await getJSeshRenderer()
-  return await renderToSvgFn(source, { glyphs, cadratHeight })
+  return await invoke('render_mdc_to_svg', {
+    mdc: source,
+    cadratHeight: cadratHeight || 45,
+  })
 }
 
 const renderRustSVG = async () => {
@@ -2599,12 +2210,12 @@ const executeCommand = async (id) => {
       break
 
     // Edit
-    case 'edit.undo': undo(); break
-    case 'edit.redo': redo(); break
+    case 'edit.undo': await undo(); break
+    case 'edit.redo': await redo(); break
     case 'edit.cut':
       if (selectedItemCount.value > 0) {
         await copyAsFormat(appPreferences.value.clipboard.textFormat || 'mdc')
-        editor?.session?.delete()
+        await editor?.deleteSelection()
         parseResult.value = 'Cut selection'
       }
       break
@@ -2615,13 +2226,13 @@ const executeCommand = async (id) => {
     case 'edit.copy_as.svg': await copyAsFormat('svg'); break
     case 'edit.copy_as.png': await copyAsFormat('png'); break
     case 'edit.paste': await pasteFromClipboard(); break
-    case 'edit.delete': editor?.session?.delete(); break
-    case 'edit.select_all': editor?.session?.selectAll(); editor?.focus(); break
-    case 'edit.deselect_all': editor?.session?.escape(); editor?.focus(); break
+    case 'edit.delete': await editor?.deleteSelection(); break
+    case 'edit.select_all': await editor?.selectAll(); editor?.focus(); break
+    case 'edit.deselect_all': await editor?.escape(); editor?.focus(); break
     case 'edit.find': openFindBar(); break
     case 'edit.find_next':
       if (!showFindBar.value || !findQuery.value.trim()) openFindBar()
-      else findInDocument(true)
+      else await findInDocument(true)
       break
     case 'edit.find_in_folder': openFolderSearchDialog(); break
     case 'edit.find_command': showCommandFinder.value = true; break
@@ -2675,21 +2286,21 @@ const executeCommand = async (id) => {
     case 'insert.shading.quarter': insertMdcIntoEditor('/', 'Inserted quarter shading'); break
     case 'insert.kerning.horizontal': insertMdcIntoEditor('%hkern', 'Inserted horizontal kerning'); break
     case 'insert.kerning.vertical': insertMdcIntoEditor('%vkern', 'Inserted vertical kerning'); break
-    case 'insert.tab': editor?.insertTab(); editor?.focus(); parseResult.value = 'Inserted tab'; break
-    case 'insert.tab_next': editor?.moveTabToNextStop(); editor?.focus(); break
-    case 'insert.tab_prev': editor?.moveTabToPreviousStop(); editor?.focus(); break
-    case 'insert.tab_align.start': editor?.setTabAlignment('START'); editor?.focus(); break
-    case 'insert.tab_align.center': editor?.setTabAlignment('CENTER'); editor?.focus(); break
-    case 'insert.tab_align.end': editor?.setTabAlignment('END'); editor?.focus(); break
-    case 'insert.tab_align.justify': editor?.setTabAlignment('JUSTIFY'); editor?.focus(); break
-    case 'insert.cartouche.cartouche': editor?.cartouche(); editor?.focus(); parseResult.value = 'Inserted cartouche'; break
-    case 'insert.cartouche.serekh': wrapSelectionInCartouche('S'); break
-    case 'insert.cartouche.hwt': wrapSelectionInCartouche('H'); break
-    case 'insert.cartouche.castle': wrapSelectionInCartouche('F'); break
-    case 'insert.cartouche.circular': wrapSelectionInCartouche('G'); break
+    case 'insert.tab': await editor?.insertTab(); editor?.focus(); parseResult.value = 'Inserted tab'; break
+    case 'insert.tab_next': await editor?.moveTabToNextStop(); editor?.focus(); break
+    case 'insert.tab_prev': await editor?.moveTabToPreviousStop(); editor?.focus(); break
+    case 'insert.tab_align.start': await editor?.setTabAlignment('START'); editor?.focus(); break
+    case 'insert.tab_align.center': await editor?.setTabAlignment('CENTER'); editor?.focus(); break
+    case 'insert.tab_align.end': await editor?.setTabAlignment('END'); editor?.focus(); break
+    case 'insert.tab_align.justify': await editor?.setTabAlignment('JUSTIFY'); editor?.focus(); break
+    case 'insert.cartouche.cartouche': await editor?.cartouche(); editor?.focus(); parseResult.value = 'Inserted cartouche'; break
+    case 'insert.cartouche.serekh': await wrapSelectionInCartouche('S'); break
+    case 'insert.cartouche.hwt': await wrapSelectionInCartouche('H'); break
+    case 'insert.cartouche.castle': await wrapSelectionInCartouche('F'); break
+    case 'insert.cartouche.circular': await wrapSelectionInCartouche('G'); break
     case 'insert.zone': {
-      const content = window.prompt('Zone MdC content:', selectedMdc() || 'A1')
-      if (content !== null && content.trim()) insertMdcIntoEditor(`%zone(${content.trim()})`, 'Inserted zone')
+      const content = window.prompt('Zone MdC content:', (await selectedMdc()) || 'A1')
+      if (content !== null && content.trim()) await insertMdcIntoEditor(`%zone(${content.trim()})`, 'Inserted zone')
       break
     }
     case 'insert.haplography': {
@@ -2741,13 +2352,13 @@ const executeCommand = async (id) => {
     case 'format.fill_tab_cell': toggleFillTabCell(); break
 
     // Group
-    case 'group.horizontal': editor?.group('*'); editor?.focus(); parseResult.value = 'Grouped horizontally'; break
-    case 'group.vertical': editor?.group(':'); editor?.focus(); parseResult.value = 'Grouped vertically'; break
-    case 'group.ligature': editor?.group('&'); editor?.focus(); parseResult.value = 'Created ligature'; break
-    case 'group.stack': stackTargetGroup(); break
-    case 'group.explode': explodeTargetGroup(); break
-    case 'group.edit_group': editTargetGroupMdc(); break
-    case 'group.add_to_glossary': prepareToAddGlossaryEntry(); break
+    case 'group.horizontal': await editor?.group('*'); editor?.focus(); parseResult.value = 'Grouped horizontally'; break
+    case 'group.vertical': await editor?.group(':'); editor?.focus(); parseResult.value = 'Grouped vertically'; break
+    case 'group.ligature': await editor?.group('&'); editor?.focus(); parseResult.value = 'Created ligature'; break
+    case 'group.stack': await stackTargetGroup(); break
+    case 'group.explode': await explodeTargetGroup(); break
+    case 'group.edit_group': await editTargetGroupMdc(); break
+    case 'group.add_to_glossary': await prepareToAddGlossaryEntry(); break
 
     // Window & Help
     case 'window.new':
@@ -2814,8 +2425,8 @@ const handleKeydown = (e) => {
 
   if (inText) return
 
-  if (key === 'z' && !e.shiftKey) { e.preventDefault(); undo() }
-  else if (key === 'y' || (key === 'z' && e.shiftKey)) { e.preventDefault(); redo() }
+  if (key === 'z' && !e.shiftKey) { if (!e.defaultPrevented) { e.preventDefault(); undo() } }
+  else if (key === 'y' || (key === 'z' && e.shiftKey)) { if (!e.defaultPrevented) { e.preventDefault(); redo() } }
   else if (key === 'u' && !e.shiftKey) { e.preventDefault(); executeCommand('insert.choose_sign') }
   else if (key === 'p' && e.shiftKey) { e.preventDefault(); executeCommand('insert.half_space') }
   else if (key === 'p' && !e.shiftKey) { e.preventDefault(); executeCommand('insert.space') }
@@ -2837,12 +2448,11 @@ onMounted(async () => {
 
   editorArrowDirection.value = appPreferences.value.other.arrowKeyDirection
   applyEditorArrowPolicy()
-  configureGlossaryPossibilities()
   loadGlossary()
   loadSignPalette()
 
   // Seed initial demo text cleanly without marking the blank session dirty.
-  setEditorBodyMdc('A1 A2 G17', { undoable: false, dirty: false })
+  await setEditorBodyMdc('A1 A2 G17', { undoable: false, dirty: false })
 
   if (isTauri()) {
     getVersion()
@@ -3009,7 +2619,7 @@ body { font-family: "Segoe UI", Tahoma, Arial, sans-serif; background: #d4d0c8; 
   --jsesh-editor-border: 1px solid #7f9db9;
   --jsesh-editor-background: #ffffff;
 }
-.jsesh-editor-primary::part(surface) {
+.jsesh-editor-primary .surface {
   height: 100%;
   padding: 10px;
 }

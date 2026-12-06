@@ -5,16 +5,11 @@ import {
   loadApplicationPreferences,
 } from './application-preferences.js';
 
-// Step 6: jsesh-js integration - register @jsesh/editor Web Component
-import '@jsesh/editor';
-
 function mountApp() {
   try {
     const startupPreferences = loadApplicationPreferences();
     applyStartupPreferences(startupPreferences);
     const app = createApp(App, { startupPreferences });
-    // Tell Vue not to treat <jsesh-editor> as a Vue component
-    app.config.compilerOptions.isCustomElement = (tag) => tag === 'jsesh-editor' || tag.startsWith('jsesh-');
     app.config.errorHandler = (err, instance, info) => {
       console.error('Vue error:', err, info);
       // Show error in DOM

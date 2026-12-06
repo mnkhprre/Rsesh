@@ -10,10 +10,8 @@ export default defineConfig({
   server: {
     port: 5173,
     fs: {
-      // Allow serving glyph data from the jsesh-js workspace (file: deps outside root)
       allow: [
         path.resolve(__dirname, '.'),
-        path.resolve(__dirname, '../jsesh-js'),
       ],
     },
   },
