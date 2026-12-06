@@ -1,6 +1,8 @@
 //! Editable sign-description model used by the sign information editor.
 
-use crate::sign_info_events::{SignInfoModelEvent, TagEvent};
+use crate::sign_info_events::{
+    SignInfoModelEvent, SignInfoModelEventListener, SignInfoModelEventSource, TagEvent,
+};
 use serde::{Deserialize, Serialize};
 use std::collections::{BTreeMap, HashMap};
 use std::sync::atomic::{AtomicBool, Ordering};
@@ -285,7 +287,8 @@ pub struct SignInfoModel {
     signs: HashMap<String, EditableSignInfo>,
     tags: BTreeMap<String, TagInfo>,
     dirty: Arc<AtomicBool>,
-    listeners: BTreeMap<u64, Arc<dyn Fn(SignInfoModelEvent) + Send + Sync>>,
+    event_source: Arc<SignInfoModelEventSource>,
+    listeners: BTreeMap<u64, Arc<dyn SignInfoModelEventListener>>,
     next_listener_id: u64,
 }
 
@@ -307,6 +310,7 @@ impl SignInfoModel {
             signs,
             tags: BTreeMap::new(),
             dirty: Arc::new(AtomicBool::new(false)),
+            event_source: Arc::new(SignInfoModelEventSource),
             listeners: BTreeMap::new(),
             next_listener_id: 0,
         }
@@ -491,14 +495,20 @@ impl SignInfoModel {
         }
         self.set_dirty_flag();
         self.tags.remove(tag);
-        self.notify_listeners(SignInfoModelEvent::Tag(TagEvent));
+        self.notify_listeners(SignInfoModelEvent::Tag(TagEvent::new(
+            self.event_source.clone(),
+        )));
         true
     }
 
-    pub fn add_event_listener(
-        &mut self,
-        listener: Arc<dyn Fn(SignInfoModelEvent) + Send + Sync>,
-    ) -> u64 {
+    pub fn event_source(&self) -> &Arc<SignInfoModelEventSource> {
+        &self.event_source
+    }
+
+    pub fn add_event_listener<L>(&mut self, listener: Arc<L>) -> u64
+    where
+        L: SignInfoModelEventListener + 'static,
+    {
         let id = self.next_listener_id;
         self.next_listener_id = self.next_listener_id.wrapping_add(1);
         self.listeners.insert(id, listener);
@@ -541,7 +551,9 @@ impl SignInfoModel {
                 },
             );
             self.set_dirty_flag();
-            self.notify_listeners(SignInfoModelEvent::Tag(TagEvent));
+            self.notify_listeners(SignInfoModelEvent::Tag(TagEvent::new(
+                self.event_source.clone(),
+            )));
         }
         self.tags.get_mut(&tag).expect("tag inserted above")
     }
@@ -553,7 +565,7 @@ impl SignInfoModel {
 
     fn notify_listeners(&self, event: SignInfoModelEvent) {
         for listener in self.listeners.values() {
-            listener(event);
+            listener.sign_info_model_changed(&event);
         }
     }
 }
@@ -652,6 +664,16 @@ mod tests {
     use std::sync::atomic::AtomicUsize;
 
     #[test]
+    fn model_factory_builds_a_default_model() {
+        let factory = || SignInfoModel::from_codes(["A1".to_owned()]);
+
+        let model = factory.build_default_model();
+
+        assert_eq!(model.codes(), ["A1"]);
+        assert!(!model.is_dirty());
+    }
+
+    #[test]
     fn nested_property_changes_mark_the_model_dirty() {
         let mut model = SignInfoModel::from_codes(["A1".to_owned()]);
         model.clear_dirty_flag();
@@ -677,7 +699,9 @@ mod tests {
         let mut model = SignInfoModel::from_codes(["A1".to_owned()]);
         let event_count = Arc::new(AtomicUsize::new(0));
         let count = event_count.clone();
-        let listener_id = model.add_event_listener(Arc::new(move |_| {
+        let expected_source = model.event_source().clone();
+        let listener_id = model.add_event_listener(Arc::new(move |event: &SignInfoModelEvent| {
+            assert!(Arc::ptr_eq(event.source(), &expected_source));
             count.fetch_add(1, Ordering::Relaxed);
         }));
 

@@ -275,27 +275,70 @@ mod tests {
 
     #[test]
     fn cartouche_codes_and_parts_match_mdc() {
-        assert_eq!(
-            CartoucheType::from_code('G'),
-            Some(CartoucheType::CircularEnclosure)
-        );
-        assert_eq!(CartoucheType::Castle.code(), 'f');
-        assert_eq!(CartouchePart::from_digit(3), Some(CartouchePart::Third));
-        assert!(!CartouchePart::None.is_present());
-        assert!(CartouchePart::Third.is_present());
+        let cartouche_types = [
+            ('c', CartoucheType::Cartouche),
+            ('s', CartoucheType::Serekh),
+            ('h', CartoucheType::Hwt),
+            ('f', CartoucheType::Castle),
+            ('g', CartoucheType::CircularEnclosure),
+        ];
+        for (code, cartouche_type) in cartouche_types {
+            assert_eq!(cartouche_type.code(), code);
+            assert_eq!(
+                CartoucheType::from_code(code.to_ascii_uppercase()),
+                Some(cartouche_type)
+            );
+        }
+
+        let parts = [
+            (0, CartouchePart::None),
+            (1, CartouchePart::First),
+            (2, CartouchePart::Second),
+            (3, CartouchePart::Third),
+        ];
+        for (digit, part) in parts {
+            assert_eq!(part.digit(), digit);
+            assert_eq!(CartouchePart::from_digit(digit), Some(part));
+            assert_eq!(part.is_present(), digit != 0);
+        }
         assert_eq!(CartouchePart::from_digit(4), None);
+        assert_eq!(CartoucheType::from_code('?'), None);
     }
 
     #[test]
     fn shared_vocabulary_codecs_match_mdc() {
-        assert_eq!(LineAlignment::from_mdc("justify"), LineAlignment::Justify);
+        let alignments = [
+            ("start", LineAlignment::Start),
+            ("end", LineAlignment::End),
+            ("center", LineAlignment::Center),
+            ("justify", LineAlignment::Justify),
+        ];
+        for (name, alignment) in alignments {
+            assert_eq!(LineAlignment::from_mdc(name), alignment);
+            assert_eq!(alignment.mdc_name(), name);
+        }
         assert_eq!(LineAlignment::from_mdc("unknown"), LineAlignment::Start);
+
+        assert_eq!(RunningAnnotationKind::Haplography.mdc_name(), "haplography");
         assert_eq!(RunningAnnotationKind::Lacuna.mdc_name(), "lacuna");
+        assert_eq!(KerningAxis::Horizontal.code(), "hkern");
         assert_eq!(KerningAxis::Vertical.code(), "vkern");
-        assert_eq!(
-            InsertionDirection::from_code("ts"),
-            Some(InsertionDirection::TopStart)
-        );
+
+        let directions = [
+            ("s", InsertionDirection::Start),
+            ("e", InsertionDirection::End),
+            ("t", InsertionDirection::Top),
+            ("b", InsertionDirection::Bottom),
+            ("ts", InsertionDirection::TopStart),
+            ("bs", InsertionDirection::BottomStart),
+            ("te", InsertionDirection::TopEnd),
+            ("be", InsertionDirection::BottomEnd),
+            ("c", InsertionDirection::Center),
+        ];
+        for (code, direction) in directions {
+            assert_eq!(InsertionDirection::from_code(code), Some(direction));
+            assert_eq!(direction.code(), code);
+        }
         assert!(InsertionDirection::TopStart.is_oblique());
         assert!(InsertionDirection::Center.uses_dw());
         assert!(InsertionDirection::Center.uses_dh());
