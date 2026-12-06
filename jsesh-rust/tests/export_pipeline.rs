@@ -122,7 +122,7 @@ fn unicode_converter_handles_format_controls_rtl_rotations_mirror_and_damage() {
         include_approximations: false,
         text_direction: TextDirection::LeftToRight,
     })
-    .convert_mdc_to_unicode("p:t-G1%insert[be](X1)-A1\\-A1#1234-A1##G1")
+    .convert_mdc_to_unicode("p:t-%insert[dir=be](G1,X1)-A1\\-A1#1234-A1##G1")
     .expect("formatted unicode");
 
     assert!(formatted.contains(controls::VERTICAL_JOINER));

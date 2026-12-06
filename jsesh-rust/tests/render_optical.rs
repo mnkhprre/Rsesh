@@ -61,7 +61,7 @@ fn shape_mask_and_optical_insertion_place_sign_inside_empty_pocket() {
 fn optical_kerning_and_insertion_pack_real_hieroglyphs_tighter_than_bounding_boxes() {
     let mdc_plain = "G1-A1";
     let mdc_kerned = "G1%hkern A1";
-    let mdc_inserted = "G1%insert[be](X1)";
+    let mdc_inserted = "%insert[dir=be](G1,X1)";
 
     let glyphs = default_glyph_provider();
     let measurer = ApproximateTextMeasurer;

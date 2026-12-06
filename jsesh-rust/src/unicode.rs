@@ -356,7 +356,17 @@ impl MdCToUnicodeConverter {
 
     fn write_top_item(&self, item: &TopItem, out: &mut String) {
         match item {
-            TopItem::Hieroglyph(h) => out.push_str(&self.plain_hieroglyph(h)),
+            TopItem::Hieroglyph(h) => {
+                if self.options.include_format_control_chars {
+                    let renderer = UnicodeFormatRenderer {
+                        text_direction: self.options.text_direction,
+                        include_approximations: self.options.include_approximations,
+                    };
+                    out.push_str(&renderer.render_hieroglyph(h).text);
+                } else {
+                    out.push_str(&self.plain_hieroglyph(h));
+                }
+            }
             TopItem::Cadrat(c) => {
                 if self.options.include_format_control_chars {
                     let renderer = UnicodeFormatRenderer {
