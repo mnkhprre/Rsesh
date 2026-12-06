@@ -101,34 +101,48 @@ impl BezierPath {
         self.nodes.push(BezierNode::new(point));
     }
 
-    pub fn move_to(&mut self, point: Point2) {
-        if self.nodes.is_empty() {
-            let mut node = BezierNode::new(point);
-            node.keep_colinear = false;
-            self.nodes.push(node);
+    pub fn move_to(&mut self, point: Point2) -> Result<(), BezierError> {
+        if !self.nodes.is_empty() {
+            return Err(BezierError::InvalidPathState);
         }
+        let mut node = BezierNode::new(point);
+        node.keep_colinear = false;
+        self.nodes.push(node);
+        Ok(())
     }
 
-    pub fn line_to(&mut self, point: Point2) {
-        if let Some(last) = self.nodes.last_mut() {
-            last.keep_colinear = false;
-            self.add(point);
-        } else {
-            self.move_to(point);
-        }
+    pub fn line_to(&mut self, point: Point2) -> Result<(), BezierError> {
+        let Some(last) = self.nodes.last_mut() else {
+            return Err(BezierError::InvalidPathState);
+        };
+        last.keep_colinear = false;
+        self.add(point);
+        Ok(())
     }
 
-    pub fn curve_to(&mut self, control1: Point2, control2: Point2, end: Point2) {
-        if let Some(last) = self.nodes.last_mut() {
-            last.mask |= C2_MASK;
-            last.control_points[2] = control1;
-            let mut node = BezierNode::new(end);
-            node.mask = C1_MASK;
-            node.control_points[1] = control2;
-            self.nodes.push(node);
-        } else {
-            self.move_to(end);
+    pub fn curve_to(
+        &mut self,
+        control1: Point2,
+        control2: Point2,
+        end: Point2,
+    ) -> Result<(), BezierError> {
+        let Some(last) = self.nodes.last_mut() else {
+            return Err(BezierError::InvalidPathState);
+        };
+        last.mask |= C2_MASK;
+        last.control_points[2] = control1;
+        if last.mask & C1C2_MASK == C1C2_MASK {
+            let incoming_angle = (last.control_points[1].y - last.control_points[0].y)
+                .atan2(last.control_points[1].x - last.control_points[0].x);
+            let outgoing_angle = (last.control_points[0].y - last.control_points[2].y)
+                .atan2(last.control_points[0].x - last.control_points[2].x);
+            last.keep_colinear = (incoming_angle - outgoing_angle).abs() < 0.001;
         }
+        let mut node = BezierNode::new(end);
+        node.mask = C1_MASK;
+        node.control_points[1] = control2;
+        self.nodes.push(node);
+        Ok(())
     }
 }
 
@@ -136,6 +150,7 @@ impl BezierPath {
 pub enum BezierError {
     InvalidTolerance,
     NonFinitePoint,
+    InvalidPathState,
 }
 
 impl std::fmt::Display for BezierError {
@@ -145,6 +160,9 @@ impl std::fmt::Display for BezierError {
                 write!(f, "Bezier fitting tolerance must be finite and positive")
             }
             Self::NonFinitePoint => write!(f, "Bezier fitting points must have finite coordinates"),
+            Self::InvalidPathState => {
+                write!(f, "Bezier path operation is invalid in the current state")
+            }
         }
     }
 }
@@ -178,7 +196,7 @@ pub fn fit_bezier_path(points: &[Point2], error: f64) -> Result<BezierPath, Bezi
                 if path.is_empty() {
                     path.add(segment[0]);
                 }
-                path.line_to(segment[1]);
+                path.line_to(segment[1])?;
             }
             _ => {
                 if path.is_empty() {
@@ -194,7 +212,7 @@ pub fn fit_bezier_path(points: &[Point2], error: f64) -> Result<BezierPath, Bezi
                     tangent_end,
                     error * error,
                     &mut path,
-                );
+                )?;
             }
         }
     }
@@ -339,14 +357,14 @@ fn fit_cubic(
     tangent_end: Point2,
     error_squared: f64,
     path: &mut BezierPath,
-) {
+) -> Result<(), BezierError> {
     let point_count = last - first + 1;
     if point_count == 2 {
         let distance = points[last].distance(points[first]) / 3.0;
         let control1 = points[first] + tangent_start.scale(distance);
         let control2 = points[last] + tangent_end.scale(distance);
-        path.curve_to(control1, control2, points[last]);
-        return;
+        path.curve_to(control1, control2, points[last])?;
+        return Ok(());
     }
 
     let mut tangent_start = tangent_start;
@@ -360,8 +378,8 @@ fn fit_cubic(
             path,
             error_squared,
             first == 0 && last == points.len() - 1,
-        );
-        return;
+        )?;
+        return Ok(());
     }
 
     let iteration_error = error_squared * error_squared;
@@ -376,8 +394,8 @@ fn fit_cubic(
                     path,
                     error_squared,
                     first == 0 && last == points.len() - 1,
-                );
-                return;
+                )?;
+                return Ok(());
             }
             parameters = improved;
         }
@@ -393,7 +411,7 @@ fn fit_cubic(
         tangent_center,
         error_squared,
         path,
-    );
+    )?;
     tangent_start = tangent_center.scale(-1.0);
     fit_cubic(
         points,
@@ -403,7 +421,8 @@ fn fit_cubic(
         tangent_end,
         error_squared,
         path,
-    );
+    )?;
+    Ok(())
 }
 
 fn add_curve_to(
@@ -411,17 +430,18 @@ fn add_curve_to(
     path: &mut BezierPath,
     error_squared: f64,
     connects_corners: bool,
-) {
+) -> Result<(), BezierError> {
     let start = path.nodes.last().map(BezierNode::point).unwrap_or(curve[0]);
     let tolerance = error_squared.sqrt();
     if connects_corners
         && line_contains_point(start, curve[3], curve[1], tolerance)
         && line_contains_point(start, curve[3], curve[2], tolerance)
     {
-        path.line_to(curve[3]);
+        path.line_to(curve[3])?;
     } else {
-        path.curve_to(curve[1], curve[2], curve[3]);
+        path.curve_to(curve[1], curve[2], curve[3])?;
     }
+    Ok(())
 }
 
 fn line_contains_point(start: Point2, end: Point2, point: Point2, tolerance: f64) -> bool {
@@ -642,6 +662,59 @@ mod tests {
         assert_eq!(
             fit_bezier_path(&[Point2::new(f64::NAN, 1.0)], 1.0).unwrap_err(),
             BezierError::NonFinitePoint
+        );
+    }
+
+    #[test]
+    fn path_operations_report_invalid_states() {
+        let mut path = BezierPath::default();
+        assert_eq!(
+            path.line_to(Point2::new(1.0, 1.0)),
+            Err(BezierError::InvalidPathState)
+        );
+        assert_eq!(
+            path.curve_to(
+                Point2::new(1.0, 0.0),
+                Point2::new(2.0, 0.0),
+                Point2::new(3.0, 0.0)
+            ),
+            Err(BezierError::InvalidPathState)
+        );
+
+        path.move_to(Point2::new(0.0, 0.0)).unwrap();
+        assert_eq!(
+            path.move_to(Point2::new(1.0, 1.0)),
+            Err(BezierError::InvalidPathState)
+        );
+    }
+
+    #[test]
+    fn curve_to_updates_colinearity_using_java_angle_difference() {
+        let mut path = BezierPath::default();
+        path.add(Point2::new(0.0, 0.0));
+        path.nodes[0].mask = C1_MASK;
+        path.nodes[0].control_points[1] = Point2::new(-1.0, 0.0);
+        path.curve_to(
+            Point2::new(1.0, 0.0),
+            Point2::new(2.0, 0.0),
+            Point2::new(3.0, 0.0),
+        )
+        .unwrap();
+        assert!(path.nodes[0].keep_colinear);
+
+        let mut path = BezierPath::default();
+        path.add(Point2::new(0.0, 0.0));
+        path.nodes[0].mask = C1_MASK;
+        path.nodes[0].control_points[1] = Point2::new(-1.0, 0.001);
+        path.curve_to(
+            Point2::new(1.0, 0.001),
+            Point2::new(2.0, 0.0),
+            Point2::new(3.0, 0.0),
+        )
+        .unwrap();
+        assert!(
+            !path.nodes[0].keep_colinear,
+            "the raw angle difference intentionally does not wrap across +/-PI"
         );
     }
 }

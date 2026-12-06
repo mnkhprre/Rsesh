@@ -1,5 +1,5 @@
 <template>
-  <div class="app" :class="{ 'theme-dark': appPreferences.other.theme === 'DARK' }" :style="{ zoom: appPreferences.other.uiScale || 1 }" @dragover.prevent="onDragOver" @drop.prevent="onDrop">
+  <div class="app" :class="{ 'theme-dark': appPreferences.other.theme === 'DARK' }" @dragover.prevent="onDragOver" @drop.prevent="onDrop">
     <input ref="glyFileInput" type="file" accept=".gly,.hie,.txt,.mdc" style="display:none" @change="onGlyFileSelected" />
     <!-- Menu bar (JSesh-like) -->
     <div class="menubar">
@@ -336,7 +336,7 @@
               <option value="RIGHT_TO_LEFT">Right to left</option>
             </select>
           </label>
-          <p class="preferences-note">Theme, scale and arrow-key policy apply to the WYSIWYG editor after saving. Switchable logical arrows can be changed above the editor. Language selection is stored for future localization support.</p>
+          <p class="preferences-note">Theme, scale and arrow-key policy apply to the WYSIWYG editor after saving. Switchable logical arrows can be changed above the editor. The selected language sets document metadata; localized strings are not implemented yet.</p>
         </div>
 
         <p v-if="preferencesError" class="preferences-error" role="alert">{{ preferencesError }}</p>
@@ -369,91 +369,21 @@ import { getVersion } from '@tauri-apps/api/app'
 import { getCurrentWindow } from '@tauri-apps/api/window'
 import { LogicalArrowKeyPolicy, VisualArrowKeyPolicy } from '@jsesh/editor'
 import SignInfoEditor from './SignInfoEditor.vue'
+import {
+  applyLiveUiPreferences,
+  defaultApplicationPreferences,
+  preferencesStorageKey,
+  uiScaleOptions,
+} from './application-preferences.js'
 
-const preferencesStorageKey = 'jsesh_application_preferences'
 const recentFilesStorageKey = 'jsesh_recent_files'
 const maxRecentFiles = 10
-const uiScaleOptions = [1, 1.25, 1.5, 1.75, 2, 2.25, 2.5, 2.75, 3]
 const preferenceTabs = [
   { id: 'export', label: 'Export' },
   { id: 'clipboard', label: 'Clipboard' },
   { id: 'fonts', label: 'Fonts' },
   { id: 'other', label: 'Other' },
 ]
-
-const defaultApplicationPreferences = () => ({
-  export: {
-    granularity: 'grouped-cadrats',
-    graphicFormat: 'DEFAULT',
-    respectTextLayout: true,
-    quadratHeightSmall: 12,
-    quadratHeightLarge: 20,
-    quadratHeightFile: 12,
-    quadratHeightWysiwyg: 12,
-  },
-  clipboard: {
-    rtf: true,
-    pdf: false,
-    emf: false,
-    image: false,
-    text: true,
-    textFormat: 'mdc',
-    unicodeApproximations: false,
-  },
-  fonts: {
-    glyphFolder: '',
-    baseFont: 'Serif',
-    baseFontSize: 12,
-    transliterationFont: 'Serif',
-    transliterationFontSize: 12,
-    useUnicode: false,
-    useEmbeddedFont: true,
-    yodChoice: 'U0313',
-  },
-  other: {
-    uiScale: 0,
-    theme: 'LIGHT',
-    locale: '',
-    arrowKeyPolicy: 'LOGICAL_SWITCHABLE',
-    arrowKeyDirection: 'LEFT_TO_RIGHT',
-  },
-})
-
-const isRecord = value => value !== null && typeof value === 'object' && !Array.isArray(value)
-
-const loadApplicationPreferences = () => {
-  const defaults = defaultApplicationPreferences()
-  try {
-    const stored = localStorage.getItem(preferencesStorageKey)
-    if (!stored) return defaults
-    const parsed = JSON.parse(stored)
-    if (!isRecord(parsed)) throw new Error('Stored application preferences must be an object')
-    const preferences = {
-      export: { ...defaults.export, ...(isRecord(parsed.export) ? parsed.export : {}) },
-      clipboard: { ...defaults.clipboard, ...(isRecord(parsed.clipboard) ? parsed.clipboard : {}) },
-      fonts: { ...defaults.fonts, ...(isRecord(parsed.fonts) ? parsed.fonts : {}) },
-      other: { ...defaults.other, ...(isRecord(parsed.other) ? parsed.other : {}) },
-    }
-    const positiveValues = [
-      preferences.export.quadratHeightSmall,
-      preferences.export.quadratHeightLarge,
-      preferences.export.quadratHeightFile,
-      preferences.export.quadratHeightWysiwyg,
-      preferences.fonts.baseFontSize,
-      preferences.fonts.transliterationFontSize,
-    ]
-    if (positiveValues.some(value => !Number.isFinite(value) || value <= 0)) {
-      throw new Error('Stored font sizes and export heights must be positive numbers')
-    }
-    if (![0, ...uiScaleOptions].includes(preferences.other.uiScale)) {
-      throw new Error('Stored interface scale is unsupported')
-    }
-    return preferences
-  } catch (error) {
-    console.error('Unable to load application preferences:', error)
-    return defaults
-  }
-}
 
 const loadRecentFiles = () => {
   try {
@@ -477,7 +407,10 @@ const showPreferences = ref(false)
 const showSignInfoEditor = ref(false)
 const preferencesTab = ref('export')
 const preferencesError = ref('')
-const appPreferences = ref(loadApplicationPreferences())
+const props = defineProps({
+  startupPreferences: { type: Object, required: true },
+})
+const appPreferences = ref(props.startupPreferences)
 const preferencesDraft = ref(defaultApplicationPreferences())
 const wysiwygEditor = ref(null)
 const editorArrowDirection = ref('LEFT_TO_RIGHT')
@@ -528,6 +461,7 @@ const savePreferences = () => {
     preferencesError.value = 'Preferences could not be saved in this app storage.'
     return
   }
+  applyLiveUiPreferences(appPreferences.value)
   preferencesError.value = ''
   showPreferences.value = false
   editorArrowDirection.value = appPreferences.value.other.arrowKeyDirection
