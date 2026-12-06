@@ -1,3 +1,8 @@
+use crate::shared_vocabulary::{
+    CartouchePart as SharedCartouchePart, CartoucheType as SharedCartoucheType, InsertionDirection,
+    KerningAxis, LineAlignment as SharedLineAlignment,
+    RunningAnnotationKind as SharedRunningAnnotationKind, WordEnding,
+};
 /// JSesh Rust Port - Core Model Module
 ///
 /// This module provides the core data types for the JSesh hieroglyphic editor ported to Rust.
@@ -133,15 +138,8 @@ pub enum HieroglyphSubType {
     Phonetic,
 }
 
-/// MdC word-ending marker attached to a sign.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Default, serde::Serialize, serde::Deserialize)]
-#[serde(rename_all = "SCREAMING_SNAKE_CASE")]
-pub enum ModelWordEnding {
-    #[default]
-    None,
-    WordEnd,
-    SentenceEnd,
-}
+/// Legacy model name for the shared MdC word-ending vocabulary.
+pub type ModelWordEnding = WordEnding;
 
 /// A single Egyptian hieroglyph.
 #[derive(Debug, Clone, PartialEq, serde::Serialize, serde::Deserialize)]
@@ -222,35 +220,10 @@ pub enum CartoucheKind {
 }
 
 /// Cartouche frame type (`jsesh.model.constants.CartoucheType`, 5 kinds).
-#[derive(Debug, Clone, Copy, Serialize, Deserialize, PartialEq, Eq)]
-pub enum CartoucheType {
-    Cartouche,
-    Serekh,
-    Hwt,
-    Castle,
-    CircularEnclosure,
-}
-
-impl Default for CartoucheType {
-    fn default() -> Self {
-        CartoucheType::Cartouche
-    }
-}
+pub type CartoucheType = SharedCartoucheType;
 
 /// Which part of a cartouche a bracket is (`jsesh.model.constants.CartouchePart`).
-#[derive(Debug, Clone, Copy, Serialize, Deserialize, PartialEq, Eq)]
-pub enum CartouchePart {
-    None,
-    First,
-    Second,
-    Third,
-}
-
-impl Default for CartouchePart {
-    fn default() -> Self {
-        CartouchePart::None
-    }
-}
+pub type CartouchePart = SharedCartouchePart;
 
 /// Sign modifier placeholder (Phase 1 model expansion).
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
@@ -423,15 +396,7 @@ pub struct DynamicTab {
 }
 
 /// Alignment of the text cell preceding a dynamic tab.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Default, serde::Serialize, serde::Deserialize)]
-#[serde(rename_all = "SCREAMING_SNAKE_CASE")]
-pub enum LineAlignment {
-    #[default]
-    Start,
-    End,
-    Center,
-    Justify,
-}
+pub type LineAlignment = SharedLineAlignment;
 
 /// A running annotation (haplography or lacuna).
 #[derive(Debug, Clone, PartialEq, serde::Serialize, serde::Deserialize)]
@@ -456,13 +421,8 @@ fn default_running_annotation_percent() -> i32 {
     100
 }
 
-/// Kind of running annotation.
-#[derive(Debug, Clone, PartialEq, serde::Serialize, serde::Deserialize)]
-pub enum RunningAnnotationKind {
-    Haplography,
-    Lacuna,
-    Other,
-}
+/// Legacy model name for the shared running-annotation vocabulary.
+pub type RunningAnnotationKind = SharedRunningAnnotationKind;
 
 /// Annotation position type.
 #[derive(Debug, Clone, PartialEq, serde::Serialize, serde::Deserialize)]
@@ -521,26 +481,15 @@ pub struct Overwrite {
 /// `%insert[dir=...](a,b)`.
 #[derive(Debug, Clone, PartialEq, serde::Serialize, serde::Deserialize)]
 pub struct Insert {
-    pub direction: ModelInsertDirection,
+    pub direction: InsertionDirection,
     pub target: u8,
     pub options: Vec<(String, String)>,
     pub first_items: Vec<TopItem>,
     pub second_items: Vec<TopItem>,
 }
 
-/// `%insert` direction (`jsesh.model.constants.InsertDirection`).
-#[derive(Debug, Clone, Copy, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
-pub enum ModelInsertDirection {
-    Start,
-    End,
-    Top,
-    Bottom,
-    TopStart,
-    BottomStart,
-    TopEnd,
-    BottomEnd,
-    Center,
-}
+/// Legacy model name for the shared insertion-direction vocabulary.
+pub type ModelInsertDirection = InsertionDirection;
 
 /// `%stack(a,b)`.
 #[derive(Debug, Clone, PartialEq, serde::Serialize, serde::Deserialize, Default)]
@@ -552,15 +501,12 @@ pub struct Stack {
 /// `%hkern` / `%vkern`.
 #[derive(Debug, Clone, PartialEq, serde::Serialize, serde::Deserialize)]
 pub struct Kerning {
-    pub axis: ModelKerningAxis,
+    pub axis: KerningAxis,
     pub options: Vec<(String, String)>,
 }
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
-pub enum ModelKerningAxis {
-    Horizontal,
-    Vertical,
-}
+/// Legacy model name for the shared kerning-axis vocabulary.
+pub type ModelKerningAxis = KerningAxis;
 
 /// A philological bracket (`[[...]]` etc.).
 #[derive(Debug, Clone, PartialEq, serde::Serialize, serde::Deserialize, Default)]

@@ -18,7 +18,10 @@ fn renders_cartouche_frame() {
         modifiers: vec![],
         ending_code: jsesh_rust::ModelWordEnding::None,
     };
-    let inner = HieroglyphicText { top_items: vec![TopItem::Hieroglyph(inner_h)], metadata: ModelMetadata::default() };
+    let inner = HieroglyphicText {
+        top_items: vec![TopItem::Hieroglyph(inner_h)],
+        metadata: ModelMetadata::default(),
+    };
     let doc = HieroglyphicText {
         top_items: vec![TopItem::Cartouche(Cartouche {
             id: uuid::Uuid::new_v4(),

@@ -1,9 +1,9 @@
 //! Regression tests for undo/redo correctness in `jsesh_rust::undo`.
 
 use jsesh_rust::{
-    add_hieroglyph_with_undo, create_hieroglyph, parse_mdc, remove_hieroglyph_with_undo,
-    redo_change, undo_change, ChangeObserver, DocumentOperations, DocumentState, TextOrientation,
-    TopItem,
+    add_hieroglyph_with_undo, create_hieroglyph, parse_mdc, redo_change,
+    remove_hieroglyph_with_undo, undo_change, ChangeObserver, DocumentOperations, DocumentState,
+    TextOrientation, TopItem,
 };
 
 fn hieroglyph_count(text: &jsesh_rust::HieroglyphicText) -> usize {
@@ -55,7 +55,10 @@ fn undo_remove_restores_original_element_not_placeholder() {
     assert_eq!(doc.top_items.len(), 3);
     match &doc.top_items[1] {
         TopItem::Hieroglyph(h) => {
-            assert_eq!(h.sign_code.code, "G17", "original element restored, not A1 placeholder");
+            assert_eq!(
+                h.sign_code.code, "G17",
+                "original element restored, not A1 placeholder"
+            );
         }
         _ => panic!("expected hieroglyph at restored position"),
     }
@@ -152,7 +155,10 @@ fn new_change_truncates_redo_tail() {
     doc.top_items.push(TopItem::Hieroglyph(b.clone()));
     obs.record_add(b, 1);
 
-    assert!(!obs.can_redo(), "redo tail should be truncated by new change");
+    assert!(
+        !obs.can_redo(),
+        "redo tail should be truncated by new change"
+    );
     assert!(redo_change(&mut doc, &mut obs).is_err());
     assert_eq!(doc.top_items.len(), 2);
 }

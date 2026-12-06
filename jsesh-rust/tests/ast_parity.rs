@@ -48,13 +48,16 @@ fn compare_cases(ast_field: &str, error_field: &str, philology_as_signs: bool) {
     let mut checked = 0usize;
     let mut mismatched: Vec<String> = Vec::new();
 
-    let parser = jsesh_rust::parser::MDCParser::with_options(jsesh_rust::parser::MdcParserOptions {
-        philology_as_signs,
-    });
+    let parser =
+        jsesh_rust::parser::MDCParser::with_options(jsesh_rust::parser::MdcParserOptions {
+            philology_as_signs,
+        });
 
     for case in &cases {
         let input = case.get("input").and_then(Value::as_str).unwrap_or("");
-        let Some(expected) = case.get(ast_field) else { continue };
+        let Some(expected) = case.get(ast_field) else {
+            continue;
+        };
         if case.get(error_field).is_some() {
             continue;
         }

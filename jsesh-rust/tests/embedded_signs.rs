@@ -10,7 +10,10 @@ fn base64_round_trip_and_decode() {
     assert_eq!(base64::encode(b"h"), "aA==");
     assert_eq!(base64::decode("aGVsbG8=").unwrap(), b"hello");
     assert_eq!(base64::decode("aGk=").unwrap(), b"hi");
-    assert_eq!(base64::decode_to_string("aGVsbG8=").as_deref(), Some("hello"));
+    assert_eq!(
+        base64::decode_to_string("aGVsbG8=").as_deref(),
+        Some("hello")
+    );
     assert!(base64::decode("!!!not base64").is_none());
 }
 
@@ -34,13 +37,25 @@ fn reads_embedded_signs_from_map_skipping_malformed() {
         ("JSesh_Info".to_string(), "2.0".to_string()),
         ("JSesh_max_embedded_sign_id".to_string(), "3".to_string()),
         // valid: variantOf=-, v0, base64 desc, svg, rendering
-        (format!("JSesh_embedded_sign_sign1"), format!("- v0 {desc} {svg} {rendering}")),
+        (
+            format!("JSesh_embedded_sign_sign1"),
+            format!("- v0 {desc} {svg} {rendering}"),
+        ),
         // valid variantOf
-        (format!("JSesh_embedded_sign_sign2"), format!("A1 v0 - {svg} {rendering}")),
+        (
+            format!("JSesh_embedded_sign_sign2"),
+            format!("A1 v0 - {svg} {rendering}"),
+        ),
         // malformed: wrong version
-        (format!("JSesh_embedded_sign_sign3"), format!("- vX - {svg} {rendering}")),
+        (
+            format!("JSesh_embedded_sign_sign3"),
+            format!("- vX - {svg} {rendering}"),
+        ),
         // malformed: wrong arity
-        (format!("JSesh_embedded_sign_sign4"), format!("- v0 - {svg}")),
+        (
+            format!("JSesh_embedded_sign_sign4"),
+            format!("- v0 - {svg}"),
+        ),
         // not an embedded sign key
         ("JSesh_linegap".to_string(), "10".to_string()),
     ];
@@ -73,8 +88,13 @@ fn embedded_signs_to_map_round_trips() {
         }],
     };
     let map = embedded_signs_to_map(&signs);
-    assert!(map.iter().any(|(k, v)| k == "JSesh_max_embedded_sign_id" && v == "1"));
-    let entry = map.iter().find(|(k, _)| k == "JSesh_embedded_sign_sign1").unwrap();
+    assert!(map
+        .iter()
+        .any(|(k, v)| k == "JSesh_max_embedded_sign_id" && v == "1"));
+    let entry = map
+        .iter()
+        .find(|(k, _)| k == "JSesh_embedded_sign_sign1")
+        .unwrap();
     assert_eq!(entry.1, format!("- v0 - {svg} {rendering}"));
     let back = embedded_signs_from_map(&map);
     assert_eq!(back, signs);

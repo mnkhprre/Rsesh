@@ -16,7 +16,10 @@ fn defaults_match_reference() {
     assert!(prefs.settings.fitsigns);
     assert!(prefs.settings.honourmaxquadratwidth);
     assert_eq!(prefs.settings.quadratheight, 100.0);
-    assert_eq!(prefs.settings.quadratwidth, normalise_length(22.0 / 18.0 * 100.0));
+    assert_eq!(
+        prefs.settings.quadratwidth,
+        normalise_length(22.0 / 18.0 * 100.0)
+    );
 }
 
 #[test]
@@ -26,8 +29,14 @@ fn parse_layout_setting_reads_kinds() {
         Some(SettingValue::Length(12.5))
     );
     assert_eq!(parse_layout_setting("linegap", "-3"), None);
-    assert_eq!(parse_layout_setting("fitsigns", "yes"), Some(SettingValue::Flag(true)));
-    assert_eq!(parse_layout_setting("fitsigns", "no"), Some(SettingValue::Flag(false)));
+    assert_eq!(
+        parse_layout_setting("fitsigns", "yes"),
+        Some(SettingValue::Flag(true))
+    );
+    assert_eq!(
+        parse_layout_setting("fitsigns", "no"),
+        Some(SettingValue::Flag(false))
+    );
     assert_eq!(
         parse_layout_setting("layout", "columns"),
         Some(SettingValue::Orientation(LayoutOrientation::Vertical))
@@ -37,7 +46,10 @@ fn parse_layout_setting_reads_kinds() {
         Some(SettingValue::Direction(LayoutDirection::RightToLeft))
     );
     assert_eq!(parse_layout_setting("not_a_setting", "x"), None);
-    assert_eq!(format_layout_setting("fitsigns", SettingValue::Flag(true)), "yes");
+    assert_eq!(
+        format_layout_setting("fitsigns", SettingValue::Flag(true)),
+        "yes"
+    );
     assert_eq!(
         format_layout_setting("dir", SettingValue::Direction(LayoutDirection::RightToLeft)),
         "rl"
@@ -65,7 +77,10 @@ fn reads_header_properties_tolerantly() {
         ("JSesh_shading".to_string(), "lines".to_string()),
         ("JSesh_redsigns".to_string(), "underline".to_string()),
         ("JSesh_smallbodylimit".to_string(), "9".to_string()),
-        ("JSesh_unknown_future_key".to_string(), "whatever".to_string()),
+        (
+            "JSesh_unknown_future_key".to_string(),
+            "whatever".to_string(),
+        ),
         ("JSesh_linegap_bad".to_string(), "nope".to_string()),
     ];
     let prefs = document_preferences_from_map(&map);
@@ -91,7 +106,9 @@ fn preferences_map_round_trips_sorted() {
     let mut sorted = keys.clone();
     sorted.sort();
     assert_eq!(keys, sorted);
-    assert!(map.iter().any(|(k, v)| k == "JSesh_shading" && v == "lines"));
+    assert!(map
+        .iter()
+        .any(|(k, v)| k == "JSesh_shading" && v == "lines"));
     assert!(map.iter().any(|(k, v)| k == "JSesh_unit" && v == "18"));
 
     let back = document_preferences_from_map(&map);
@@ -101,14 +118,16 @@ fn preferences_map_round_trips_sorted() {
     assert_eq!(back.unit, prefs.unit);
 }
 
-
 #[test]
 fn reads_legacy_points_based_header_without_unit() {
     let map = vec![
         ("JSesh_max_quadrantHeight".to_string(), "20".to_string()),
         ("JSesh_line_skip".to_string(), "4".to_string()),
         ("JSesh_small_sign_centered".to_string(), "true".to_string()),
-        ("JSesh_page_direction".to_string(), "RIGHT_TO_LEFT".to_string()),
+        (
+            "JSesh_page_direction".to_string(),
+            "RIGHT_TO_LEFT".to_string(),
+        ),
         ("JSesh_page_orientation".to_string(), "VERTICAL".to_string()),
     ];
     let prefs = document_preferences_from_map(&map);
@@ -125,9 +144,16 @@ fn reads_legacy_points_based_header_without_unit() {
 fn writes_legacy_keys_alongside_modern_ones() {
     let prefs = DocumentPreferences::default();
     let map = document_preferences_to_map(&prefs);
-    assert!(map.iter().any(|(k, _)| k == "JSesh_line_skip"), "legacy line skip");
-    assert!(map.iter().any(|(k, v)| k == "JSesh_page_direction" && v == "LEFT_TO_RIGHT"));
-    assert!(map.iter().any(|(k, v)| k == "JSesh_page_orientation" && v == "HORIZONTAL"));
+    assert!(
+        map.iter().any(|(k, _)| k == "JSesh_line_skip"),
+        "legacy line skip"
+    );
+    assert!(map
+        .iter()
+        .any(|(k, v)| k == "JSesh_page_direction" && v == "LEFT_TO_RIGHT"));
+    assert!(map
+        .iter()
+        .any(|(k, v)| k == "JSesh_page_orientation" && v == "HORIZONTAL"));
     assert!(map.iter().any(|(k, _)| k == "JSesh_small_body_scale_limit"));
     assert!(map.iter().any(|(k, _)| k == "JSesh_use_lines_for_shading"));
     assert!(map.iter().any(|(k, _)| k == "JSesh_small_sign_centered"));
@@ -136,15 +162,20 @@ fn writes_legacy_keys_alongside_modern_ones() {
     assert!(map.iter().any(|(k, _)| k == "JSesh_unit"));
 }
 
-
 #[test]
 fn reads_legacy_lefttoright_without_underscores() {
     // real JSesh `.gly` uses `JSesh_page_direction LEFTTORIGHT`
-    let map = vec![("JSesh_page_direction".to_string(), "LEFTTORIGHT".to_string())];
+    let map = vec![(
+        "JSesh_page_direction".to_string(),
+        "LEFTTORIGHT".to_string(),
+    )];
     let prefs = document_preferences_from_map(&map);
     assert_eq!(prefs.settings.dir, LayoutDirection::LeftToRight);
 
-    let map = vec![("JSesh_page_direction".to_string(), "RIGHTTOLEFT".to_string())];
+    let map = vec![(
+        "JSesh_page_direction".to_string(),
+        "RIGHTTOLEFT".to_string(),
+    )];
     let prefs = document_preferences_from_map(&map);
     assert_eq!(prefs.settings.dir, LayoutDirection::RightToLeft);
 }

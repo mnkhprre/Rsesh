@@ -79,10 +79,7 @@ fn round_trip_preserves_word_and_sentence_endings() {
 
 #[test]
 fn running_annotations_preserve_size_and_fill_options() {
-    let doc = parse_mdc(
-        "%haplography[size=250]-%lacuna[size=fill]-%haplography",
-    )
-    .expect("parse");
+    let doc = parse_mdc("%haplography[size=250]-%lacuna[size=fill]-%haplography").expect("parse");
     let annotations: Vec<_> = doc
         .top_items
         .iter()
@@ -104,6 +101,30 @@ fn running_annotations_preserve_size_and_fill_options() {
 }
 
 #[test]
+fn cartouche_types_write_their_manuel_de_codage_codes() {
+    let cases = [
+        ("<-A1->", "<-A1->"),
+        ("<S-A1->", "<S-A1->"),
+        ("<H-A1->", "<H-A1->"),
+        ("<F-A1->", "<F-A1->"),
+        ("<G-A1->", "<G-A1->"),
+        ("<s1-A1-s2>", "<S-A1->"),
+        ("<h1-A1-h2>", "<H-A1->"),
+        ("<f1-A1-f2>", "<F-A1->"),
+        ("<g1-A1-g2>", "<G-A1->"),
+        ("<s0-A1-s2>", "<s0-A1-s2>"),
+    ];
+
+    for (source, expected) in cases {
+        let ast = jsesh_rust::parse_document(source).expect("parse cartouche");
+        let doc = jsesh_rust::AstModelBuilder::new().build(&ast);
+        let output = to_mdc(&doc);
+        assert_eq!(output.replace(' ', ""), expected);
+        jsesh_rust::parse_document(&output).expect("re-parse cartouche");
+    }
+}
+
+#[test]
 fn dynamic_tabs_preserve_index_and_cell_alignment() {
     let doc = parse_mdc("%tab[n=3,align=end]-%tab[align=center]-%tab").expect("parse");
     let tabs: Vec<_> = doc
@@ -119,10 +140,7 @@ fn dynamic_tabs_preserve_index_and_cell_alignment() {
     assert_eq!(tabs[0].alignment, jsesh_rust::LineAlignment::End);
     assert_eq!(tabs[1].alignment, jsesh_rust::LineAlignment::Center);
     assert_eq!(tabs[2], &jsesh_rust::DynamicTab::default());
-    assert_eq!(
-        to_mdc(&doc),
-        "%tab[n=3,align=end]-%tab[align=center]-%tab"
-    );
+    assert_eq!(to_mdc(&doc), "%tab[n=3,align=end]-%tab[align=center]-%tab");
 }
 
 #[test]

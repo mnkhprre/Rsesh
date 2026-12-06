@@ -30,7 +30,6 @@ fn change_observer_records_add() {
     assert!(obs.can_undo());
 }
 
-
 #[test]
 fn parse_real_gly_sample_does_not_panic() {
     // Small real JSesh text sample (from jsesh-texts). The Rust parser is still basic,
@@ -39,6 +38,10 @@ fn parse_real_gly_sample_does_not_panic() {
         .join("../jsesh-texts/src/main/assets/jsesh-texts/O. DM 607.gly");
     let text = std::fs::read_to_string(&path).expect("read sample gly");
     let doc = parse_mdc(&text).expect("parse sample gly");
-    let glyphs = doc.top_items.iter().filter(|i| matches!(i, TopItem::Hieroglyph(_))).count();
+    let glyphs = doc
+        .top_items
+        .iter()
+        .filter(|i| matches!(i, TopItem::Hieroglyph(_)))
+        .count();
     assert!(glyphs > 0, "expected at least one hieroglyph, got {glyphs}");
 }

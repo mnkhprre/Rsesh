@@ -23,9 +23,7 @@ fn collect_codes(group: &AstInnerGroup, codes: &mut Vec<String>) {
     match group {
         AstInnerGroup::Hieroglyph(h) => codes.push(h.code.clone()),
         AstInnerGroup::Cartouche(c) => collect_basic_codes(&c.content.items, codes),
-        AstInnerGroup::Ligature(l) => {
-            codes.extend(l.hieroglyphs.iter().map(|h| h.code.clone()))
-        }
+        AstInnerGroup::Ligature(l) => codes.extend(l.hieroglyphs.iter().map(|h| h.code.clone())),
         AstInnerGroup::AbsoluteGroup(g) => {
             codes.extend(g.hieroglyphs.iter().map(|h| h.code.clone()))
         }
@@ -135,10 +133,9 @@ fn parser_handles_line_and_page_breaks() {
 
 #[test]
 fn parser_parses_zone_insert_stack_and_ligatures() {
-    let ast = parse_document(
-        "%zone[name=top](%insert[dir=e](A1,B2) %stack(A1,A2) A1&A2 A1^^A2&&&A3)",
-    )
-    .expect("parse");
+    let ast =
+        parse_document("%zone[name=top](%insert[dir=e](A1,B2) %stack(A1,A2) A1&A2 A1^^A2&&&A3)")
+            .expect("parse");
 
     let zone = match &ast.top_items.items[0] {
         AstTopItem::Zone(zone) => zone,
@@ -149,9 +146,18 @@ fn parser_parses_zone_insert_stack_and_ligatures() {
         Some("top")
     );
     assert_eq!(zone.list.items.len(), 4);
-    assert!(matches!(first_element(&zone.list.items[0]), AstInnerGroup::Insert(_)));
-    assert!(matches!(first_element(&zone.list.items[1]), AstInnerGroup::Stack(_)));
-    assert!(matches!(first_element(&zone.list.items[2]), AstInnerGroup::Ligature(_)));
+    assert!(matches!(
+        first_element(&zone.list.items[0]),
+        AstInnerGroup::Insert(_)
+    ));
+    assert!(matches!(
+        first_element(&zone.list.items[1]),
+        AstInnerGroup::Stack(_)
+    ));
+    assert!(matches!(
+        first_element(&zone.list.items[2]),
+        AstInnerGroup::Ligature(_)
+    ));
     assert!(matches!(
         first_element(&zone.list.items[3]),
         AstInnerGroup::ComplexLigature(_)
@@ -165,7 +171,10 @@ fn parser_reads_cartouche_type_and_parts() {
         AstInnerGroup::Cartouche(c) => c,
         other => panic!("expected cartouche, got {other:?}"),
     };
-    assert_eq!(cartouche.cartouche_type as u8, jsesh_rust::parser::AstCartoucheType::Serekh as u8);
+    assert_eq!(
+        cartouche.cartouche_type as u8,
+        jsesh_rust::parser::AstCartoucheType::Serekh as u8
+    );
     assert_eq!(cartouche.start_part as u8, 1);
     assert_eq!(cartouche.end_part as u8, 2);
     let codes = hieroglyph_codes(&ast);
@@ -179,7 +188,10 @@ fn parser_reads_plain_old_cartouche() {
         AstInnerGroup::Cartouche(c) => c,
         other => panic!("expected cartouche, got {other:?}"),
     };
-    assert_eq!(cartouche.cartouche_type as u8, jsesh_rust::parser::AstCartoucheType::Cartouche as u8);
+    assert_eq!(
+        cartouche.cartouche_type as u8,
+        jsesh_rust::parser::AstCartoucheType::Cartouche as u8
+    );
     assert_eq!(hieroglyph_codes(&ast), ["A1"]);
 }
 

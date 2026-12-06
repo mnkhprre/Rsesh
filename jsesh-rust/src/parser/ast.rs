@@ -8,67 +8,11 @@
 use serde::{Deserialize, Serialize};
 
 use crate::parser::symbols::{PhilologyKind, SignSubType, ToggleType};
-
-/// The kind of frame drawn around a cartouche.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
-#[serde(rename_all = "SCREAMING_SNAKE_CASE")]
-pub enum AstCartoucheType {
-    Cartouche,
-    Serekh,
-    Hwt,
-    Castle,
-    CircularEnclosure,
-}
-
-/// Which part of a cartouche a bracket is (`<c1`, `1>`, ...).
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
-#[serde(rename_all = "SCREAMING_SNAKE_CASE")]
-pub enum AstCartouchePart {
-    None,
-    First,
-    Second,
-    Third,
-}
-
-/// How a sign ends a word.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
-#[serde(rename_all = "SCREAMING_SNAKE_CASE")]
-pub enum WordEnding {
-    None,
-    WordEnd,
-    SentenceEnd,
-}
-
-/// Where `%insert` puts its first argument.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
-#[serde(rename_all = "SCREAMING_SNAKE_CASE")]
-pub enum InsertDirection {
-    Start,
-    End,
-    Top,
-    Bottom,
-    TopStart,
-    BottomStart,
-    TopEnd,
-    BottomEnd,
-    Center,
-}
-
-/// Whether a running annotation is a haplography or a lacuna.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
-#[serde(rename_all = "SCREAMING_SNAKE_CASE")]
-pub enum AstRunningAnnotationKind {
-    Haplography,
-    Lacuna,
-}
-
-/// The axis of a `%hkern` / `%vkern` operator.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
-#[serde(rename_all = "SCREAMING_SNAKE_CASE")]
-pub enum KerningAxis {
-    Horizontal,
-    Vertical,
-}
+pub use crate::shared_vocabulary::{
+    CartouchePart as AstCartouchePart, CartoucheType as AstCartoucheType,
+    InsertionDirection as InsertDirection, KerningAxis,
+    RunningAnnotationKind as AstRunningAnnotationKind, WordEnding,
+};
 
 /// The value of an option in an option list (`[dir=end]`, `[fill]`, ...).
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]

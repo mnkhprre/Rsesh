@@ -105,41 +105,19 @@ pub fn parse_document(mdc: &str) -> Result<AstDocument, MdcSyntaxError> {
 
 /// Map a cartouche type letter to its `AstCartoucheType`.
 fn cartouche_type(code: char) -> Result<AstCartoucheType, String> {
-    match code.to_ascii_lowercase() {
-        'c' => Ok(AstCartoucheType::Cartouche),
-        's' => Ok(AstCartoucheType::Serekh),
-        'h' => Ok(AstCartoucheType::Hwt),
-        'f' => Ok(AstCartoucheType::Castle),
-        'g' => Ok(AstCartoucheType::CircularEnclosure),
-        other => Err(format!("Not a valid cartouche type code: {other}")),
-    }
+    AstCartoucheType::from_code(code)
+        .ok_or_else(|| format!("Not a valid cartouche type code: {code}"))
 }
 
 /// Map a cartouche part digit to its `AstCartouchePart`.
 fn cartouche_part(digit: u8) -> Result<AstCartouchePart, String> {
-    match digit {
-        0 => Ok(AstCartouchePart::None),
-        1 => Ok(AstCartouchePart::First),
-        2 => Ok(AstCartouchePart::Second),
-        3 => Ok(AstCartouchePart::Third),
-        other => Err(format!("Not a valid cartouche part digit: {other}")),
-    }
+    AstCartouchePart::from_digit(digit)
+        .ok_or_else(|| format!("Not a valid cartouche part digit: {digit}"))
 }
 
 /// Map an `%insert` direction code to its `InsertDirection`.
 fn insert_direction(code: &str) -> Option<InsertDirection> {
-    match code {
-        "s" => Some(InsertDirection::Start),
-        "e" => Some(InsertDirection::End),
-        "t" => Some(InsertDirection::Top),
-        "b" => Some(InsertDirection::Bottom),
-        "ts" => Some(InsertDirection::TopStart),
-        "bs" => Some(InsertDirection::BottomStart),
-        "te" => Some(InsertDirection::TopEnd),
-        "be" => Some(InsertDirection::BottomEnd),
-        "c" => Some(InsertDirection::Center),
-        _ => None,
-    }
+    InsertDirection::from_code(code)
 }
 
 /// Decode a shading marker's digits (`"1234"`) into an or-combination of the

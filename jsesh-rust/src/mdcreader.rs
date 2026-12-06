@@ -129,10 +129,7 @@ fn append_top_item(out: &mut Vec<TopItem>, item: &AstTopItem) {
             out.push(TopItem::RunningAnnotation(RunningAnnotation {
                 id: Uuid::new_v4(),
                 text: String::new(),
-                annotation_kind: match a.kind {
-                    AstRunningAnnotationKind::Haplography => RunningAnnotationKind::Haplography,
-                    AstRunningAnnotationKind::Lacuna => RunningAnnotationKind::Lacuna,
-                },
+                annotation_kind: a.kind,
                 position: AnnotationPosition::Full,
                 percent,
                 fill,
@@ -142,12 +139,12 @@ fn append_top_item(out: &mut Vec<TopItem>, item: &AstTopItem) {
 }
 
 fn build_tab(tab: &AstTab) -> DynamicTab {
-    let alignment = match tab.options.option_string("align", None).as_deref() {
-        Some("end") => LineAlignment::End,
-        Some("center") => LineAlignment::Center,
-        Some("justify") => LineAlignment::Justify,
-        _ => LineAlignment::Start,
-    };
+    let alignment = LineAlignment::from_mdc(
+        tab.options
+            .option_string("align", None)
+            .as_deref()
+            .unwrap_or(""),
+    );
     DynamicTab {
         index: tab.options.option_int("n", 0).max(0) as u32,
         alignment,
@@ -333,7 +330,7 @@ fn convert_inner_group(group: &AstInnerGroup) -> Vec<TopItem> {
             content: basic_items_to_top_items_preserving(&p.content),
         })],
         AstInnerGroup::Insert(i) => vec![TopItem::Insert(Insert {
-            direction: map_insert_direction(i.direction),
+            direction: i.direction,
             target: i.target,
             options: ast_options_to_pairs(&i.options),
             first_items: basic_items_to_top_items_preserving(&i.first_items),
@@ -344,7 +341,7 @@ fn convert_inner_group(group: &AstInnerGroup) -> Vec<TopItem> {
             second_items: basic_items_to_top_items_preserving(&s.second_items),
         })],
         AstInnerGroup::Kerning(k) => vec![TopItem::Kerning(Kerning {
-            axis: map_kerning_axis(k.axis),
+            axis: k.axis,
             options: ast_options_to_pairs(&k.options),
         })],
         AstInnerGroup::ComplexLigature(c) => {
@@ -432,7 +429,7 @@ fn flatten_inner_group(out: &mut Vec<TopItem>, group: &AstInnerGroup) {
             content: basic_items_to_top_items(&p.content),
         })),
         AstInnerGroup::Insert(i) => out.push(TopItem::Insert(Insert {
-            direction: map_insert_direction(i.direction),
+            direction: i.direction,
             target: i.target,
             options: ast_options_to_pairs(&i.options),
             first_items: basic_items_to_top_items(&i.first_items),
@@ -443,7 +440,7 @@ fn flatten_inner_group(out: &mut Vec<TopItem>, group: &AstInnerGroup) {
             second_items: basic_items_to_top_items(&s.second_items),
         })),
         AstInnerGroup::Kerning(k) => out.push(TopItem::Kerning(Kerning {
-            axis: map_kerning_axis(k.axis),
+            axis: k.axis,
             options: ast_options_to_pairs(&k.options),
         })),
         AstInnerGroup::ComplexLigature(c) => {
@@ -460,7 +457,7 @@ fn flatten_inner_group(out: &mut Vec<TopItem>, group: &AstInnerGroup) {
 
 fn build_cartouche(c: &AstCartouche) -> TopItem {
     let inner = basic_items_to_top_items_preserving(&c.content);
-    let cartouche_type = map_cartouche_type(c.cartouche_type);
+    let cartouche_type = c.cartouche_type;
     let kind = match cartouche_type {
         CartoucheType::Serekh => CartoucheKind::Serekh,
         CartoucheType::Cartouche => CartoucheKind::Normal,
@@ -476,28 +473,9 @@ fn build_cartouche(c: &AstCartouche) -> TopItem {
         decoration: None,
         kind,
         cartouche_type,
-        start_part: map_cartouche_part(c.start_part),
-        end_part: map_cartouche_part(c.end_part),
+        start_part: c.start_part,
+        end_part: c.end_part,
     })
-}
-
-fn map_cartouche_type(t: AstCartoucheType) -> CartoucheType {
-    match t {
-        AstCartoucheType::Cartouche => CartoucheType::Cartouche,
-        AstCartoucheType::Serekh => CartoucheType::Serekh,
-        AstCartoucheType::Hwt => CartoucheType::Hwt,
-        AstCartoucheType::Castle => CartoucheType::Castle,
-        AstCartoucheType::CircularEnclosure => CartoucheType::CircularEnclosure,
-    }
-}
-
-fn map_cartouche_part(p: AstCartouchePart) -> CartouchePart {
-    match p {
-        AstCartouchePart::None => CartouchePart::None,
-        AstCartouchePart::First => CartouchePart::First,
-        AstCartouchePart::Second => CartouchePart::Second,
-        AstCartouchePart::Third => CartouchePart::Third,
-    }
 }
 
 fn basic_items_to_top_items(list: &AstBasicItemList) -> Vec<TopItem> {
@@ -527,27 +505,6 @@ fn ast_options_to_pairs(opts: &AstOptionList) -> Vec<(String, String)> {
             (o.name.clone(), value)
         })
         .collect()
-}
-
-fn map_insert_direction(d: InsertDirection) -> ModelInsertDirection {
-    match d {
-        InsertDirection::Start => ModelInsertDirection::Start,
-        InsertDirection::End => ModelInsertDirection::End,
-        InsertDirection::Top => ModelInsertDirection::Top,
-        InsertDirection::Bottom => ModelInsertDirection::Bottom,
-        InsertDirection::TopStart => ModelInsertDirection::TopStart,
-        InsertDirection::BottomStart => ModelInsertDirection::BottomStart,
-        InsertDirection::TopEnd => ModelInsertDirection::TopEnd,
-        InsertDirection::BottomEnd => ModelInsertDirection::BottomEnd,
-        InsertDirection::Center => ModelInsertDirection::Center,
-    }
-}
-
-fn map_kerning_axis(axis: KerningAxis) -> ModelKerningAxis {
-    match axis {
-        KerningAxis::Horizontal => ModelKerningAxis::Horizontal,
-        KerningAxis::Vertical => ModelKerningAxis::Vertical,
-    }
 }
 
 fn map_philology_kind(kind: crate::parser::symbols::PhilologyKind) -> ModelPhilologyKind {
@@ -585,11 +542,7 @@ fn to_model_hieroglyph(h: &AstHieroglyph) -> Hieroglyph {
             x: h.x as f32,
             y: h.y as f32,
         },
-        ending_code: match h.ending_code {
-            WordEnding::None => ModelWordEnding::None,
-            WordEnding::WordEnd => ModelWordEnding::WordEnd,
-            WordEnding::SentenceEnd => ModelWordEnding::SentenceEnd,
-        },
+        ending_code: h.ending_code,
         modifiers: h
             .modifiers
             .modifiers

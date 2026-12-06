@@ -82,14 +82,8 @@ fn write_top_item(parts: &mut Vec<String>, item: &TopItem) {
             if tab.index > 0 {
                 options.push(format!("n={}", tab.index));
             }
-            let alignment = match tab.alignment {
-                LineAlignment::Start => None,
-                LineAlignment::End => Some("end"),
-                LineAlignment::Center => Some("center"),
-                LineAlignment::Justify => Some("justify"),
-            };
-            if let Some(alignment) = alignment {
-                options.push(format!("align={alignment}"));
+            if tab.alignment != LineAlignment::Start {
+                options.push(format!("align={}", tab.alignment.mdc_name()));
             }
             if options.is_empty() {
                 parts.push("%tab".to_string());
@@ -101,23 +95,17 @@ fn write_top_item(parts: &mut Vec<String>, item: &TopItem) {
         TopItem::AlphabeticText(t) => parts.push(alphabetic_mdc(t)),
         TopItem::Superscript(s) => parts.push(format!("|{}", s.text)),
         TopItem::RunningAnnotation(a) => {
-            let kind = match a.annotation_kind {
-                RunningAnnotationKind::Haplography => "haplography",
-                RunningAnnotationKind::Lacuna => "lacuna",
-                RunningAnnotationKind::Other => "",
-            };
-            if !kind.is_empty() {
-                let size = if a.fill {
-                    "fill".to_string()
+            let kind = a.annotation_kind.mdc_name();
+            let size = if a.fill {
+                "fill".to_string()
+            } else {
+                if a.percent > 0 {
+                    a.percent.to_string()
                 } else {
-                    if a.percent > 0 {
-                        a.percent.to_string()
-                    } else {
-                        "100".to_string()
-                    }
-                };
-                parts.push(format!("%{kind}[size={size}]"));
-            }
+                    "100".to_string()
+                }
+            };
+            parts.push(format!("%{kind}[size={size}]"));
         }
         TopItem::ComplexLigature(l) => {
             let mut out = String::new();
@@ -237,42 +225,27 @@ fn alphabetic_mdc(t: &AlphabeticText) -> String {
 }
 
 fn cartouche_open(c: &Cartouche) -> String {
-    let prefix = match c.cartouche_type {
-        CartoucheType::Cartouche => "<",
-        CartoucheType::Serekh => "<s",
-        CartoucheType::Hwt => "<h",
-        CartoucheType::Castle => "<S",
-        CartoucheType::CircularEnclosure => "<f",
-    };
-    let part = cartouche_part_suffix(c.start_part);
-    if prefix == "<" && part.is_empty() {
-        "<-".to_string()
-    } else if prefix == "<" {
-        // plain cartouche with explicit part is unusual; keep readable form
-        format!("<{part}-")
+    let type_code = cartouche_type_code(c);
+    if c.start_part == CartouchePart::First && c.end_part == CartouchePart::Second {
+        format!("<{}-", type_code.to_ascii_uppercase())
     } else {
-        format!("{prefix}{part}-")
+        format!("<{type_code}{}-", c.start_part.digit())
     }
 }
 
 fn cartouche_close(c: &Cartouche) -> String {
-    let prefix = match c.cartouche_type {
-        CartoucheType::Cartouche => "",
-        CartoucheType::Serekh => "s",
-        CartoucheType::Hwt => "h",
-        CartoucheType::Castle => "S",
-        CartoucheType::CircularEnclosure => "f",
-    };
-    let part = cartouche_part_suffix(c.end_part);
-    format!("-{part}{prefix}>")
+    if c.start_part == CartouchePart::First && c.end_part == CartouchePart::Second {
+        "->".to_string()
+    } else {
+        format!("-{}{}>", cartouche_type_code(c), c.end_part.digit())
+    }
 }
 
-fn cartouche_part_suffix(part: CartouchePart) -> &'static str {
-    match part {
-        CartouchePart::None => "",
-        CartouchePart::First => "1",
-        CartouchePart::Second => "2",
-        CartouchePart::Third => "3",
+fn cartouche_type_code(c: &Cartouche) -> String {
+    if c.cartouche_type == CartoucheType::Cartouche {
+        String::new()
+    } else {
+        c.cartouche_type.code().to_string()
     }
 }
 
@@ -322,17 +295,7 @@ fn render_children(children: &[TopItem]) -> String {
 }
 
 fn render_insert(i: &Insert) -> String {
-    let dir = match i.direction {
-        ModelInsertDirection::Start => "s",
-        ModelInsertDirection::End => "e",
-        ModelInsertDirection::Top => "t",
-        ModelInsertDirection::Bottom => "b",
-        ModelInsertDirection::TopStart => "ts",
-        ModelInsertDirection::BottomStart => "bs",
-        ModelInsertDirection::TopEnd => "te",
-        ModelInsertDirection::BottomEnd => "be",
-        ModelInsertDirection::Center => "c",
-    };
+    let dir = i.direction.code();
     let mut opts = vec![format!("dir={dir}")];
     if i.target != 1 {
         opts.push(format!("target={}", i.target));
@@ -353,12 +316,9 @@ fn render_insert(i: &Insert) -> String {
 }
 
 fn render_kerning(k: &Kerning) -> String {
-    let name = match k.axis {
-        ModelKerningAxis::Horizontal => "%hkern",
-        ModelKerningAxis::Vertical => "%vkern",
-    };
+    let name = format!("%{}", k.axis.code());
     if k.options.is_empty() {
-        return name.to_string();
+        return name;
     }
     let opts = k
         .options

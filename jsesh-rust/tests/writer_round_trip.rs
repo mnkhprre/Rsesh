@@ -17,6 +17,10 @@ fn round_trip_simple_mdc_preserves_signs() {
     let doc = parse_mdc("A1 A2 G17").expect("parse");
     let out = to_mdc(&doc);
     let re = parse_mdc(&out).expect("re-parse");
-    let count = re.top_items.iter().filter(|i| matches!(i, TopItem::Hieroglyph(_))).count();
+    let count = re
+        .top_items
+        .iter()
+        .filter(|i| matches!(i, TopItem::Hieroglyph(_)))
+        .count();
     assert_eq!(count, 3);
 }

@@ -4,14 +4,23 @@ use jsesh_rust::{parse_mdc, TopItem};
 fn header_lines_are_skipped() {
     let mdc = "++JSesh_Info 1.0 +s\n++JSesh_line_skip 6.0 +s\nA1 A2 G17";
     let doc = parse_mdc(mdc).expect("parse");
-    assert!(doc.top_items.iter().any(|i| matches!(i, TopItem::Hieroglyph(_))));
+    assert!(doc
+        .top_items
+        .iter()
+        .any(|i| matches!(i, TopItem::Hieroglyph(_))));
 }
 
 #[test]
 fn breaks_are_emitted() {
     let doc = parse_mdc("A1 - A2 ! N35 !! A1").expect("parse");
-    assert!(doc.top_items.iter().any(|i| matches!(i, TopItem::LineBreak)));
-    assert!(doc.top_items.iter().any(|i| matches!(i, TopItem::PageBreak)));
+    assert!(doc
+        .top_items
+        .iter()
+        .any(|i| matches!(i, TopItem::LineBreak)));
+    assert!(doc
+        .top_items
+        .iter()
+        .any(|i| matches!(i, TopItem::PageBreak)));
 }
 
 #[test]
@@ -33,6 +42,10 @@ fn basic_modifiers_are_captured_on_hieroglyph() {
 #[test]
 fn compound_tokens_split_into_signs() {
     let doc = parse_mdc("A1-A2-G17").expect("parse");
-    let count = doc.top_items.iter().filter(|i| matches!(i, TopItem::Hieroglyph(_))).count();
+    let count = doc
+        .top_items
+        .iter()
+        .filter(|i| matches!(i, TopItem::Hieroglyph(_)))
+        .count();
     assert_eq!(count, 3);
 }
