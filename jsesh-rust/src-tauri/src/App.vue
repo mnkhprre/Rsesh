@@ -25,6 +25,7 @@
             </div>
           </div>
           <button @click="exportSVG">Export SVG</button>
+          <button @click="openBitmapExport">Export bitmap...</button>
           <button @click="loadDocument">Open (local)</button>
           <button @click="saveDocument">Save (local)</button>
           <button @click="exportJSON">Export JSON</button>
@@ -76,6 +77,7 @@
       <button class="tb" @click="openGlyFile" title="Open .gly file">Open .gly</button>
       <button class="tb" @click="saveCurrentFile" title="Save .gly">Save .gly</button>
       <button class="tb" @click="exportSVG" title="Export SVG">Export SVG</button>
+      <button class="tb" @click="openBitmapExport" title="Export bitmap">Export bitmap</button>
       <span class="tb-sep"></span>
       <button class="tb" @click="undo" :disabled="undoStack.length === 0" title="Undo">Undo</button>
       <button class="tb" @click="redo" :disabled="redoStack.length === 0" title="Redo">Redo</button>
@@ -353,6 +355,41 @@
       </section>
     </div>
 
+    <div v-if="showBitmapExport" class="about-backdrop" @click.self="closeBitmapExport">
+      <section
+        class="preferences-dialog bitmap-export-dialog"
+        role="dialog"
+        aria-modal="true"
+        aria-labelledby="bitmap-export-title"
+        @keydown.esc="closeBitmapExport"
+      >
+        <button class="about-close" aria-label="Close bitmap export" @click="closeBitmapExport">×</button>
+        <h2 id="bitmap-export-title">Export bitmap</h2>
+        <p v-if="bitmapExportSelectionOnly" class="preferences-note">The current WYSIWYG selection will be exported.</p>
+        <p v-else class="preferences-note">The whole text will be exported as one image. Page-by-page bitmap export is not yet available.</p>
+        <label>Image format
+          <select v-model="bitmapExportDraft.format">
+            <option value="png">PNG</option>
+            <option value="jpg">JPEG</option>
+          </select>
+        </label>
+        <label>Quadrat height (pixels)
+          <input v-model.number="bitmapExportDraft.cadratHeight" type="number" min="1" step="1" />
+        </label>
+        <label class="preferences-check">
+          <input v-model="bitmapExportDraft.transparent" type="checkbox" :disabled="bitmapExportDraft.format !== 'png'" />
+          Transparent background (PNG only)
+        </label>
+        <p v-if="bitmapExportError" class="preferences-error" role="alert">{{ bitmapExportError }}</p>
+        <div class="preferences-actions">
+          <button class="tb" :disabled="isBitmapExporting" @click="closeBitmapExport">Cancel</button>
+          <button class="tb primary" :disabled="isBitmapExporting" @click="exportBitmap">
+            {{ isBitmapExporting ? 'Exporting...' : 'Export' }}
+          </button>
+        </div>
+      </section>
+    </div>
+
     <div v-if="showGlossaryEditor" class="about-backdrop" @click.self="showGlossaryEditor = false">
       <section
         class="preferences-dialog glossary-dialog"
@@ -415,6 +452,7 @@ import {
 
 const recentFilesStorageKey = 'jsesh_recent_files'
 const workingDirectoryStorageKey = 'jsesh_working_directory'
+const bitmapExportPreferencesStorageKey = 'jsesh_bitmap_export_preferences'
 const maxRecentFiles = 10
 const preferenceTabs = [
   { id: 'export', label: 'Export' },
@@ -447,6 +485,39 @@ const loadWorkingDirectory = () => {
   }
 }
 
+const defaultBitmapExportPreferences = () => ({
+  format: 'png',
+  cadratHeight: 18,
+  transparent: true,
+  lastFileName: 'unnamed.png',
+})
+
+const loadBitmapExportPreferences = () => {
+  const defaults = defaultBitmapExportPreferences()
+  try {
+    const stored = localStorage.getItem(bitmapExportPreferencesStorageKey)
+    if (!stored) return defaults
+    const parsed = JSON.parse(stored)
+    if (!parsed || typeof parsed !== 'object' || Array.isArray(parsed)) {
+      throw new Error('Stored bitmap export preferences must be an object')
+    }
+    const preferences = { ...defaults, ...parsed }
+    if (!['png', 'jpg'].includes(preferences.format)) {
+      throw new Error('Stored bitmap format must be PNG or JPEG')
+    }
+    if (!Number.isInteger(preferences.cadratHeight) || preferences.cadratHeight <= 0) {
+      throw new Error('Stored bitmap quadrat height must be a positive integer')
+    }
+    if (typeof preferences.transparent !== 'boolean' || typeof preferences.lastFileName !== 'string') {
+      throw new Error('Stored bitmap export preferences have invalid values')
+    }
+    return preferences
+  } catch (error) {
+    console.error('Unable to load bitmap export preferences:', error)
+    return defaults
+  }
+}
+
 const mdcInput = ref('A1 A2 G17')
 const appVersion = ref('0.1.0')
 const showAbout = ref(false)
@@ -460,6 +531,13 @@ const props = defineProps({
 })
 const appPreferences = ref(props.startupPreferences)
 const preferencesDraft = ref(defaultApplicationPreferences())
+const bitmapExportPreferences = ref(loadBitmapExportPreferences())
+const bitmapExportDraft = ref({ ...bitmapExportPreferences.value })
+const showBitmapExport = ref(false)
+const bitmapExportError = ref('')
+const bitmapExportSelectionOnly = ref(false)
+const bitmapExportSelection = ref('')
+const isBitmapExporting = ref(false)
 const glossaryEntries = ref([])
 const glossaryDraftKey = ref('')
 const glossaryDraftMdc = ref('')
@@ -639,12 +717,13 @@ const toggleEditorArrowDirection = () => {
 
 const handleKeydown = (e) => {
   if (showSignInfoEditor.value) return
-  if (showAbout.value || showPreferences.value || showGlossaryEditor.value) {
+  if (showAbout.value || showPreferences.value || showGlossaryEditor.value || showBitmapExport.value) {
     if (e.key === 'Escape') {
       e.preventDefault()
       showAbout.value = false
       showPreferences.value = false
       showGlossaryEditor.value = false
+      closeBitmapExport()
     }
     return
   }
@@ -1028,6 +1107,167 @@ const exportSVG = () => {
   parseResult.value = 'SVG exported'
 }
 
+const bitmapFileNameForFormat = format => {
+  const fileName = bitmapExportDraft.value.lastFileName || 'unnamed.png'
+  const baseName = fileName.replace(/\.(?:png|jpe?g)$/i, '') || 'unnamed'
+  return baseName + '.' + format
+}
+
+const normalizeBitmapOutputPath = (path, selectedFormat) => {
+  const extension = path.match(/\.([^./\\]+)$/)
+  const explicitFormat = extension && extension[1].toLowerCase()
+  if (explicitFormat === 'png' || explicitFormat === 'jpg') {
+    return { path, format: explicitFormat }
+  }
+  if (extension) {
+    return {
+      path: path.slice(0, -extension[0].length) + '.' + selectedFormat,
+      format: selectedFormat,
+    }
+  }
+  return { path: path + '.' + selectedFormat, format: selectedFormat }
+}
+
+const rasterizeSvg = (svg, format, transparent) => new Promise((resolve, reject) => {
+  const svgUrl = URL.createObjectURL(new Blob([svg], { type: 'image/svg+xml;charset=utf-8' }))
+  const image = new Image()
+  let settled = false
+  const finish = (error, blob) => {
+    if (settled) return
+    settled = true
+    URL.revokeObjectURL(svgUrl)
+    if (error) reject(error)
+    else resolve(blob)
+  }
+  image.onerror = () => finish(new Error('The rendered SVG could not be loaded for bitmap export.'))
+  image.onload = () => {
+    try {
+      const width = image.naturalWidth
+      const height = image.naturalHeight
+      if (!width || !height) throw new Error('The rendered SVG has no bitmap dimensions.')
+      const canvas = document.createElement('canvas')
+      canvas.width = width
+      canvas.height = height
+      const context = canvas.getContext('2d')
+      if (!context) throw new Error('A 2D canvas context is unavailable.')
+      if (format === 'jpg' || !transparent) {
+        context.fillStyle = '#ffffff'
+        context.fillRect(0, 0, width, height)
+      }
+      context.drawImage(image, 0, 0, width, height)
+      canvas.toBlob(blob => {
+        if (!blob) {
+          finish(new Error('The browser could not encode the bitmap.'))
+          return
+        }
+        finish(null, blob)
+      }, format === 'jpg' ? 'image/jpeg' : 'image/png')
+    } catch (error) {
+      finish(error)
+    }
+  }
+  image.src = svgUrl
+})
+
+const openBitmapExport = () => {
+  bitmapExportSelectionOnly.value = selectedItemCount.value > 0
+  bitmapExportSelection.value = bitmapExportSelectionOnly.value ? selectedMdc() : ''
+  bitmapExportDraft.value = { ...bitmapExportPreferences.value }
+  bitmapExportError.value = ''
+  showBitmapExport.value = true
+}
+
+const closeBitmapExport = () => {
+  if (!isBitmapExporting.value) showBitmapExport.value = false
+}
+
+const saveBitmapExportPreferences = preferences => {
+  bitmapExportPreferences.value = { ...preferences }
+  try {
+    localStorage.setItem(bitmapExportPreferencesStorageKey, JSON.stringify(preferences))
+    return true
+  } catch (error) {
+    console.error('Unable to save bitmap export preferences:', error)
+    return false
+  }
+}
+
+const exportBitmap = async () => {
+  const { format, cadratHeight, transparent } = bitmapExportDraft.value
+  if (!['png', 'jpg'].includes(format)) {
+    bitmapExportError.value = 'Choose PNG or JPEG as the bitmap format.'
+    return
+  }
+  if (!Number.isInteger(cadratHeight) || cadratHeight <= 0) {
+    bitmapExportError.value = 'Quadrat height must be a positive whole number.'
+    return
+  }
+  const source = bitmapExportSelectionOnly.value ? bitmapExportSelection.value : mdcInput.value
+  if (!source.trim()) {
+    bitmapExportError.value = bitmapExportSelectionOnly.value
+      ? 'The current selection could not be converted to MdC.'
+      : 'There is no MdC text to export.'
+    return
+  }
+
+  bitmapExportError.value = ''
+  isBitmapExporting.value = true
+  try {
+    let outputPath = ''
+    let outputFormat = format
+    if (isTauri()) {
+      const { save } = await import('@tauri-apps/plugin-dialog')
+      const { join } = await import('@tauri-apps/api/path')
+      const directory = await getWorkingDirectoryForDialog()
+      const selectedPath = await save({
+        defaultPath: await join(directory, bitmapFileNameForFormat(format)),
+        filters: [{ name: 'PNG or JPEG image', extensions: ['png', 'jpg'] }],
+      })
+      if (!selectedPath) return
+      const normalized = normalizeBitmapOutputPath(selectedPath, format)
+      outputPath = normalized.path
+      outputFormat = normalized.format
+    }
+
+    const svg = await renderMdcToSvg(source, cadratHeight)
+    const blob = await rasterizeSvg(svg, outputFormat, outputFormat === 'png' && transparent)
+    let workingDirectorySaved = true
+    let fileName = bitmapFileNameForFormat(outputFormat)
+    if (isTauri()) {
+      const { writeFile } = await import('@tauri-apps/plugin-fs')
+      await writeFile(outputPath, new Uint8Array(await blob.arrayBuffer()))
+      fileName = recentFileLabel(outputPath)
+      workingDirectorySaved = await rememberWorkingDirectory(outputPath)
+    } else {
+      const downloadUrl = URL.createObjectURL(blob)
+      const anchor = document.createElement('a')
+      anchor.href = downloadUrl
+      anchor.download = fileName
+      anchor.click()
+      URL.revokeObjectURL(downloadUrl)
+    }
+
+    const preferencesSaved = saveBitmapExportPreferences({
+      format: outputFormat,
+      cadratHeight,
+      transparent,
+      lastFileName: fileName,
+    })
+    showBitmapExport.value = false
+    const storageErrors = []
+    if (!workingDirectorySaved) storageErrors.push('working directory')
+    if (!preferencesSaved) storageErrors.push('bitmap preferences')
+    parseResult.value = storageErrors.length
+      ? 'Bitmap exported, but ' + storageErrors.join(' and ') + ' could not be saved.'
+      : outputFormat.toUpperCase() + ' exported: ' + fileName
+  } catch (error) {
+    console.error('Bitmap export failed:', error)
+    bitmapExportError.value = 'Unable to export bitmap: ' + (error.message || error)
+  } finally {
+    isBitmapExporting.value = false
+  }
+}
+
 const copyJSON = async () => {
   if (!jsonOutput.value) { parseResult.value = 'No JSON to copy'; return }
   try { await navigator.clipboard.writeText(jsonOutput.value); parseResult.value = 'JSON copied' }
@@ -1284,14 +1524,18 @@ async function getJSeshRenderer() {
   return { renderToSvgFn, glyphs: jseshGlyphs }
 }
 
+const renderMdcToSvg = async (source, cadratHeight) => {
+  const { renderToSvgFn, glyphs } = await getJSeshRenderer()
+  return await renderToSvgFn(source, { glyphs, cadratHeight })
+}
+
 const renderJSeshSVG = async () => {
   // Render real hieroglyphs from MdC text using jsesh-js @jsesh/core pipeline
   const source = (mdcInput.value || '').trim() || 'A1 A2 G17'
   isRendering.value = true
   parseResult.value = jseshGlyphs ? 'Rendering hieroglyphs...' : 'Loading glyph data & rendering...'
   try {
-    const { renderToSvgFn, glyphs } = await getJSeshRenderer()
-    const svg = await renderToSvgFn(source, { glyphs, cadratHeight: 60 })
+    const svg = await renderMdcToSvg(source, 60)
     svgOutput.value = svg
     const label = source.length > 80 ? source.slice(0, 80) + '... (' + source.length + ' chars)' : source
     parseResult.value = 'Rendered: ' + label
