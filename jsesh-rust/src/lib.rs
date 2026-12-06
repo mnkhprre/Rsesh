@@ -23,6 +23,7 @@ pub mod document_preferences;
 pub mod base64;
 pub mod embedded_signs;
 pub mod sign_info_events;
+pub mod sign_info_editor;
 
 pub use model::*;
 pub use undo::*;
@@ -35,3 +36,4 @@ pub use render::*;
 pub use glyphs::*;
 pub use io::*;
 pub use sign_info_events::*;
+pub use sign_info_editor::*;

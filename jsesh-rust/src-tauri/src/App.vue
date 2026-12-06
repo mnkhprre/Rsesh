@@ -350,9 +350,10 @@
 </template>
 
 <script setup>
-import { ref, onMounted, onUnmounted } from 'vue'
+import { ref, onMounted, onUnmounted, watch } from 'vue'
 import { invoke } from '@tauri-apps/api/core'
 import { getVersion } from '@tauri-apps/api/app'
+import { getCurrentWindow } from '@tauri-apps/api/window'
 import { LogicalArrowKeyPolicy, VisualArrowKeyPolicy } from '@jsesh/editor'
 
 const preferencesStorageKey = 'jsesh_application_preferences'
@@ -549,7 +550,7 @@ const handleKeydown = (e) => {
   const tag = (e.target?.tagName || '').toLowerCase()
   const inText = tag === 'input' || tag === 'textarea' || e.target?.isContentEditable
   if (key === 'o') { e.preventDefault(); openGlyFile() }
-  else if (key === 's') { e.preventDefault(); saveGlyFile() }
+  else if (key === 's') { e.preventDefault(); saveCurrentFile() }
   else if (key === 'z' && !e.shiftKey && !inText) { e.preventDefault(); undo() }
   else if (((key === 'y') || (key === 'z' && e.shiftKey)) && !inText) { e.preventDefault(); redo() }
   else if (key === '+' || key === '=') { e.preventDefault(); zoomIn() }
@@ -559,6 +560,8 @@ const handleKeydown = (e) => {
 
 onMounted(() => {
   window.addEventListener('keydown', handleKeydown)
+  setupWindowCloseGuard()
+  updateNativeWindowTitle()
   editorArrowDirection.value = appPreferences.value.other.arrowKeyDirection
   applyEditorArrowPolicy()
   if (isTauri()) {
@@ -573,6 +576,7 @@ onMounted(() => {
 
 onUnmounted(() => {
   window.removeEventListener('keydown', handleKeydown)
+  if (unlistenWindowClose) unlistenWindowClose()
 })
 const searchPattern = ref('')
 const searchCount = ref(0)
@@ -889,6 +893,29 @@ const copyMDC = async () => {
 const glyFileInput = ref(null)
 
 const isTauri = () => !!window.__TAURI_INTERNALS__
+
+let unlistenWindowClose = null
+
+const updateNativeWindowTitle = () => {
+  if (!isTauri()) return
+  const marker = isDirty.value ? ' *' : ''
+  getCurrentWindow().setTitle(`${docName.value}${marker} - JSesh`).catch(error => {
+    console.error('Unable to update window title:', error)
+  })
+}
+
+watch([docName, isDirty], updateNativeWindowTitle)
+
+const setupWindowCloseGuard = async () => {
+  if (!isTauri()) return
+  try {
+    unlistenWindowClose = await getCurrentWindow().onCloseRequested(event => {
+      if (!confirmDiscardChanges()) event.preventDefault()
+    })
+  } catch (error) {
+    console.error('Unable to install unsaved-changes close guard:', error)
+  }
+}
 
 const browseGlyphFolder = async () => {
   if (!isTauri()) {
