@@ -13,6 +13,7 @@ pub mod base64;
 pub mod bezier;
 pub mod document_preferences;
 pub mod embedded_signs;
+pub mod glossary;
 pub mod glyphs;
 pub mod io;
 pub mod layout_settings;
@@ -28,6 +29,7 @@ pub mod writer;
 
 pub use api::*;
 pub use bezier::*;
+pub use glossary::*;
 pub use glyphs::*;
 pub use io::*;
 pub use mdcreader::*;

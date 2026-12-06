@@ -1,9 +1,87 @@
 #![cfg_attr(not(debug_assertions), windows_subsystem = "windows")]
 
+use std::path::{Path, PathBuf};
+use std::sync::Mutex;
+use tauri::Manager;
 use uuid::Uuid;
 
 // Import from the main jsesh-rust crate
 use jsesh_rust::parse_mdc;
+
+struct GlossaryState {
+    path: PathBuf,
+    glossary: Mutex<jsesh_rust::Glossary>,
+}
+
+fn legacy_glossary_path(home: &Path) -> PathBuf {
+    #[cfg(target_os = "macos")]
+    {
+        home.join("Library").join("Preferences").join("JSesh").join("glossary.txt")
+    }
+    #[cfg(target_os = "windows")]
+    {
+        home.join("JSeshData").join("glossary.txt")
+    }
+    #[cfg(not(any(target_os = "macos", target_os = "windows")))]
+    {
+        home.join(".jsesh").join("glossary.txt")
+    }
+}
+
+impl GlossaryState {
+    fn persist(&self, glossary: &jsesh_rust::Glossary) -> Result<(), String> {
+        std::fs::write(&self.path, glossary.to_tsv())
+            .map_err(|error| format!("Unable to save glossary: {error}"))
+    }
+}
+
+#[tauri::command]
+fn get_glossary_entries(
+    state: tauri::State<GlossaryState>,
+) -> Result<Vec<jsesh_rust::GlossaryEntry>, String> {
+    let glossary = state
+        .glossary
+        .lock()
+        .map_err(|error| format!("Glossary lock error: {error}"))?;
+    Ok(glossary.entries().to_vec())
+}
+
+#[tauri::command]
+fn add_glossary_entry(
+    state: tauri::State<GlossaryState>,
+    key: String,
+    mdc: String,
+) -> Result<Vec<jsesh_rust::GlossaryEntry>, String> {
+    let mut glossary = state
+        .glossary
+        .lock()
+        .map_err(|error| format!("Glossary lock error: {error}"))?;
+    let mut updated = glossary.clone();
+    let changed = updated.add(&key, &mdc).map_err(|error| error.to_string())?;
+    if changed {
+        state.persist(&updated)?;
+        *glossary = updated;
+    }
+    Ok(glossary.entries().to_vec())
+}
+
+#[tauri::command]
+fn remove_glossary_entry(
+    state: tauri::State<GlossaryState>,
+    key: String,
+    mdc: String,
+) -> Result<Vec<jsesh_rust::GlossaryEntry>, String> {
+    let mut glossary = state
+        .glossary
+        .lock()
+        .map_err(|error| format!("Glossary lock error: {error}"))?;
+    let mut updated = glossary.clone();
+    if updated.remove(&key, &mdc) {
+        state.persist(&updated)?;
+        *glossary = updated;
+    }
+    Ok(glossary.entries().to_vec())
+}
 
 // ============================================================
 // Tauri Commands - Rust backend API
@@ -336,8 +414,39 @@ fn main() {
         .plugin(tauri_plugin_dialog::init())
         .plugin(tauri_plugin_fs::init())
         .plugin(tauri_plugin_persisted_scope::init())
+        .setup(|app| {
+            let directory = app.path().app_config_dir()?;
+            std::fs::create_dir_all(&directory)?;
+            let path = directory.join("glossary.txt");
+            let legacy_path = legacy_glossary_path(&app.path().home_dir()?);
+            let contents = match std::fs::read_to_string(&path) {
+                Ok(contents) => Some(contents),
+                Err(error) if error.kind() == std::io::ErrorKind::NotFound => {
+                    match std::fs::read_to_string(legacy_path) {
+                        Ok(contents) => Some(contents),
+                        Err(error) if error.kind() == std::io::ErrorKind::NotFound => None,
+                        Err(error) => return Err(Box::new(error)),
+                    }
+                }
+                Err(error) => return Err(Box::new(error)),
+            };
+            let glossary = match contents {
+                Some(contents) => jsesh_rust::Glossary::from_tsv(&contents).map_err(|error| {
+                    std::io::Error::new(std::io::ErrorKind::InvalidData, error.to_string())
+                })?,
+                None => jsesh_rust::Glossary::default(),
+            };
+            let _ = app.manage(GlossaryState {
+                path,
+                glossary: Mutex::new(glossary),
+            });
+            Ok(())
+        })
         .manage(std::sync::Mutex::new(jsesh_rust::DocumentState::new()))
         .invoke_handler(tauri::generate_handler![
+            get_glossary_entries,
+            add_glossary_entry,
+            remove_glossary_entry,
             parse_mdc_command,
             create_empty_document_command,
             add_hieroglyph_command,

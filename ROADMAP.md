@@ -57,7 +57,8 @@ Bu yol haritası, repodaki gerçek kod tabanı taramasına dayanarak JSesh'in **
 - [ ] 8 menü yapısı (`File · Edit · View · Insert · Format · Group · Window · Help`), native OS menü çubuğu (`tauri::menu`), sağ tık bağlam menüsü ve `Find Command…` (`Ctrl/Cmd+Shift+K`)
 - [ ] Kompakt araç çubuğu ve birleştirilmiş diyaloglar (`Export…`, `Document Settings…`, `Document Resources…`)
 - [ ] Tam WYSIWYG editör akışı, tek kaynaklı Undo/Redo, çoklu pencere, dirty-state, son açılanlar, korpus (`jsesh-texts`) ve şablon (`jsesh-templates`) tarayıcısı
-- [ ] Yerel pano (MdC, Unicode, SVG, PNG), klasör içi MdC arama, sözlük (`glossary.txt`) ve tercih kalıcılığı
+- [ ] Yerel pano (MdC, Unicode, SVG, PNG), klasör içi MdC arama ve tercih kalıcılığı
+- [x] `glossary.txt`: seçili WYSIWYG MdC metnini glossary'ye ekleme, silme ve yazarken öneri olarak kullanma
 
 ## Faz 6 — Çapraz Platform Paketleme, CI ve Dağıtım
 

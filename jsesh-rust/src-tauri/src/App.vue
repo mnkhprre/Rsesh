@@ -35,6 +35,7 @@
         <div class="menu-dropdown">
           <button @click="undo" :disabled="undoStack.length === 0">Undo</button>
           <button @click="redo" :disabled="redoStack.length === 0">Redo</button>
+          <button @click="prepareToAddGlossaryEntry" :disabled="selectedItemCount === 0">Add selection to glossary...</button>
           <button @click="clearDocument">Clear</button>
         </div>
       </div>
@@ -55,6 +56,7 @@
       <div class="menu-group">
         <span class="menu-item">Tools</span>
         <div class="menu-dropdown">
+          <button @click="openGlossaryEditor">Glossary...</button>
           <button @click="showSignInfoEditor = true">Sign information editor...</button>
         </div>
       </div>
@@ -166,7 +168,11 @@
               >Arrow direction: {{ editorArrowDirection === 'LEFT_TO_RIGHT' ? 'Left to right' : 'Right to left' }}</button>
               <span v-else class="muted">Logical arrow direction: {{ editorArrowDirection === 'LEFT_TO_RIGHT' ? 'Left to right' : 'Right to left' }}</span>
             </div>
-            <jsesh-editor ref="wysiwygEditor" class="jsesh-editor-host"></jsesh-editor>
+            <jsesh-editor
+              ref="wysiwygEditor"
+              class="jsesh-editor-host"
+              @jsesh-change="updateWysiwygSelection"
+            ></jsesh-editor>
           </div>
         </div>
       </section>
@@ -347,6 +353,36 @@
       </section>
     </div>
 
+    <div v-if="showGlossaryEditor" class="about-backdrop" @click.self="showGlossaryEditor = false">
+      <section
+        class="preferences-dialog glossary-dialog"
+        role="dialog"
+        aria-modal="true"
+        aria-labelledby="glossary-title"
+        @keydown.esc="showGlossaryEditor = false"
+      >
+        <button class="about-close" aria-label="Close glossary" @click="showGlossaryEditor = false">×</button>
+        <h2 id="glossary-title">Glossary</h2>
+        <form class="glossary-entry-form" @submit.prevent="addGlossaryEntry">
+          <label>Key<input v-model="glossaryDraftKey" type="text" autocomplete="off" /></label>
+          <label>MdC text<textarea v-model="glossaryDraftMdc" class="mdc-textarea" rows="3"></textarea></label>
+          <button class="tb primary" type="submit">Add</button>
+        </form>
+        <p v-if="glossaryError" class="preferences-error" role="alert">{{ glossaryError }}</p>
+        <div class="glossary-entry-list">
+          <div v-for="(entry, index) in glossaryEntries" :key="`${entry.key}-${index}`" class="glossary-entry">
+            <strong>{{ entry.key }}</strong>
+            <code>{{ entry.mdc }}</code>
+            <button class="tb" @click="removeGlossaryEntry(entry)">Remove</button>
+          </div>
+          <p v-if="glossaryEntries.length === 0" class="preferences-note">The glossary is empty.</p>
+        </div>
+        <div class="preferences-actions">
+          <button class="tb" @click="showGlossaryEditor = false">Close</button>
+        </div>
+      </section>
+    </div>
+
     <SignInfoEditor
       v-if="showSignInfoEditor"
       :sign-codes="allSignCodes"
@@ -368,6 +404,7 @@ import { invoke } from '@tauri-apps/api/core'
 import { getVersion } from '@tauri-apps/api/app'
 import { getCurrentWindow } from '@tauri-apps/api/window'
 import { LogicalArrowKeyPolicy, VisualArrowKeyPolicy } from '@jsesh/editor'
+import { Hieroglyph, HieroglyphicText, toMdc } from '@jsesh/core'
 import SignInfoEditor from './SignInfoEditor.vue'
 import {
   applyLiveUiPreferences,
@@ -404,6 +441,7 @@ const mdcInput = ref('A1 A2 G17')
 const appVersion = ref('0.1.0')
 const showAbout = ref(false)
 const showPreferences = ref(false)
+const showGlossaryEditor = ref(false)
 const showSignInfoEditor = ref(false)
 const preferencesTab = ref('export')
 const preferencesError = ref('')
@@ -412,6 +450,11 @@ const props = defineProps({
 })
 const appPreferences = ref(props.startupPreferences)
 const preferencesDraft = ref(defaultApplicationPreferences())
+const glossaryEntries = ref([])
+const glossaryDraftKey = ref('')
+const glossaryDraftMdc = ref('')
+const glossaryError = ref('')
+const selectedItemCount = ref(0)
 const wysiwygEditor = ref(null)
 const editorArrowDirection = ref('LEFT_TO_RIGHT')
 const recentFiles = ref(loadRecentFiles())
@@ -427,6 +470,105 @@ const zoom = ref(1.0)
 const zoomIn = () => { zoom.value = Math.min(5, +(zoom.value + 0.1).toFixed(2)) }
 const zoomOut = () => { zoom.value = Math.max(0.2, +(zoom.value - 0.1).toFixed(2)) }
 const zoomReset = () => { zoom.value = 1.0 }
+
+const normalizeGlossaryKey = key => key.replaceAll('-', '').toLowerCase()
+
+const configureGlossaryPossibilities = () => {
+  const session = wysiwygEditor.value?.session
+  if (!session) return
+  session.possibilities = code => glossaryEntries.value
+    .filter(entry => normalizeGlossaryKey(entry.key) === normalizeGlossaryKey(code))
+    .map(entry => entry.mdc)
+}
+
+const loadGlossary = async () => {
+  if (!isTauri()) return
+  try {
+    const entries = await invoke('get_glossary_entries')
+    if (!Array.isArray(entries)) throw new Error('Glossary response must be an array')
+    glossaryEntries.value = entries
+    glossaryError.value = ''
+    configureGlossaryPossibilities()
+  } catch (error) {
+    console.error('Unable to load glossary:', error)
+    glossaryError.value = 'The glossary could not be loaded: ' + (error.message || error)
+  }
+}
+
+const updateWysiwygSelection = event => {
+  selectedItemCount.value = event.detail.selection
+}
+
+const selectedMdc = () => {
+  const editor = wysiwygEditor.value
+  if (!editor || editor.state.selection === 0) return ''
+  const { selectionStart, selectionEnd } = editor.state
+  const items = editor.session.text.topItems
+    .slice(selectionStart, selectionEnd)
+    .map(item => item.deepCopy())
+  const text = new HieroglyphicText(items)
+  const stripSignIds = element => {
+    if (element instanceof Hieroglyph) element.modifiers.unsetInteger('sid')
+    for (const child of element.children) stripSignIds(child)
+  }
+  for (const item of text.topItems) stripSignIds(item)
+  return toMdc(text)
+}
+
+const openGlossaryEditor = () => {
+  glossaryDraftKey.value = ''
+  glossaryDraftMdc.value = ''
+  glossaryError.value = ''
+  showGlossaryEditor.value = true
+  loadGlossary()
+}
+
+const prepareToAddGlossaryEntry = () => {
+  try {
+    const mdc = selectedMdc()
+    if (!mdc) return
+    glossaryDraftKey.value = ''
+    glossaryDraftMdc.value = mdc
+    glossaryError.value = ''
+    showGlossaryEditor.value = true
+  } catch (error) {
+    console.error('Unable to convert selected text to MdC:', error)
+    glossaryError.value = 'The selected text could not be converted to MdC.'
+    showGlossaryEditor.value = true
+  }
+}
+
+const addGlossaryEntry = async () => {
+  const key = glossaryDraftKey.value.replace(/[^a-zA-Z0-9]/g, '')
+  const mdc = glossaryDraftMdc.value
+  if (!key || !mdc.trim()) {
+    glossaryError.value = 'Enter a key containing letters or digits and an MdC text.'
+    return
+  }
+  try {
+    glossaryEntries.value = await invoke('add_glossary_entry', { key, mdc })
+    glossaryDraftKey.value = ''
+    glossaryDraftMdc.value = ''
+    glossaryError.value = ''
+    configureGlossaryPossibilities()
+  } catch (error) {
+    console.error('Unable to add glossary entry:', error)
+    glossaryError.value = 'The glossary entry could not be added: ' + (error.message || error)
+  }
+}
+
+const removeGlossaryEntry = async entry => {
+  try {
+    glossaryEntries.value = await invoke('remove_glossary_entry', {
+      key: entry.key,
+      mdc: entry.mdc,
+    })
+    configureGlossaryPossibilities()
+  } catch (error) {
+    console.error('Unable to remove glossary entry:', error)
+    glossaryError.value = 'The glossary entry could not be removed: ' + (error.message || error)
+  }
+}
 
 const openPreferences = () => {
   preferencesDraft.value = JSON.parse(JSON.stringify(appPreferences.value))
@@ -486,11 +628,12 @@ const toggleEditorArrowDirection = () => {
 
 const handleKeydown = (e) => {
   if (showSignInfoEditor.value) return
-  if (showAbout.value || showPreferences.value) {
+  if (showAbout.value || showPreferences.value || showGlossaryEditor.value) {
     if (e.key === 'Escape') {
       e.preventDefault()
       showAbout.value = false
       showPreferences.value = false
+      showGlossaryEditor.value = false
     }
     return
   }
@@ -514,6 +657,9 @@ onMounted(() => {
   updateNativeWindowTitle()
   editorArrowDirection.value = appPreferences.value.other.arrowKeyDirection
   applyEditorArrowPolicy()
+  selectedItemCount.value = wysiwygEditor.value?.state?.selection ?? 0
+  configureGlossaryPossibilities()
+  loadGlossary()
   if (isTauri()) {
     getVersion()
       .then(version => { appVersion.value = version })
@@ -1203,6 +1349,13 @@ body { font-family: "Segoe UI", Tahoma, Arial, sans-serif; background: #d4d0c8; 
 .about-done:hover, .about-close:hover { background: #e5f1fb; }
 .preferences-dialog { position: relative; display: flex; flex-direction: column; width: min(760px, 100%); max-height: min(760px, 92vh); padding: 24px; border: 1px solid #aaa; border-radius: 6px; background: #f8f7f2; box-shadow: 0 12px 38px rgba(0, 0, 0, 0.3); color: #222; }
 .preferences-dialog h2 { margin: 0 34px 16px 0; font-size: 20px; }
+.glossary-entry-form { display: grid; grid-template-columns: minmax(120px, 1fr) minmax(220px, 3fr) auto; align-items: end; gap: 10px; }
+.glossary-entry-form label { display: flex; flex-direction: column; gap: 5px; font-size: 12px; }
+.glossary-entry-form input { min-height: 30px; padding: 5px 7px; border: 1px solid #aaa; border-radius: 2px; font: inherit; }
+.glossary-entry-form textarea { min-height: 58px; resize: vertical; }
+.glossary-entry-list { min-height: 60px; overflow: auto; border-top: 1px solid #ccc; }
+.glossary-entry { display: grid; grid-template-columns: minmax(80px, 1fr) minmax(120px, 3fr) auto; align-items: center; gap: 10px; padding: 8px 4px; border-bottom: 1px solid #ddd; }
+.glossary-entry code { overflow-wrap: anywhere; }
 .preferences-tabs { display: flex; gap: 4px; padding-bottom: 8px; border-bottom: 1px solid #ccc; }
 .preferences-tabs button { padding: 7px 12px; border: 1px solid transparent; border-radius: 3px 3px 0 0; background: transparent; color: inherit; cursor: pointer; }
 .preferences-tabs button.active { border-color: #aaa; border-bottom-color: #f8f7f2; background: #f8f7f2; font-weight: 600; }
@@ -1234,6 +1387,8 @@ body { font-family: "Segoe UI", Tahoma, Arial, sans-serif; background: #d4d0c8; 
 .theme-dark .sign-code, .theme-dark .empty-editor, .theme-dark .empty-editor .muted { color: #c4c7c5; }
 .theme-dark .mdc-textarea, .theme-dark .palette-search input, .theme-dark .sign-code-input { background: #202124; color: #e8eaed; border-color: #666; }
 .theme-dark .about-dialog, .theme-dark .preferences-dialog { background: #292a2d; color: #e8eaed; border-color: #555; }
+.theme-dark .glossary-entry-list, .theme-dark .glossary-entry { border-color: #555; }
+.theme-dark .glossary-entry-form input { background: #202124; color: #e8eaed; border-color: #666; }
 .theme-dark .preferences-content input:not([type="checkbox"]):not([type="radio"]), .theme-dark .preferences-content select { background: #202124; color: #e8eaed; border-color: #666; }
 .theme-dark .preferences-tabs { border-color: #555; }
 .theme-dark .preferences-tabs button.active { background: #292a2d; border-color: #555; border-bottom-color: #292a2d; }
@@ -1307,5 +1462,6 @@ body { font-family: "Segoe UI", Tahoma, Arial, sans-serif; background: #d4d0c8; 
 @media (max-width: 800px) {
   .workspace { grid-template-columns: 1fr; }
   .editor-split { grid-template-columns: 1fr; }
+  .glossary-entry-form, .glossary-entry { grid-template-columns: 1fr; }
 }
 </style>
