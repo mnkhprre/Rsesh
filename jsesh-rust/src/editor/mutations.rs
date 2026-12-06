@@ -2,7 +2,7 @@
 
 use uuid::Uuid;
 
-use crate::editor::session::{is_cadrat_groupable, EditorSession};
+use crate::editor::session::{is_cadrat_groupable, item_mdc, EditorSession};
 use crate::mdcreader::parse_mdc_structural;
 use crate::model::{
     Cadrat, HBox, Hieroglyph, HieroglyphPosition, HieroglyphicText, Modifier, TopItem,
@@ -412,6 +412,255 @@ pub fn toggle_grammar(session: &mut EditorSession) -> MutationOutcome {
         }
         Ok(())
     })
+}
+
+pub fn toggle_sign_modifier(
+    session: &mut EditorSession,
+    mod_name: &str,
+    label: &str,
+) -> MutationOutcome {
+    let mod_name = mod_name.trim();
+    if !matches!(mod_name, "red" | "l" | "i") {
+        return MutationOutcome {
+            applied: false,
+            message: format!("Unsupported sign flag: {mod_name}"),
+        };
+    }
+    let mut enable_flag = true;
+    let outcome = mutate_target_items(session, label, |items| {
+        let mut first_present: Option<bool> = None;
+        for item in items.iter_mut() {
+            visit_hieroglyphs_mut(item, &mut |h| {
+                if first_present.is_none() {
+                    first_present = Some(
+                        h.modifiers
+                            .iter()
+                            .any(|m| m.name == mod_name && m.value.is_none()),
+                    );
+                }
+            });
+        }
+        let Some(current) = first_present else {
+            return Err("No hieroglyph in target range".to_string());
+        };
+        let target = !current;
+        enable_flag = target;
+        for item in items.iter_mut() {
+            visit_hieroglyphs_mut(item, &mut |h| {
+                h.modifiers
+                    .retain(|m| !(m.name == mod_name && m.value.is_none()));
+                if target {
+                    h.modifiers.push(Modifier {
+                        name: mod_name.to_string(),
+                        value: None,
+                    });
+                }
+            });
+        }
+        Ok(())
+    });
+    if outcome.applied {
+        MutationOutcome {
+            applied: true,
+            message: format!(
+                "{}: {}",
+                label,
+                if enable_flag { "on" } else { "off" }
+            ),
+        }
+    } else {
+        outcome
+    }
+}
+
+fn is_half_space_hbox(hbox: &HBox) -> bool {
+    hbox.elements.len() == 1
+        && matches!(&hbox.elements[0], TopItem::Hieroglyph(h) if h.sign_code.code == ".")
+}
+
+pub fn center_target_group(session: &mut EditorSession) -> MutationOutcome {
+    let Some((start, end)) = target_slice_range(session) else {
+        return MutationOutcome {
+            applied: false,
+            message: "Select or place cursor after a sign or group to center".to_string(),
+        };
+    };
+    let slice = session.text().top_items[start..end].to_vec();
+    if slice.len() == 1 {
+        if let TopItem::Cadrat(c) = &slice[0] {
+            if c.h_boxes.len() >= 3
+                && is_half_space_hbox(&c.h_boxes[0])
+                && is_half_space_hbox(&c.h_boxes[c.h_boxes.len() - 1])
+            {
+                let mut unwrapped = c.clone();
+                unwrapped.h_boxes = unwrapped.h_boxes[1..unwrapped.h_boxes.len() - 1].to_vec();
+                unwrapped.children = unwrapped
+                    .h_boxes
+                    .iter()
+                    .flat_map(|hbox| hbox.elements.iter().cloned())
+                    .collect();
+                replace_target_items(session, start, end, vec![TopItem::Cadrat(unwrapped)]);
+                return MutationOutcome {
+                    applied: true,
+                    message: "Removed vertical centering".to_string(),
+                };
+            }
+        }
+    }
+    if !slice.iter().all(is_cadrat_groupable) {
+        return MutationOutcome {
+            applied: false,
+            message: "Selected items cannot be centered vertically".to_string(),
+        };
+    }
+    let inner = slice
+        .iter()
+        .map(item_mdc)
+        .filter(|s| !s.is_empty())
+        .collect::<Vec<_>>()
+        .join(":");
+    if inner.is_empty() {
+        return MutationOutcome {
+            applied: false,
+            message: "Nothing to center".to_string(),
+        };
+    }
+    if session.state().selection == 0 {
+        session.move_caret(start, false);
+        session.move_caret(end, true);
+    }
+    session.insert_mdc(&format!(".:{inner}:."));
+    MutationOutcome {
+        applied: true,
+        message: "Centered vertically".to_string(),
+    }
+}
+
+fn extract_single_hieroglyph_mdc(item: &TopItem) -> Option<String> {
+    match item {
+        TopItem::Hieroglyph(_) => Some(item_mdc(item)),
+        TopItem::Cadrat(c)
+            if c.h_boxes.len() == 1
+                && c.h_boxes[0].elements.len() == 1
+                && matches!(c.h_boxes[0].elements[0], TopItem::Hieroglyph(_)) =>
+        {
+            Some(item_mdc(&c.h_boxes[0].elements[0]))
+        }
+        TopItem::Cadrat(c)
+            if c.h_boxes.is_empty()
+                && c.children.len() == 1
+                && matches!(c.children[0], TopItem::Hieroglyph(_)) =>
+        {
+            Some(item_mdc(&c.children[0]))
+        }
+        _ => None,
+    }
+}
+
+fn format_legacy_inner_group(items: &[TopItem]) -> Option<String> {
+    if items.is_empty() || !items.iter().all(is_cadrat_groupable) {
+        return None;
+    }
+    if items.len() == 1 {
+        let single = &items[0];
+        let mdc = item_mdc(single);
+        if mdc.is_empty() {
+            return None;
+        }
+        return match single {
+            TopItem::Hieroglyph(_)
+            | TopItem::Philology(_)
+            | TopItem::SubCadrat(_)
+            | TopItem::Insert(_)
+            | TopItem::Stack(_)
+            | TopItem::Kerning(_)
+            | TopItem::Ligature(_)
+            | TopItem::AbsoluteGroup(_)
+            | TopItem::Overwrite(_) => Some(mdc),
+            _ => Some(format!("({mdc})")),
+        };
+    }
+    let joined = items
+        .iter()
+        .map(item_mdc)
+        .filter(|s| !s.is_empty())
+        .collect::<Vec<_>>()
+        .join("-");
+    if joined.is_empty() {
+        None
+    } else {
+        Some(format!("({joined})"))
+    }
+}
+
+pub fn legacy_ligature(session: &mut EditorSession, group_before: bool) -> MutationOutcome {
+    let st = session.state();
+    let (start, end) = if st.selection >= 2 {
+        (st.selection_start, st.selection_end)
+    } else if st.caret >= 2 {
+        (st.caret - 2, st.caret)
+    } else {
+        (0, 0)
+    };
+    if end - start < 2 {
+        return MutationOutcome {
+            applied: false,
+            message: "Select or place cursor after two items for a legacy ligature".to_string(),
+        };
+    }
+    let slice = &session.text().top_items[start..end];
+    let mdc = if group_before {
+        let Some(anchor) = extract_single_hieroglyph_mdc(&slice[slice.len() - 1]) else {
+            return MutationOutcome {
+                applied: false,
+                message: "The last item for ^^^ must be a single hieroglyph".to_string(),
+            };
+        };
+        let Some(before) = format_legacy_inner_group(&slice[..slice.len() - 1]) else {
+            return MutationOutcome {
+                applied: false,
+                message: "Preceding items cannot form a ^^^ ligature".to_string(),
+            };
+        };
+        format!("{before}^^^{anchor}")
+    } else {
+        let Some(anchor) = extract_single_hieroglyph_mdc(&slice[0]) else {
+            return MutationOutcome {
+                applied: false,
+                message: "The first item for &&& must be a single hieroglyph".to_string(),
+            };
+        };
+        let Some(after) = format_legacy_inner_group(&slice[1..]) else {
+            return MutationOutcome {
+                applied: false,
+                message: "Following items cannot form a &&& ligature".to_string(),
+            };
+        };
+        format!("{anchor}&&&{after}")
+    };
+    if st.selection == 0 {
+        session.move_caret(start, false);
+        session.move_caret(end, true);
+    }
+    let change = session.insert_mdc(&mdc);
+    if change.layout {
+        MutationOutcome {
+            applied: true,
+            message: if group_before {
+                "Applied group-before-sign ligature (^^^)".to_string()
+            } else {
+                "Applied sign-before-group ligature (&&&)".to_string()
+            },
+        }
+    } else {
+        MutationOutcome {
+            applied: false,
+            message: session
+                .state()
+                .error
+                .unwrap_or_else(|| format!("Invalid legacy ligature: {mdc}")),
+        }
+    }
 }
 
 pub fn toggle_fill_tab_cell(session: &mut EditorSession) -> MutationOutcome {

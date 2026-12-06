@@ -1,10 +1,133 @@
-use tauri::menu::{Menu, MenuBuilder, MenuItemBuilder, PredefinedMenuItem, SubmenuBuilder};
-use tauri::Wry;
+use std::sync::Mutex;
+use tauri::menu::{Menu, MenuBuilder, MenuItemBuilder, PredefinedMenuItem, Submenu, SubmenuBuilder};
+use tauri::{Manager, Wry};
+
+pub struct AppMenuState {
+    pub open_recent: Mutex<Option<Submenu<Wry>>>,
+    pub recent_paths: Mutex<Vec<String>>,
+}
+
+impl Default for AppMenuState {
+    fn default() -> Self {
+        Self {
+            open_recent: Mutex::new(None),
+            recent_paths: Mutex::new(Vec::new()),
+        }
+    }
+}
+
+fn format_recent_label(path: &str) -> String {
+    let p = std::path::Path::new(path);
+    let name = p
+        .file_name()
+        .and_then(|s| s.to_str())
+        .filter(|s| !s.is_empty())
+        .unwrap_or(path);
+    let parent = p
+        .parent()
+        .and_then(|s| s.to_str())
+        .filter(|s| !s.is_empty());
+    match parent {
+        Some(dir) => {
+            let short_dir: String = if dir.chars().count() > 42 {
+                let tail: String = dir
+                    .chars()
+                    .rev()
+                    .take(39)
+                    .collect::<Vec<_>>()
+                    .into_iter()
+                    .rev()
+                    .collect();
+                format!("…{tail}")
+            } else {
+                dir.to_string()
+            };
+            format!("{name} ({short_dir})")
+        }
+        None => name.to_string(),
+    }
+}
+
+pub fn sync_recent_files_menu(app: &tauri::AppHandle, paths: Vec<String>) -> Result<(), String> {
+    let Some(state) = app.try_state::<AppMenuState>() else {
+        return Ok(());
+    };
+    let submenu = {
+        let guard = state
+            .open_recent
+            .lock()
+            .map_err(|e| format!("Menu lock error: {e}"))?;
+        guard.clone()
+    };
+    let Some(submenu) = submenu else {
+        return Ok(());
+    };
+
+    let limited: Vec<String> = paths.into_iter().take(10).collect();
+    {
+        let mut guard = state
+            .recent_paths
+            .lock()
+            .map_err(|e| format!("Recent paths lock error: {e}"))?;
+        *guard = limited.clone();
+    }
+
+    while let Ok(items) = submenu.items() {
+        if items.is_empty() {
+            break;
+        }
+        if submenu.remove_at(0).is_err() {
+            break;
+        }
+    }
+
+    if limited.is_empty() {
+        let empty_item = MenuItemBuilder::with_id("file.open_recent_empty", "No Recent Files")
+            .enabled(false)
+            .build(app)
+            .map_err(|e| e.to_string())?;
+        submenu.append(&empty_item).map_err(|e| e.to_string())?;
+    } else {
+        for (idx, path) in limited.iter().enumerate() {
+            let item = MenuItemBuilder::with_id(
+                format!("file.open_recent_{idx}"),
+                format_recent_label(path),
+            )
+            .build(app)
+            .map_err(|e| e.to_string())?;
+            submenu.append(&item).map_err(|e| e.to_string())?;
+        }
+        let sep = PredefinedMenuItem::separator(app).map_err(|e| e.to_string())?;
+        let clear = MenuItemBuilder::with_id("file.clear_recent", "Clear Recent Files")
+            .build(app)
+            .map_err(|e| e.to_string())?;
+        submenu.append(&sep).map_err(|e| e.to_string())?;
+        submenu.append(&clear).map_err(|e| e.to_string())?;
+    }
+
+    Ok(())
+}
+
+pub fn resolve_recent_file_path(app: &tauri::AppHandle, id: &str) -> Option<String> {
+    let idx: usize = id.strip_prefix("file.open_recent_")?.parse().ok()?;
+    let state = app.try_state::<AppMenuState>()?;
+    let guard = state.recent_paths.lock().ok()?;
+    guard.get(idx).cloned()
+}
 
 pub fn build_app_menu(app: &tauri::AppHandle) -> tauri::Result<Menu<Wry>> {
     let open_recent = SubmenuBuilder::new(app, "Open Recent")
-        .item(&MenuItemBuilder::with_id("file.open_recent_hint", "Use File menu or toolbar for recent files").enabled(false).build(app)?)
+        .item(
+            &MenuItemBuilder::with_id("file.open_recent_empty", "No Recent Files")
+                .enabled(false)
+                .build(app)?,
+        )
         .build()?;
+    if let Some(menu_state) = app.try_state::<AppMenuState>() {
+        if let Ok(mut guard) = menu_state.open_recent.lock() {
+            *guard = Some(open_recent.clone());
+        }
+    }
 
     let file_menu = SubmenuBuilder::new(app, "File")
         .item(&MenuItemBuilder::with_id("file.new", "New").accelerator("CmdOrCtrl+N").build(app)?)
@@ -33,6 +156,10 @@ pub fn build_app_menu(app: &tauri::AppHandle) -> tauri::Result<Menu<Wry>> {
         .item(&MenuItemBuilder::with_id("edit.copy_as.unicode17", "Unicode V17").build(app)?)
         .item(&MenuItemBuilder::with_id("edit.copy_as.svg", "SVG").build(app)?)
         .item(&MenuItemBuilder::with_id("edit.copy_as.png", "PNG Image").build(app)?)
+        .separator()
+        .item(&MenuItemBuilder::with_id("edit.copy_size.small", "Size: Small (18 px)").build(app)?)
+        .item(&MenuItemBuilder::with_id("edit.copy_size.large", "Size: Large (45 px)").build(app)?)
+        .item(&MenuItemBuilder::with_id("edit.copy_size.wysiwyg", "Size: WYSIWYG").build(app)?)
         .build()?;
 
     let edit_menu = SubmenuBuilder::new(app, "Edit")
@@ -59,6 +186,9 @@ pub fn build_app_menu(app: &tauri::AppHandle) -> tauri::Result<Menu<Wry>> {
     let show_marks_menu = SubmenuBuilder::new(app, "Show Marks")
         .item(&MenuItemBuilder::with_id("view.toggle_kerning_marks", "Kerning Marks").build(app)?)
         .item(&MenuItemBuilder::with_id("view.toggle_tabs", "Tabs").build(app)?)
+        .item(&MenuItemBuilder::with_id("view.toggle_line_breaks", "Line Breaks").build(app)?)
+        .item(&MenuItemBuilder::with_id("view.toggle_zone_limits", "Zone Limits").build(app)?)
+        .item(&MenuItemBuilder::with_id("view.toggle_page_limits", "Page Limits").build(app)?)
         .build()?;
 
     let arrows_menu = SubmenuBuilder::new(app, "Keyboard Arrows")
@@ -117,13 +247,25 @@ pub fn build_app_menu(app: &tauri::AppHandle) -> tauri::Result<Menu<Wry>> {
         .item(&MenuItemBuilder::with_id("insert.cartouche.circular", "Circular Enclosure").build(app)?)
         .build()?;
 
+    let input_mode_menu = SubmenuBuilder::new(app, "Input Mode")
+        .item(&MenuItemBuilder::with_id("insert.mode.hieroglyphs", "Hieroglyphs").accelerator("CmdOrCtrl+Shift+H").build(app)?)
+        .item(&MenuItemBuilder::with_id("insert.mode.latin", "Latin").accelerator("CmdOrCtrl+Shift+L").build(app)?)
+        .item(&MenuItemBuilder::with_id("insert.mode.italic", "Italic").accelerator("CmdOrCtrl+I").build(app)?)
+        .item(&MenuItemBuilder::with_id("insert.mode.bold", "Bold").accelerator("CmdOrCtrl+B").build(app)?)
+        .item(&MenuItemBuilder::with_id("insert.mode.transliteration", "Transliteration").accelerator("CmdOrCtrl+T").build(app)?)
+        .item(&MenuItemBuilder::with_id("insert.mode.uppercase_transliteration", "Uppercase Transliteration").accelerator("CmdOrCtrl+Shift+T").build(app)?)
+        .item(&MenuItemBuilder::with_id("insert.mode.line_number", "Line Number").accelerator("CmdOrCtrl+J").build(app)?)
+        .build()?;
+
     let insert_menu = SubmenuBuilder::new(app, "Insert")
         .item(&MenuItemBuilder::with_id("insert.choose_sign", "Choose Sign from List…").accelerator("CmdOrCtrl+U").build(app)?)
+        .item(&input_mode_menu)
         .separator()
         .item(&MenuItemBuilder::with_id("insert.space", "Space (..)").accelerator("CmdOrCtrl+P").build(app)?)
         .item(&MenuItemBuilder::with_id("insert.half_space", "Half Space (.)").accelerator("CmdOrCtrl+Shift+P").build(app)?)
         .item(&MenuItemBuilder::with_id("insert.line_break", "New Line (!)").build(app)?)
         .item(&MenuItemBuilder::with_id("insert.page_break", "New Page (!!)").build(app)?)
+        .item(&MenuItemBuilder::with_id("insert.next_line_number", "Next Line Number").accelerator("CmdOrCtrl+Alt+L").build(app)?)
         .separator()
         .item(&points_menu)
         .item(&shading_mark_menu)
@@ -159,6 +301,8 @@ pub fn build_app_menu(app: &tauri::AppHandle) -> tauri::Result<Menu<Wry>> {
         .item(&MenuItemBuilder::with_id("format.philology.editor", "Editor Addition ([&…&])").build(app)?)
         .item(&MenuItemBuilder::with_id("format.philology.minor", "Minor Addition ([(…)])").build(app)?)
         .item(&MenuItemBuilder::with_id("format.philology.dubious", "Dubious ([?…?])").build(app)?)
+        .separator()
+        .item(&MenuItemBuilder::with_id("format.philology.markers", "Start/End Marker & Arrows…").build(app)?)
         .build()?;
 
     let word_menu = SubmenuBuilder::new(app, "Word and Grammar")
@@ -168,10 +312,17 @@ pub fn build_app_menu(app: &tauri::AppHandle) -> tauri::Result<Menu<Wry>> {
         .item(&MenuItemBuilder::with_id("format.word.grammar", "Toggle Grammar (=)").build(app)?)
         .build()?;
 
+    let sign_flags_menu = SubmenuBuilder::new(app, "Sign Flags")
+        .item(&MenuItemBuilder::with_id("format.flag.red", "Red Sign (\\red)").build(app)?)
+        .item(&MenuItemBuilder::with_id("format.flag.wide", "Wide Sign (\\l)").build(app)?)
+        .item(&MenuItemBuilder::with_id("format.flag.ignored", "Ignored Sign (\\i)").build(app)?)
+        .build()?;
+
     let format_menu = SubmenuBuilder::new(app, "Format")
         .item(&MenuItemBuilder::with_id("format.reverse_sign", "Reverse Sign").build(app)?)
         .item(&size_menu)
         .item(&MenuItemBuilder::with_id("format.rotation", "Rotation…").build(app)?)
+        .item(&sign_flags_menu)
         .separator()
         .item(&MenuItemBuilder::with_id("format.paint_red", "Paint in Red").accelerator("CmdOrCtrl+R").build(app)?)
         .item(&MenuItemBuilder::with_id("format.paint_black", "Paint in Black").accelerator("CmdOrCtrl+Shift+R").build(app)?)
@@ -185,10 +336,17 @@ pub fn build_app_menu(app: &tauri::AppHandle) -> tauri::Result<Menu<Wry>> {
         .item(&MenuItemBuilder::with_id("format.fill_tab_cell", "Fill the Tab Cell").build(app)?)
         .build()?;
 
+    let legacy_ligatures_menu = SubmenuBuilder::new(app, "Legacy Ligatures")
+        .item(&MenuItemBuilder::with_id("group.legacy_before", "Group Before Sign (^^^)").build(app)?)
+        .item(&MenuItemBuilder::with_id("group.legacy_after", "Sign Before Group (&&&)").build(app)?)
+        .build()?;
+
     let group_menu = SubmenuBuilder::new(app, "Group")
         .item(&MenuItemBuilder::with_id("group.horizontal", "Group Horizontally").accelerator("CmdOrCtrl+H").build(app)?)
         .item(&MenuItemBuilder::with_id("group.vertical", "Group Vertically").accelerator("CmdOrCtrl+G").build(app)?)
+        .item(&MenuItemBuilder::with_id("group.center_vertically", "Center Vertically").accelerator("CmdOrCtrl+Alt+C").build(app)?)
         .item(&MenuItemBuilder::with_id("group.ligature", "Ligature").accelerator("CmdOrCtrl+L").build(app)?)
+        .item(&legacy_ligatures_menu)
         .item(&MenuItemBuilder::with_id("group.stack", "Stack").build(app)?)
         .item(&MenuItemBuilder::with_id("group.explode", "Explode").accelerator("CmdOrCtrl+Shift+E").build(app)?)
         .separator()

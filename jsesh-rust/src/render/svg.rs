@@ -56,6 +56,12 @@ pub struct SvgOptions<'a> {
     pub show_kerning_marks: bool,
     /// Draw dynamic tabs (`%tab`) as marks.
     pub show_tabs: bool,
+    /// Draw line break (`!`) indicators as marks.
+    pub show_line_breaks: bool,
+    /// Draw unframed zone limits (`%zone`) as dashed outlines.
+    pub show_zone_limits: bool,
+    /// Draw page break (`!!`) and page boundary guides as marks.
+    pub show_page_limits: bool,
     /// Sign/zone `data-jsesh-*` annotations.
     pub sign_annotations: Option<SignAnnotations<'a>>,
     /// MdC text written in `<metadata><jsesh:mdc>...</jsesh:mdc></metadata>`.
@@ -90,6 +96,9 @@ pub fn draw_svg(view: &MDCView, context: &DrawContext<'_>, options: &SvgOptions<
         prefix,
         show_kerning_marks: options.show_kerning_marks,
         show_tabs: options.show_tabs,
+        show_line_breaks: options.show_line_breaks,
+        show_zone_limits: options.show_zone_limits,
+        show_page_limits: options.show_page_limits,
         drawing_state: TopItemState::default(),
         pending_underline: None,
         hatched: Vec::new(),
@@ -152,6 +161,9 @@ struct SvgViewDrawer<'a> {
     prefix: &'a str,
     show_kerning_marks: bool,
     show_tabs: bool,
+    show_line_breaks: bool,
+    show_zone_limits: bool,
+    show_page_limits: bool,
     drawing_state: TopItemState,
     pending_underline: Option<(f64, f64)>,
     hatched: Vec<Rect>,
@@ -671,20 +683,42 @@ impl<'a> SvgViewDrawer<'a> {
                     tab_stop_index
                 ));
             }
+            ViewModel::LineBreak(_) => {
+                if !postfix || !self.show_line_breaks {
+                    return out;
+                }
+                let g = &self.style.geometry;
+                let h = v.height.max(g.max_cadrat_height);
+                let size = (g.max_cadrat_height / 3.0).max(4.0);
+                let mut d = PathBuilder::new();
+                d.line(0.0, 0.0, 0.0, h)
+                    .line(0.0, h / 2.0, -size * 0.6, h / 2.0)
+                    .move_to(-size * 0.35, h / 2.0 - size * 0.25)
+                    .line_to(-size * 0.6, h / 2.0)
+                    .line_to(-size * 0.35, h / 2.0 + size * 0.25);
+                out.push_str(&stroked_path(d.as_str(), TAB_COLOR, g.fine_line_width));
+            }
             ViewModel::PageBreak(_) => {
-                if !postfix
-                    || self.style.options.paged
-                    || self.style.geometry.page.is_paginated()
-                {
+                let show_unpaginated =
+                    !self.style.options.paged && !self.style.geometry.page.is_paginated();
+                if !postfix || (!show_unpaginated && !self.show_page_limits) {
                     return out;
                 }
                 let mut d = PathBuilder::new();
                 d.line(-10000.0, 0.0, 10000.0, 0.0);
-                out.push_str(&stroked_path(
-                    d.as_str(),
-                    &color,
-                    self.style.geometry.fine_line_width,
-                ));
+                if self.show_page_limits && !show_unpaginated {
+                    out.push_str(&format!(
+                        r#"<path d="{}" fill="none" stroke="{TAB_COLOR}" stroke-width="{}" stroke-dasharray="4 3"/>"#,
+                        d.as_str(),
+                        num(self.style.geometry.fine_line_width)
+                    ));
+                } else {
+                    out.push_str(&stroked_path(
+                        d.as_str(),
+                        &color,
+                        self.style.geometry.fine_line_width,
+                    ));
+                }
             }
             ViewModel::Philology(ptype) => {
                 if !postfix {
@@ -724,6 +758,15 @@ impl<'a> SvgViewDrawer<'a> {
                     let mut d = PathBuilder::new();
                     d.rect(w / 2.0, w / 2.0, v.width - w, v.height - w);
                     out.push_str(&stroked_path(d.as_str(), &color, w));
+                } else if self.show_zone_limits {
+                    let w = self.style.geometry.fine_line_width;
+                    let mut d = PathBuilder::new();
+                    d.rect(w / 2.0, w / 2.0, (v.width - w).max(0.0), (v.height - w).max(0.0));
+                    out.push_str(&format!(
+                        r#"<path d="{}" fill="none" stroke="{TAB_COLOR}" stroke-width="{}" stroke-dasharray="3 2"/>"#,
+                        d.as_str(),
+                        num(w)
+                    ));
                 }
                 if zone.properties.separator.is_some() {
                     out.push_str(&self.draw_separators(v, zone, &color));

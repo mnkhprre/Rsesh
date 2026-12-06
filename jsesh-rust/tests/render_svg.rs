@@ -18,3 +18,24 @@ fn renders_linebreak_and_cartouche() {
     assert!(svg.contains("A1"));
     assert!(svg.contains("N35"));
 }
+
+#[test]
+fn render_mdc_to_svg_draws_show_marks_when_enabled() {
+    let mdc = "A1-%zone[layout=lines](G17)-!-N35-!!-X1";
+    let base = jsesh_rust::render::render_mdc_to_svg(mdc, &jsesh_rust::RenderOptions::default())
+        .expect("render base");
+    let with_marks = jsesh_rust::render::render_mdc_to_svg(
+        mdc,
+        &jsesh_rust::RenderOptions {
+            show_line_breaks: true,
+            show_zone_limits: true,
+            show_page_limits: true,
+            ..jsesh_rust::RenderOptions::default()
+        },
+    )
+    .expect("render marks");
+
+    assert!(!base.contains("#007700"));
+    assert!(with_marks.contains("#007700"));
+    assert!(with_marks.len() > base.len());
+}

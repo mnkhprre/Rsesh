@@ -47,6 +47,9 @@ const props = defineProps({
   cadratHeight: { type: Number, default: 45 },
   showKerningMarks: { type: Boolean, default: false },
   showTabs: { type: Boolean, default: false },
+  showLineBreaks: { type: Boolean, default: false },
+  showZoneLimits: { type: Boolean, default: false },
+  showPageLimits: { type: Boolean, default: false },
   wrapLines: { type: Boolean, default: true },
   arrowPolicy: { type: String, default: 'LOGICAL_FIXED' },
   arrowDirection: { type: String, default: 'LEFT_TO_RIGHT' },
@@ -70,6 +73,7 @@ const state = ref({
   mdc: '',
   code: '',
   separator: ' ',
+  inputMode: 'HIEROGLYPHS',
   caret: 0,
   length: 0,
   selection: 0,
@@ -127,6 +131,9 @@ const renderNow = () => {
       cadratHeight: props.cadratHeight || 45,
       showKerningMarks: !!props.showKerningMarks,
       showTabs: !!props.showTabs,
+      showLineBreaks: !!props.showLineBreaks,
+      showZoneLimits: !!props.showZoneLimits,
+      showPageLimits: !!props.showPageLimits,
       wrapLines: !!props.wrapLines,
       clientWidth: width,
     })
@@ -186,6 +193,57 @@ const onKeyDown = (e) => {
   })
 }
 
+let dragSession = null
+
+const stopDragSelection = () => {
+  if (!dragSession) return
+  window.removeEventListener('mousemove', onWindowMouseMove)
+  window.removeEventListener('mouseup', onWindowMouseUp)
+  dragSession = null
+}
+
+const flushDragMove = () => {
+  if (!dragSession || dragSession.inFlight) return
+  const next = dragSession.pendingCoords
+  if (!next) return
+  dragSession.pendingCoords = null
+  dragSession.inFlight = true
+  enqueue(async () => {
+    try {
+      const snapshot = await invoke('editor_mouse_down', {
+        x: next.x,
+        y: next.y,
+        extend: true,
+      })
+      applySnapshot(snapshot)
+    } finally {
+      if (dragSession) {
+        dragSession.inFlight = false
+        if (dragSession.pendingCoords) flushDragMove()
+      }
+    }
+  })
+}
+
+const onWindowMouseMove = (e) => {
+  if (!dragSession || !isTauri()) return
+  if (!dragSession.dragged) {
+    if (Math.hypot(e.clientX - dragSession.startX, e.clientY - dragSession.startY) < 3) return
+    dragSession.dragged = true
+  }
+  const box = canvasWrapRef.value?.getBoundingClientRect() || surfaceRef.value?.getBoundingClientRect()
+  if (!box) return
+  dragSession.pendingCoords = {
+    x: e.clientX - box.left,
+    y: e.clientY - box.top,
+  }
+  flushDragMove()
+}
+
+const onWindowMouseUp = () => {
+  stopDragSelection()
+}
+
 const onMouseDown = (e) => {
   if (e.button !== 0) return
   e.preventDefault()
@@ -200,6 +258,16 @@ const onMouseDown = (e) => {
     const snapshot = await invoke('editor_mouse_down', { x, y, extend })
     applySnapshot(snapshot)
   })
+  stopDragSelection()
+  dragSession = {
+    startX: e.clientX,
+    startY: e.clientY,
+    dragged: false,
+    inFlight: false,
+    pendingCoords: null,
+  }
+  window.addEventListener('mousemove', onWindowMouseMove)
+  window.addEventListener('mouseup', onWindowMouseUp)
 }
 
 const onDragOver = (e) => {
@@ -268,6 +336,8 @@ const redo = () => runCommand('redo').then(r => !!r?.changed)
 const deleteSelection = () => runCommand('delete').then(r => !!r?.changed)
 const selectAll = () => runCommand('selectAll')
 const escape = () => runCommand('escape')
+const setInputMode = (mode) => runCommand('setInputMode', mode)
+const insertNextLineNumber = () => runCommand('insertNextLineNumber')
 
 const mutate = (action, arg = null) => {
   if (!isTauri()) return Promise.resolve({ applied: false, message: '', snapshot: null })
@@ -303,7 +373,15 @@ const resetFind = () => {
 }
 
 watch(
-  () => [props.cadratHeight, props.showKerningMarks, props.showTabs, props.wrapLines],
+  () => [
+    props.cadratHeight,
+    props.showKerningMarks,
+    props.showTabs,
+    props.showLineBreaks,
+    props.showZoneLimits,
+    props.showPageLimits,
+    props.wrapLines,
+  ],
   () => {
     renderNow()
   },
@@ -336,6 +414,7 @@ onMounted(() => {
 })
 
 onUnmounted(() => {
+  stopDragSelection()
   resizeObserver?.disconnect()
   resizeObserver = null
 })
@@ -362,6 +441,8 @@ defineExpose({
   deleteSelection,
   selectAll,
   escape,
+  setInputMode,
+  insertNextLineNumber,
   mutate,
   getSelectedMdc,
   getTargetGroupMdc,

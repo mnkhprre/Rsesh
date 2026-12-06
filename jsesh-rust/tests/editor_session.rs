@@ -4,9 +4,10 @@ use std::sync::Arc;
 
 use jsesh_rust::editor::{
     apply_reverse_sign, apply_rotation_angle, apply_shading_mask, apply_sign_size, caret_area,
-    explode_target_group, find_in_document, item_areas_for_text, number_sign_ids, position_at,
-    selected_mdc, stack_target_group, strip_sign_ids, Area, ArrowDirection, ArrowKeyPolicy,
-    ArrowOrientation, EditorChange, EditorOptions, EditorSession, KeyInput, TextFlow,
+    center_target_group, explode_target_group, find_in_document, item_areas_for_text,
+    legacy_ligature, number_sign_ids, position_at, selected_mdc, stack_target_group,
+    strip_sign_ids, toggle_sign_modifier, Area, ArrowDirection, ArrowKeyPolicy, ArrowOrientation,
+    EditorChange, EditorOptions, EditorSession, InputMode, KeyInput, TextFlow,
 };
 use jsesh_rust::glyphs::FileGlyphProvider;
 use jsesh_rust::mdcreader::parse_mdc_structural;
@@ -482,4 +483,74 @@ fn document_mutations_handle_unwrapped_signs_scaling_ids_and_find() {
     let (found, _msg) = find_in_document(&mut grp, "t", None, false);
     assert!(found.found);
     assert_eq!(found.item_index, Some(1));
+}
+
+#[test]
+fn input_modes_handle_alphabetic_runs_line_numbers_and_backspace() {
+    let mut s = EditorSession::new();
+
+    // Latin mode types into +l...+s and Backspace removes char-by-char
+    s.set_input_mode(InputMode::Latin);
+    type_keys(&mut s, "abc");
+    assert_eq!(s.state().mdc, "+labc+s");
+    s.handle_key(&key("Backspace"));
+    assert_eq!(s.state().mdc, "+lab+s");
+
+    // Uppercase transliteration prefixes '^' for one letter and reverts to Transliteration
+    s.set_input_mode(InputMode::UppercaseTransliteration);
+    assert_eq!(s.state().input_mode, InputMode::UppercaseTransliteration);
+    type_keys(&mut s, "h");
+    assert_eq!(s.state().input_mode, InputMode::Transliteration);
+    type_keys(&mut s, "tp");
+    assert!(s.state().mdc.contains("+t^htp+s"));
+
+    // Line number mode & next line number helper
+    let mut lines = EditorSession::new();
+    lines.set_input_mode(InputMode::LineNumber);
+    type_keys(&mut lines, "12");
+    assert_eq!(lines.state().mdc, "|12-");
+    lines.handle_key(&key("Backspace"));
+    assert_eq!(lines.state().mdc, "|1-");
+    lines.insert_next_line_number();
+    assert!(lines.state().mdc.contains("|2-"));
+}
+
+#[test]
+fn sign_flags_center_group_and_legacy_ligature_mutations_work() {
+    let mut s = EditorSession::new();
+    s.set_mdc("A1", false);
+    assert!(toggle_sign_modifier(&mut s, "red", "Red sign flag").applied);
+    assert!(s.state().mdc.contains("\\red"));
+    assert!(toggle_sign_modifier(&mut s, "red", "Red sign flag").applied);
+    assert!(!s.state().mdc.contains("\\red"));
+
+    assert!(toggle_sign_modifier(&mut s, "l", "Wide sign flag").applied);
+    assert!(s.state().mdc.contains("\\l"));
+    assert!(toggle_sign_modifier(&mut s, "i", "Ignored sign flag").applied);
+    assert!(s.state().mdc.contains("\\i"));
+
+    // Center vertically wraps and unwraps .:inner:.
+    let mut centered = EditorSession::new();
+    centered.set_mdc("A1", false);
+    assert!(center_target_group(&mut centered).applied);
+    assert_eq!(centered.state().mdc, ".:A1:.");
+    assert!(center_target_group(&mut centered).applied);
+    assert_eq!(centered.state().mdc, "A1");
+
+    // Legacy ligatures (^^^ and &&&)
+    let mut lig = EditorSession::new();
+    lig.set_mdc("A1-G17", false);
+    lig.handle_key(&key("Home"));
+    lig.handle_key(&shift_key("ArrowRight"));
+    lig.handle_key(&shift_key("ArrowRight"));
+    assert!(legacy_ligature(&mut lig, true).applied);
+    assert_eq!(lig.state().mdc, "A1^^^G17");
+
+    let mut lig2 = EditorSession::new();
+    lig2.set_mdc("A1-G17", false);
+    lig2.handle_key(&key("Home"));
+    lig2.handle_key(&shift_key("ArrowRight"));
+    lig2.handle_key(&shift_key("ArrowRight"));
+    assert!(legacy_ligature(&mut lig2, false).applied);
+    assert_eq!(lig2.state().mdc, "A1&&&G17");
 }

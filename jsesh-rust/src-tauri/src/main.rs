@@ -21,6 +21,30 @@ struct GlossaryState {
 
 struct SignDatabaseState(Arc<dyn SignDatabase>);
 
+struct StartupFileState(Mutex<Option<String>>);
+
+fn parse_startup_file_arg<I: Iterator<Item = String>>(args: I) -> Option<String> {
+    for raw in args {
+        let trimmed = raw.trim();
+        if trimmed.is_empty() || trimmed.starts_with('-') {
+            continue;
+        }
+        let path = Path::new(trimmed);
+        let is_doc_ext = path
+            .extension()
+            .and_then(|e| e.to_str())
+            .map(|e| matches!(e.to_ascii_lowercase().as_str(), "gly" | "hie" | "mdc" | "txt"))
+            .unwrap_or(false);
+        if path.is_file() || is_doc_ext {
+            let resolved = std::fs::canonicalize(path)
+                .map(|p| p.to_string_lossy().to_string())
+                .unwrap_or_else(|_| trimmed.to_string());
+            return Some(resolved);
+        }
+    }
+    None
+}
+
 #[derive(Default)]
 struct GlyphProviderCache {
     providers: HashMap<(PathBuf, Option<PathBuf>), Arc<jsesh_rust::FileGlyphProvider>>,
@@ -639,12 +663,29 @@ fn render_to_svg(
     generate_svg_from_model_with_provider(&text, &*provider)
 }
 
+fn resolve_user_glyph_dir(
+    user_dir: Option<String>,
+    editor_mgr: &EditorManagerState,
+    window_label: &str,
+) -> Option<PathBuf> {
+    if let Some(dir) = normalize_optional_dir(user_dir) {
+        return Some(dir);
+    }
+    editor_mgr
+        .0
+        .lock()
+        .ok()
+        .and_then(|guard| guard.get(window_label).and_then(|w| w.user_glyph_dir.clone()))
+}
+
 /// Render an MdC document string directly to SVG using the cached Rust glyph provider.
 #[tauri::command]
 #[allow(clippy::too_many_arguments)]
 fn render_mdc_to_svg(
     app: tauri::AppHandle,
+    window: tauri::Window,
     state: tauri::State<GlyphProviderState>,
+    editor_mgr: tauri::State<EditorManagerState>,
     mdc: String,
     scale: Option<f64>,
     cadrat_height: Option<f64>,
@@ -654,7 +695,7 @@ fn render_mdc_to_svg(
 ) -> Result<String, String> {
     let data_path = normalize_optional_dir(data_dir)
         .unwrap_or_else(|| default_glyph_data_dir(Some(&app)));
-    let user_path = normalize_optional_dir(user_dir);
+    let user_path = resolve_user_glyph_dir(user_dir, &editor_mgr, window.label());
     let provider = {
         let mut guard = state
             .0
@@ -695,10 +736,9 @@ fn export_to_unicode(
         .map_err(|e| format!("{e:?}"))
 }
 
-/// Render an MdC document string to a Base64-encoded RGBA PNG.
-#[tauri::command]
-fn export_to_png_base64(
-    mdc: String,
+fn export_to_png_base64_helper(
+    glyphs: &dyn GlyphProvider,
+    mdc: &str,
     scale: Option<f64>,
     cadrat_height: Option<f64>,
     background: Option<String>,
@@ -713,20 +753,49 @@ fn export_to_png_base64(
         },
         ..jsesh_rust::PngExportOptions::default()
     };
-    jsesh_rust::export_to_png_base64(&mdc, &options)
+    jsesh_rust::export_to_png_base64_with_glyphs(mdc, &options, Some(glyphs))
 }
 
-/// Export an MdC document string to a file (`svg`, `png`, `pdf`, `rtf`, or `txt`).
+/// Render an MdC document string to a Base64-encoded RGBA PNG using the cached glyph provider.
 #[tauri::command]
 #[allow(clippy::too_many_arguments)]
-fn export_document_file(
+fn export_to_png_base64(
+    app: tauri::AppHandle,
+    window: tauri::Window,
+    state: tauri::State<GlyphProviderState>,
+    editor_mgr: tauri::State<EditorManagerState>,
     mdc: String,
-    path: String,
+    scale: Option<f64>,
+    cadrat_height: Option<f64>,
+    background: Option<String>,
+    data_dir: Option<String>,
+    user_dir: Option<String>,
+) -> Result<String, String> {
+    let data_path = normalize_optional_dir(data_dir)
+        .unwrap_or_else(|| default_glyph_data_dir(Some(&app)));
+    let user_path = resolve_user_glyph_dir(user_dir, &editor_mgr, window.label());
+    let provider = {
+        let mut guard = state
+            .0
+            .lock()
+            .map_err(|e| format!("Glyph provider lock error: {e}"))?;
+        guard.get_or_load(data_path, user_path)?
+    };
+    export_to_png_base64_helper(&*provider, &mdc, scale, cadrat_height, background)
+}
+
+#[allow(clippy::too_many_arguments)]
+fn export_document_file_helper(
+    glyphs: &dyn GlyphProvider,
+    mdc: &str,
+    path: &Path,
     format: Option<String>,
     scale: Option<f64>,
     cadrat_height: Option<f64>,
     paginated: Option<bool>,
     rtf_mode: Option<String>,
+    background: Option<bool>,
+    transparent: Option<bool>,
 ) -> Result<(), String> {
     let fmt = match format.as_deref().map(str::trim).filter(|s| !s.is_empty()) {
         Some(f) => Some(f.parse::<jsesh_rust::ExportFormat>()?),
@@ -747,6 +816,13 @@ fn export_document_file(
     if let Some(p) = paginated {
         options.pdf.paginated = p;
     }
+    if let Some(value) = background {
+        options.svg.background = value;
+        options.pdf.background = value;
+    }
+    if let Some(value) = transparent {
+        options.png.background = if value { None } else { Some("#ffffff".to_string()) };
+    }
     if let Some(mode) = rtf_mode.as_deref() {
         options.rtf.mode = match mode.trim().to_ascii_lowercase().as_str() {
             "grouped" | "grouped_cadrats" => jsesh_rust::RtfExportMode::GroupedCadrats,
@@ -754,7 +830,51 @@ fn export_document_file(
             _ => jsesh_rust::RtfExportMode::OneLargePicture,
         };
     }
-    jsesh_rust::export_to_file(&mdc, Path::new(&path), fmt, &options)
+    jsesh_rust::export_to_file_with_glyphs(mdc, path, fmt, &options, Some(glyphs))
+}
+
+/// Export an MdC document string to a file (`svg`, `png`, `pdf`, `rtf`, `html`, or `txt`).
+#[tauri::command]
+#[allow(clippy::too_many_arguments)]
+fn export_document_file(
+    app: tauri::AppHandle,
+    window: tauri::Window,
+    state: tauri::State<GlyphProviderState>,
+    editor_mgr: tauri::State<EditorManagerState>,
+    mdc: String,
+    path: String,
+    format: Option<String>,
+    scale: Option<f64>,
+    cadrat_height: Option<f64>,
+    paginated: Option<bool>,
+    rtf_mode: Option<String>,
+    background: Option<bool>,
+    transparent: Option<bool>,
+    data_dir: Option<String>,
+    user_dir: Option<String>,
+) -> Result<(), String> {
+    let data_path = normalize_optional_dir(data_dir)
+        .unwrap_or_else(|| default_glyph_data_dir(Some(&app)));
+    let user_path = resolve_user_glyph_dir(user_dir, &editor_mgr, window.label());
+    let provider = {
+        let mut guard = state
+            .0
+            .lock()
+            .map_err(|e| format!("Glyph provider lock error: {e}"))?;
+        guard.get_or_load(data_path, user_path)?
+    };
+    export_document_file_helper(
+        &*provider,
+        &mdc,
+        Path::new(&path),
+        format,
+        scale,
+        cadrat_height,
+        paginated,
+        rtf_mode,
+        background,
+        transparent,
+    )
 }
 
 // ============================================================
@@ -1323,6 +1443,9 @@ struct EditorWindowState {
     cadrat_height: f64,
     show_kerning_marks: bool,
     show_tabs: bool,
+    show_line_breaks: bool,
+    show_zone_limits: bool,
+    show_page_limits: bool,
     wrap_lines: bool,
     client_width: f64,
     user_glyph_dir: Option<PathBuf>,
@@ -1440,6 +1563,9 @@ fn ensure_editor_window<'a>(
             cadrat_height: 45.0,
             show_kerning_marks: false,
             show_tabs: false,
+            show_line_breaks: false,
+            show_zone_limits: false,
+            show_page_limits: false,
             wrap_lines: true,
             client_width: 0.0,
             user_glyph_dir: None,
@@ -1512,6 +1638,9 @@ fn build_editor_snapshot(
                 id_prefix: Some(format!("jsesh-editor-{}", win_state.window_id)),
                 show_kerning_marks: win_state.show_kerning_marks,
                 show_tabs: win_state.show_tabs,
+                show_line_breaks: win_state.show_line_breaks,
+                show_zone_limits: win_state.show_zone_limits,
+                show_page_limits: win_state.show_page_limits,
                 ..jsesh_rust::RenderOptions::default()
             },
         );
@@ -1710,6 +1839,9 @@ fn editor_render(
     cadrat_height: Option<f64>,
     show_kerning_marks: Option<bool>,
     show_tabs: Option<bool>,
+    show_line_breaks: Option<bool>,
+    show_zone_limits: Option<bool>,
+    show_page_limits: Option<bool>,
     wrap_lines: Option<bool>,
     client_width: Option<f64>,
 ) -> Result<EditorSnapshot, String> {
@@ -1737,6 +1869,15 @@ fn editor_render(
     }
     if let Some(v) = show_tabs {
         win_state.show_tabs = v;
+    }
+    if let Some(v) = show_line_breaks {
+        win_state.show_line_breaks = v;
+    }
+    if let Some(v) = show_zone_limits {
+        win_state.show_zone_limits = v;
+    }
+    if let Some(v) = show_page_limits {
+        win_state.show_page_limits = v;
     }
     if let Some(v) = wrap_lines {
         win_state.wrap_lines = v;
@@ -1909,6 +2050,13 @@ fn editor_command(
         }
         "selectAll" => win_state.session.select_all().layout,
         "escape" => win_state.session.escape().layout,
+        "setInputMode" => {
+            let mode_str = arg.as_deref().unwrap_or("HIEROGLYPHS");
+            let mode = jsesh_rust::editor::InputMode::from_str_lossy(mode_str)
+                .ok_or_else(|| format!("Unknown input mode: {mode_str}"))?;
+            win_state.session.set_input_mode(mode).layout
+        }
+        "insertNextLineNumber" => win_state.session.insert_next_line_number().layout,
         other => return Err(format!("Unknown editor command: {other}")),
     };
     let snapshot = build_editor_snapshot(win_state, layout, &glyphs_state.0, data_dir)?;
@@ -2002,6 +2150,28 @@ fn editor_mutate(
         }
         "numberSignIds" => jsesh_rust::editor::number_sign_ids(s),
         "stripSignIds" => jsesh_rust::editor::strip_sign_ids(s),
+        "toggleSignFlag" => {
+            let flag = arg.as_ref().and_then(|v| v.as_str()).unwrap_or("");
+            let label = match flag.trim() {
+                "red" => "Red sign flag",
+                "l" => "Wide sign flag",
+                "i" => "Ignored sign flag",
+                _ => "Sign flag",
+            };
+            jsesh_rust::editor::toggle_sign_modifier(s, flag, label)
+        }
+        "centerTargetGroup" => jsesh_rust::editor::center_target_group(s),
+        "legacyLigature" => {
+            let group_before = match arg.as_ref() {
+                Some(v) if v.is_boolean() => v.as_bool().unwrap_or(true),
+                Some(v) => !matches!(
+                    v.as_str().unwrap_or("before").trim().to_ascii_lowercase().as_str(),
+                    "after" | "&&&" | "false"
+                ),
+                None => true,
+            };
+            jsesh_rust::editor::legacy_ligature(s, group_before)
+        }
         other => return Err(format!("Unknown editor mutation: {other}")),
     };
     let snapshot = build_editor_snapshot(win_state, outcome.applied, &glyphs_state.0, data_dir)?;
@@ -2098,19 +2268,33 @@ fn editor_reset_find(
     Ok(())
 }
 
+#[tauri::command]
+fn get_startup_file_command(state: tauri::State<StartupFileState>) -> Option<String> {
+    state.0.lock().ok().and_then(|mut guard| guard.take())
+}
+
+#[tauri::command]
+fn sync_recent_files_command(app: tauri::AppHandle, paths: Vec<String>) -> Result<(), String> {
+    menu::sync_recent_files_menu(&app, paths)
+}
+
+#[tauri::command]
+fn exit_application_command(app: tauri::AppHandle) {
+    app.exit(0);
+}
+
 fn main() {
     let sign_db = shared_sign_database().expect("failed to initialize sign database");
+    let startup_file = parse_startup_file_arg(std::env::args().skip(1));
     tauri::Builder::default()
         .plugin(tauri_plugin_dialog::init())
         .plugin(tauri_plugin_fs::init())
         .plugin(tauri_plugin_persisted_scope::init())
+        .manage(menu::AppMenuState::default())
+        .manage(StartupFileState(Mutex::new(startup_file)))
         .menu(menu::build_app_menu)
         .on_menu_event(|app, event| {
             let id = event.id().as_ref();
-            if id == "file.exit" {
-                app.exit(0);
-                return;
-            }
             if id == "window.new" {
                 let _ = open_new_document_window(app);
                 return;
@@ -2121,6 +2305,18 @@ fn main() {
                 .find(|w| w.is_focused().unwrap_or(false))
                 .or_else(|| windows.get("main"))
                 .or_else(|| windows.values().next());
+            if id == "file.exit" && target.is_none() {
+                app.exit(0);
+                return;
+            }
+            if let Some(recent_path) = menu::resolve_recent_file_path(app, id) {
+                if let Some(win) = target {
+                    let _ = win.emit("open-recent-file", recent_path);
+                } else {
+                    let _ = app.emit("open-recent-file", recent_path);
+                }
+                return;
+            }
             if let Some(win) = target {
                 let _ = win.emit("menu-command", id);
             } else {
@@ -2218,7 +2414,10 @@ fn main() {
             editor_get_selected_mdc,
             editor_get_target_group_mdc,
             editor_find_in_document,
-            editor_reset_find
+            editor_reset_find,
+            get_startup_file_command,
+            sync_recent_files_command,
+            exit_application_command
         ])
         .run(tauri::generate_context!())
         .expect("error while running tauri application")
@@ -2365,7 +2564,8 @@ mod tests {
         assert!(unicode.contains('\u{13000}'));
         assert!(unicode.contains('\u{13430}'));
 
-        let png_b64 = export_to_png_base64("A1-G17".into(), Some(1.0), None, None).expect("png");
+        let png_b64 = export_to_png_base64_helper(&*provider, "A1-G17", Some(1.0), None, None)
+            .expect("png");
         assert!(png_b64.starts_with("iVBORw0KGgo"));
     }
 
@@ -2489,5 +2689,106 @@ mod tests {
         );
         assert_eq!(with_header.body, "A1-G17");
         assert_eq!(with_header.properties.len(), 2);
+    }
+
+    #[test]
+    fn startup_arg_parser_extracts_existing_supported_file() {
+        let temp_dir = std::env::temp_dir().join(format!("jsesh-startup-arg-{}", std::process::id()));
+        std::fs::create_dir_all(&temp_dir).expect("mkdir");
+        let gly_path = temp_dir.join("opening.gly");
+        std::fs::write(&gly_path, "A1-G17\n").expect("write");
+
+        let found = parse_startup_file_arg([
+            "--verbose".to_string(),
+            gly_path.to_string_lossy().to_string(),
+        ]);
+        assert!(found.is_some());
+        assert!(found.unwrap().ends_with("opening.gly"));
+
+        let missing = parse_startup_file_arg([
+            "--flag".to_string(),
+            temp_dir.join("nonexistent.gly").to_string_lossy().to_string(),
+        ]);
+        assert!(missing.is_none());
+
+        let _ = std::fs::remove_file(&gly_path);
+        let _ = std::fs::remove_dir(&temp_dir);
+    }
+
+    #[test]
+    fn export_helpers_support_html_and_user_glyph_dir_override() {
+        let temp_dir = std::env::temp_dir().join(format!("jsesh-user-glyphs-{}", std::process::id()));
+        let user_glyphs = temp_dir.join("glyphs");
+        std::fs::create_dir_all(&user_glyphs).expect("mkdir");
+        let custom_a1 = serde_json::json!({
+            "d": "M 1 1 L 19 1 L 10 19 Z",
+            "evenOdd": false
+        });
+        std::fs::write(
+            user_glyphs.join("_a1.json"),
+            serde_json::to_string(&custom_a1).unwrap(),
+        )
+        .expect("write custom glyph");
+
+        let cache = Mutex::new(GlyphProviderCache::default());
+        let data_dir = default_glyph_data_dir(None);
+        let provider = {
+            let mut guard = cache.lock().unwrap();
+            guard
+                .get_or_load(data_dir, Some(temp_dir.clone()))
+                .expect("load provider with user dir")
+        };
+
+        let html_out = temp_dir.join("sample.html");
+        export_document_file_helper(
+            &*provider,
+            "A1",
+            &html_out,
+            Some("html".to_string()),
+            None,
+            None,
+            None,
+            None,
+            Some(true),
+            None,
+        )
+        .expect("export html");
+        let html = std::fs::read_to_string(&html_out).expect("read html");
+        assert!(html.contains("<!DOCTYPE html>"));
+        assert!(html.contains("M 1 1 L 19 1 L 10 19 Z"));
+
+        let b64 = export_to_png_base64_helper(&*provider, "A1", Some(1.0), None, None)
+            .expect("png with custom glyph");
+        assert!(b64.starts_with("iVBORw0KGgo"));
+
+        let _ = std::fs::remove_dir_all(&temp_dir);
+    }
+
+    #[test]
+    fn editor_snapshot_draws_show_marks_and_applies_new_mutations() {
+        let sign_db = shared_sign_database().expect("sign database");
+        let cache = Mutex::new(GlyphProviderCache::default());
+        let data_dir = default_glyph_data_dir(None);
+        let mut windows = HashMap::new();
+        let win = ensure_editor_window(&mut windows, "main", sign_db, None);
+
+        assert!(win.session.set_mdc("A1-%zone[layout=lines](G17)-!-N35-!!-X1", false));
+        let plain = build_editor_snapshot(win, true, &cache, data_dir.clone()).expect("plain");
+        win.show_line_breaks = true;
+        win.show_zone_limits = true;
+        win.show_page_limits = true;
+        let with_marks = build_editor_snapshot(win, true, &cache, data_dir).expect("marks");
+        assert!(!plain.svg.as_deref().unwrap_or("").contains("#007700"));
+        assert!(with_marks.svg.as_deref().unwrap_or("").contains("#007700"));
+
+        win.session.set_input_mode(jsesh_rust::editor::InputMode::LineNumber);
+        win.session.insert_next_line_number();
+        assert!(win.session.state().mdc.contains("|1-"));
+
+        assert!(win.session.set_mdc("A1", false));
+        assert!(jsesh_rust::editor::toggle_sign_modifier(&mut win.session, "red", "Red sign flag").applied);
+        assert!(win.session.state().mdc.contains("\\red"));
+        assert!(jsesh_rust::editor::center_target_group(&mut win.session).applied);
+        assert!(win.session.state().mdc.starts_with(".:"));
     }
 }

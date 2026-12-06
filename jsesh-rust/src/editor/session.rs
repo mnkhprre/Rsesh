@@ -8,11 +8,57 @@ use crate::editor::arrows::{ArrowContext, ArrowKeyPolicy};
 use crate::editor::tabs::{edit_tab_line, move_tab_in_line, set_tab_alignment_in_line};
 use crate::mdcreader::parse_mdc_structural;
 use crate::model::{
-    DynamicTab, HieroglyphicText, LineAlignment, TextDirection, TextOrientation, TopItem,
+    AlphabeticText, DynamicTab, HieroglyphicText, LineAlignment, Superscript, TextDirection,
+    TextOrientation, TopItem, TopItemState,
 };
 use crate::writer::{to_mdc, to_mdc_top_item};
 
 const MAX_UNDO: usize = 200;
+
+/// Keyboard input mode matching JSesh's editor workflow modes.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Serialize, Deserialize)]
+#[serde(rename_all = "SCREAMING_SNAKE_CASE")]
+pub enum InputMode {
+    #[default]
+    Hieroglyphs,
+    Latin,
+    Italic,
+    Bold,
+    Transliteration,
+    UppercaseTransliteration,
+    LineNumber,
+}
+
+impl InputMode {
+    pub fn script_code(self) -> Option<&'static str> {
+        match self {
+            Self::Latin => Some("l"),
+            Self::Italic => Some("i"),
+            Self::Bold => Some("b"),
+            Self::Transliteration | Self::UppercaseTransliteration => Some("t"),
+            Self::Hieroglyphs | Self::LineNumber => None,
+        }
+    }
+
+    pub fn from_str_lossy(value: &str) -> Option<Self> {
+        let normalized = value
+            .trim()
+            .to_ascii_uppercase()
+            .replace('-', "_");
+        match normalized.as_str() {
+            "HIEROGLYPHS" | "HIEROGLYPH" | "MDC" => Some(Self::Hieroglyphs),
+            "LATIN" => Some(Self::Latin),
+            "ITALIC" => Some(Self::Italic),
+            "BOLD" => Some(Self::Bold),
+            "TRANSLITERATION" => Some(Self::Transliteration),
+            "UPPERCASE_TRANSLITERATION" | "UPPERCASETRANSLITERATION" => {
+                Some(Self::UppercaseTransliteration)
+            }
+            "LINE_NUMBER" | "LINENUMBER" => Some(Self::LineNumber),
+            _ => None,
+        }
+    }
+}
 
 /// What the session needs to know about a key press.
 #[derive(Debug, Clone, Default, Serialize, Deserialize)]
@@ -44,6 +90,7 @@ pub struct EditorState {
     pub error: Option<String>,
     pub can_undo: bool,
     pub can_redo: bool,
+    pub input_mode: InputMode,
 }
 
 /// Style options relevant to editing (`text_direction`, `text_orientation`).
@@ -86,6 +133,7 @@ pub struct EditorSession {
     separator: String,
     error: Option<String>,
     options: EditorOptions,
+    input_mode: InputMode,
     pub arrow_policy: ArrowKeyPolicy,
     undo_stack: Vec<Snapshot>,
     redo_stack: Vec<Snapshot>,
@@ -109,6 +157,7 @@ impl EditorSession {
             separator: " ".to_string(),
             error: None,
             options: EditorOptions::default(),
+            input_mode: InputMode::Hieroglyphs,
             arrow_policy: ArrowKeyPolicy::default(),
             undo_stack: Vec::new(),
             redo_stack: Vec::new(),
@@ -135,6 +184,7 @@ impl EditorSession {
             error: self.error.clone(),
             can_undo: !self.undo_stack.is_empty(),
             can_redo: !self.redo_stack.is_empty(),
+            input_mode: self.input_mode,
         }
     }
 
@@ -204,6 +254,42 @@ impl EditorSession {
 
     pub fn set_error(&mut self, error: Option<String>) {
         self.error = error;
+    }
+
+    pub fn input_mode(&self) -> InputMode {
+        self.input_mode
+    }
+
+    pub fn set_input_mode(&mut self, mode: InputMode) -> EditorChange {
+        let mut layout = false;
+        if mode != InputMode::Hieroglyphs && !self.code.is_empty() {
+            layout = self.accept_separator(" ").layout;
+        }
+        self.input_mode = mode;
+        self.retry = None;
+        EditorChange { layout }
+    }
+
+    pub fn insert_next_line_number(&mut self) -> EditorChange {
+        let limit = self.caret.min(self.text.top_items.len());
+        let last_num = self.text.top_items[..limit]
+            .iter()
+            .rev()
+            .find_map(|item| match item {
+                TopItem::Superscript(s) => {
+                    let digits: String = s
+                        .text
+                        .trim()
+                        .chars()
+                        .take_while(|c| c.is_ascii_digit())
+                        .collect();
+                    digits.parse::<u64>().ok()
+                }
+                _ => None,
+            })
+            .unwrap_or(0);
+        let next_num = last_num.saturating_add(1);
+        self.insert_mdc(&format!("|{next_num}-"))
     }
 
     // ---- Commands
@@ -441,8 +527,40 @@ impl EditorSession {
             self.save_for_undo();
             self.replace_selection(&[]);
         } else if self.caret > 0 {
+            let idx = self.caret - 1;
+            let is_single_char_alpha = matches!(
+                self.text.top_items.get(idx),
+                Some(TopItem::AlphabeticText(a)) if a.script.as_deref() != Some("+") && !a.text.is_empty()
+            );
+            let is_single_char_sup = matches!(
+                self.text.top_items.get(idx),
+                Some(TopItem::Superscript(s)) if !s.text.is_empty()
+            );
             self.save_for_undo();
-            self.replace_range(self.caret - 1, self.caret, &[]);
+            if is_single_char_alpha {
+                let mut remove_item = false;
+                if let Some(TopItem::AlphabeticText(a)) = self.text.top_items.get_mut(idx) {
+                    a.text.pop();
+                    if a.script.as_deref() == Some("t") && a.text.ends_with('^') {
+                        a.text.pop();
+                    }
+                    remove_item = a.text.is_empty();
+                }
+                if remove_item {
+                    self.replace_range(idx, self.caret, &[]);
+                }
+            } else if is_single_char_sup {
+                let mut remove_item = false;
+                if let Some(TopItem::Superscript(s)) = self.text.top_items.get_mut(idx) {
+                    s.text.pop();
+                    remove_item = s.text.is_empty();
+                }
+                if remove_item {
+                    self.replace_range(idx, self.caret, &[]);
+                }
+            } else {
+                self.replace_range(idx, self.caret, &[]);
+            }
         } else {
             return None;
         }
@@ -467,6 +585,80 @@ impl EditorSession {
         Some(EditorChange { layout: true })
     }
 
+    fn type_alphabetic_char(&mut self, character: &str) -> EditorChange {
+        let script = self.input_mode.script_code().unwrap_or("l").to_string();
+        let chunk = if self.input_mode == InputMode::UppercaseTransliteration {
+            format!("^{character}")
+        } else {
+            character.to_string()
+        };
+        self.save_for_undo();
+        if self.mark.is_some() {
+            let item = TopItem::AlphabeticText(AlphabeticText {
+                text: chunk,
+                script: Some(script),
+                state: TopItemState::default(),
+            });
+            self.replace_selection(&[item]);
+        } else if self.caret > 0 {
+            let appended = matches!(
+                self.text.top_items.get(self.caret - 1),
+                Some(TopItem::AlphabeticText(a)) if a.script.as_deref() == Some(script.as_str())
+            );
+            if appended {
+                if let Some(TopItem::AlphabeticText(a)) = self.text.top_items.get_mut(self.caret - 1) {
+                    a.text.push_str(&chunk);
+                }
+            } else {
+                let item = TopItem::AlphabeticText(AlphabeticText {
+                    text: chunk,
+                    script: Some(script),
+                    state: TopItemState::default(),
+                });
+                self.replace_range(self.caret, self.caret, &[item]);
+            }
+        } else {
+            let item = TopItem::AlphabeticText(AlphabeticText {
+                text: chunk,
+                script: Some(script),
+                state: TopItemState::default(),
+            });
+            self.replace_range(self.caret, self.caret, &[item]);
+        }
+        if self.input_mode == InputMode::UppercaseTransliteration {
+            self.input_mode = InputMode::Transliteration;
+        }
+        self.error = None;
+        self.retry = None;
+        EditorChange { layout: true }
+    }
+
+    fn type_line_number_char(&mut self, character: &str) -> EditorChange {
+        self.save_for_undo();
+        if self.mark.is_some() {
+            let item = TopItem::Superscript(Superscript {
+                text: character.to_string(),
+                state: TopItemState::default(),
+            });
+            self.replace_selection(&[item]);
+        } else if self.caret > 0
+            && matches!(self.text.top_items.get(self.caret - 1), Some(TopItem::Superscript(_)))
+        {
+            if let Some(TopItem::Superscript(s)) = self.text.top_items.get_mut(self.caret - 1) {
+                s.text.push_str(character);
+            }
+        } else {
+            let item = TopItem::Superscript(Superscript {
+                text: character.to_string(),
+                state: TopItemState::default(),
+            });
+            self.replace_range(self.caret, self.caret, &[item]);
+        }
+        self.error = None;
+        self.retry = None;
+        EditorChange { layout: true }
+    }
+
     /// Handles a key press. Returns `(handled, change)`.
     pub fn handle_key(&mut self, e: &KeyInput) -> (bool, Option<EditorChange>) {
         let key = e.key.as_str();
@@ -488,6 +680,24 @@ impl EditorSession {
         }
         if let Some(change) = self.move_key(key, e.shift_key) {
             return (true, Some(change));
+        }
+        if self.input_mode != InputMode::Hieroglyphs {
+            match key {
+                "Backspace" => return (true, self.backspace()),
+                "Delete" => return (true, self.delete()),
+                "Escape" => return (true, Some(self.escape())),
+                "Enter" => return (true, Some(self.insert_mdc("!"))),
+                _ => {}
+            }
+            if key.chars().count() == 1 && !e.alt_key {
+                let change = if self.input_mode == InputMode::LineNumber {
+                    self.type_line_number_char(key)
+                } else {
+                    self.type_alphabetic_char(key)
+                };
+                return (true, Some(change));
+            }
+            return (false, None);
         }
         match key {
             "Backspace" => return (true, self.backspace()),

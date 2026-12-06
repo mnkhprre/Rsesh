@@ -1,9 +1,12 @@
 use jsesh_rust::export::{
-    export_mdc, export_to_file, export_to_pdf, export_to_png, export_to_png_base64, export_to_rtf,
-    export_to_svg, ExportFormat, ExportOptions, PdfExportOptions, PngExportOptions,
-    RtfExportMode, RtfExportOptions, SvgExportOptions,
+    export_mdc, export_mdc_with_glyphs, export_to_file, export_to_html_with_glyphs, export_to_pdf,
+    export_to_pdf_with_glyphs, export_to_png, export_to_png_base64, export_to_png_with_glyphs,
+    export_to_rtf, export_to_rtf_with_glyphs, export_to_svg, export_to_svg_with_glyphs,
+    ExportFormat, ExportOptions, PdfExportOptions, PngExportOptions, RtfExportMode,
+    RtfExportOptions, SvgExportOptions,
 };
-use jsesh_rust::model::TextDirection;
+use jsesh_rust::glyphs::{GlyphProvider, GlyphShape};
+use jsesh_rust::model::{ModelResult, TextDirection};
 use jsesh_rust::render::style::{JSeshStyle, ShadingMode};
 use jsesh_rust::unicode::{controls, MdCToUnicodeConverter, MdCToUnicodeOptions};
 
@@ -150,6 +153,7 @@ fn export_to_file_writes_all_formats_and_cleans_up() {
 
     for fmt in [
         ExportFormat::Svg,
+        ExportFormat::Html,
         ExportFormat::Png,
         ExportFormat::Pdf,
         ExportFormat::Rtf,
@@ -163,4 +167,61 @@ fn export_to_file_writes_all_formats_and_cleans_up() {
         let _ = std::fs::remove_file(&p);
     }
     let _ = std::fs::remove_dir(&tmp);
+}
+
+struct CustomTriangleGlyphProvider;
+
+impl GlyphProvider for CustomTriangleGlyphProvider {
+    fn canonical_code(&self, code: &str) -> String {
+        code.to_string()
+    }
+
+    fn shape(&self, _code: &str) -> ModelResult<GlyphShape> {
+        Ok(GlyphShape {
+            d: "M 0 0 L 14 0 L 7 14 Z".to_string(),
+            even_odd: false,
+        })
+    }
+
+    fn codes(&self) -> Vec<String> {
+        vec!["A1".to_string()]
+    }
+
+    fn size(&self, _code: &str) -> Option<(f32, f32)> {
+        Some((14.0, 14.0))
+    }
+}
+
+#[test]
+fn export_variants_honor_custom_glyph_provider_and_html_format() {
+    let provider = CustomTriangleGlyphProvider;
+    let svg = export_to_svg_with_glyphs("A1", &SvgExportOptions::default(), Some(&provider))
+        .expect("svg with glyphs");
+    assert!(svg.contains("M 0 0 L 14 0 L 7 14 Z"));
+
+    let html = export_to_html_with_glyphs("A1", &SvgExportOptions::default(), Some(&provider))
+        .expect("html with glyphs");
+    assert!(html.contains("<!DOCTYPE html>"));
+    assert!(html.contains("M 0 0 L 14 0 L 7 14 Z"));
+
+    let png = export_to_png_with_glyphs("A1", &PngExportOptions::default(), Some(&provider))
+        .expect("png with glyphs");
+    assert_eq!(&png[0..8], b"\x89PNG\r\n\x1a\n");
+
+    let pdf = export_to_pdf_with_glyphs("A1", &PdfExportOptions::default(), Some(&provider))
+        .expect("pdf with glyphs");
+    assert!(String::from_utf8_lossy(&pdf).starts_with("%PDF-1.4"));
+
+    let rtf = export_to_rtf_with_glyphs("A1", &RtfExportOptions::default(), Some(&provider))
+        .expect("rtf with glyphs");
+    assert!(rtf.contains("\\pict\\pngblip"));
+
+    let via_enum = export_mdc_with_glyphs(
+        "A1",
+        ExportFormat::Html,
+        &ExportOptions::default(),
+        Some(&provider),
+    )
+    .expect("html enum");
+    assert!(String::from_utf8_lossy(&via_enum).contains("<!DOCTYPE html>"));
 }

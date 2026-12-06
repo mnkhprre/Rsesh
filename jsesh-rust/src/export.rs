@@ -44,6 +44,7 @@ pub enum ExportFormat {
     Png,
     Pdf,
     Rtf,
+    Html,
     Unicode,
 }
 
@@ -54,6 +55,7 @@ impl ExportFormat {
             Self::Png => "png",
             Self::Pdf => "pdf",
             Self::Rtf => "rtf",
+            Self::Html => "html",
             Self::Unicode => "txt",
         }
     }
@@ -64,6 +66,7 @@ impl ExportFormat {
             Self::Png => "image/png",
             Self::Pdf => "application/pdf",
             Self::Rtf => "application/rtf",
+            Self::Html => "text/html; charset=utf-8",
             Self::Unicode => "text/plain; charset=utf-8",
         }
     }
@@ -74,6 +77,7 @@ impl ExportFormat {
             "png" => Some(Self::Png),
             "pdf" => Some(Self::Pdf),
             "rtf" => Some(Self::Rtf),
+            "html" | "htm" => Some(Self::Html),
             "txt" | "unicode" | "utf8" => Some(Self::Unicode),
             _ => None,
         }
@@ -97,6 +101,9 @@ pub struct SvgExportOptions {
     pub background: bool,
     pub show_kerning_marks: bool,
     pub show_tabs: bool,
+    pub show_line_breaks: bool,
+    pub show_zone_limits: bool,
+    pub show_page_limits: bool,
     pub mdc_metadata: Option<String>,
     pub annotate_signs: bool,
     pub style: Option<JSeshStyle>,
@@ -112,6 +119,9 @@ impl Default for SvgExportOptions {
             background: false,
             show_kerning_marks: false,
             show_tabs: false,
+            show_line_breaks: false,
+            show_zone_limits: false,
+            show_page_limits: false,
             mdc_metadata: None,
             annotate_signs: false,
             style: None,
@@ -205,7 +215,16 @@ pub struct ExportOptions {
 // ============================================================
 
 pub fn export_to_svg(mdc: &str, options: &SvgExportOptions) -> Result<String, String> {
+    export_to_svg_with_glyphs(mdc, options, None)
+}
+
+pub fn export_to_svg_with_glyphs(
+    mdc: &str,
+    options: &SvgExportOptions,
+    glyphs: Option<&dyn GlyphProvider>,
+) -> Result<String, String> {
     let mut render_opts = RenderOptions {
+        glyphs,
         style: options.style.clone(),
         scale: options.scale,
         cadrat_height: options.cadrat_height,
@@ -214,6 +233,9 @@ pub fn export_to_svg(mdc: &str, options: &SvgExportOptions) -> Result<String, St
         background: options.background,
         show_kerning_marks: options.show_kerning_marks,
         show_tabs: options.show_tabs,
+        show_line_breaks: options.show_line_breaks,
+        show_zone_limits: options.show_zone_limits,
+        show_page_limits: options.show_page_limits,
         mdc_metadata: options.mdc_metadata.clone(),
         sign_annotations: options
             .annotate_signs
@@ -230,7 +252,16 @@ pub fn export_model_to_svg(
     text: &HieroglyphicText,
     options: &SvgExportOptions,
 ) -> Result<String, String> {
+    export_model_to_svg_with_glyphs(text, options, None)
+}
+
+pub fn export_model_to_svg_with_glyphs(
+    text: &HieroglyphicText,
+    options: &SvgExportOptions,
+    glyphs: Option<&dyn GlyphProvider>,
+) -> Result<String, String> {
     let render_opts = RenderOptions {
+        glyphs,
         style: options.style.clone(),
         scale: options.scale,
         cadrat_height: options.cadrat_height,
@@ -239,6 +270,9 @@ pub fn export_model_to_svg(
         background: options.background,
         show_kerning_marks: options.show_kerning_marks,
         show_tabs: options.show_tabs,
+        show_line_breaks: options.show_line_breaks,
+        show_zone_limits: options.show_zone_limits,
+        show_page_limits: options.show_page_limits,
         mdc_metadata: options.mdc_metadata.clone(),
         sign_annotations: options
             .annotate_signs
@@ -249,9 +283,17 @@ pub fn export_model_to_svg(
 }
 
 pub fn export_to_png(mdc: &str, options: &PngExportOptions) -> Result<Vec<u8>, String> {
+    export_to_png_with_glyphs(mdc, options, None)
+}
+
+pub fn export_to_png_with_glyphs(
+    mdc: &str,
+    options: &PngExportOptions,
+    glyphs: Option<&dyn GlyphProvider>,
+) -> Result<Vec<u8>, String> {
     let (properties, _) = parse_jsesh_header(mdc);
     let text = parse_mdc_structural(mdc).map_err(|e| format!("{e:?}"))?;
-    with_laid_out_text(&text, &properties, options.style.as_ref(), |laid_out| {
+    with_laid_out_text_with_glyphs(&text, &properties, options.style.as_ref(), glyphs, |laid_out| {
         render_laid_out_to_png(laid_out, options)
     })
 }
@@ -260,23 +302,48 @@ pub fn export_model_to_png(
     text: &HieroglyphicText,
     options: &PngExportOptions,
 ) -> Result<Vec<u8>, String> {
-    with_laid_out_text(
+    export_model_to_png_with_glyphs(text, options, None)
+}
+
+pub fn export_model_to_png_with_glyphs(
+    text: &HieroglyphicText,
+    options: &PngExportOptions,
+    glyphs: Option<&dyn GlyphProvider>,
+) -> Result<Vec<u8>, String> {
+    with_laid_out_text_with_glyphs(
         text,
         &text.metadata.header_properties,
         options.style.as_ref(),
+        glyphs,
         |laid_out| render_laid_out_to_png(laid_out, options),
     )
 }
 
 pub fn export_to_png_base64(mdc: &str, options: &PngExportOptions) -> Result<String, String> {
-    let bytes = export_to_png(mdc, options)?;
+    export_to_png_base64_with_glyphs(mdc, options, None)
+}
+
+pub fn export_to_png_base64_with_glyphs(
+    mdc: &str,
+    options: &PngExportOptions,
+    glyphs: Option<&dyn GlyphProvider>,
+) -> Result<String, String> {
+    let bytes = export_to_png_with_glyphs(mdc, options, glyphs)?;
     Ok(base64::encode(&bytes))
 }
 
 pub fn export_to_pdf(mdc: &str, options: &PdfExportOptions) -> Result<Vec<u8>, String> {
+    export_to_pdf_with_glyphs(mdc, options, None)
+}
+
+pub fn export_to_pdf_with_glyphs(
+    mdc: &str,
+    options: &PdfExportOptions,
+    glyphs: Option<&dyn GlyphProvider>,
+) -> Result<Vec<u8>, String> {
     let (properties, _) = parse_jsesh_header(mdc);
     let text = parse_mdc_structural(mdc).map_err(|e| format!("{e:?}"))?;
-    with_laid_out_text(&text, &properties, options.style.as_ref(), |laid_out| {
+    with_laid_out_text_with_glyphs(&text, &properties, options.style.as_ref(), glyphs, |laid_out| {
         Ok(render_laid_out_to_pdf(laid_out, options))
     })
 }
@@ -285,24 +352,73 @@ pub fn export_model_to_pdf(
     text: &HieroglyphicText,
     options: &PdfExportOptions,
 ) -> Result<Vec<u8>, String> {
-    with_laid_out_text(
+    export_model_to_pdf_with_glyphs(text, options, None)
+}
+
+pub fn export_model_to_pdf_with_glyphs(
+    text: &HieroglyphicText,
+    options: &PdfExportOptions,
+    glyphs: Option<&dyn GlyphProvider>,
+) -> Result<Vec<u8>, String> {
+    with_laid_out_text_with_glyphs(
         text,
         &text.metadata.header_properties,
         options.style.as_ref(),
+        glyphs,
         |laid_out| Ok(render_laid_out_to_pdf(laid_out, options)),
     )
 }
 
 pub fn export_to_rtf(mdc: &str, options: &RtfExportOptions) -> Result<String, String> {
+    export_to_rtf_with_glyphs(mdc, options, None)
+}
+
+pub fn export_to_rtf_with_glyphs(
+    mdc: &str,
+    options: &RtfExportOptions,
+    glyphs: Option<&dyn GlyphProvider>,
+) -> Result<String, String> {
     let text = parse_mdc_structural(mdc).map_err(|e| format!("{e:?}"))?;
-    export_model_to_rtf(&text, options)
+    export_model_to_rtf_with_glyphs(&text, options, glyphs)
 }
 
 pub fn export_model_to_rtf(
     text: &HieroglyphicText,
     options: &RtfExportOptions,
 ) -> Result<String, String> {
-    render_model_to_rtf(text, options)
+    export_model_to_rtf_with_glyphs(text, options, None)
+}
+
+pub fn export_model_to_rtf_with_glyphs(
+    text: &HieroglyphicText,
+    options: &RtfExportOptions,
+    glyphs: Option<&dyn GlyphProvider>,
+) -> Result<String, String> {
+    render_model_to_rtf(text, options, glyphs)
+}
+
+pub fn export_to_html(mdc: &str, options: &SvgExportOptions) -> Result<String, String> {
+    export_to_html_with_glyphs(mdc, options, None)
+}
+
+pub fn export_to_html_with_glyphs(
+    mdc: &str,
+    options: &SvgExportOptions,
+    glyphs: Option<&dyn GlyphProvider>,
+) -> Result<String, String> {
+    let svg = export_to_svg_with_glyphs(mdc, options, glyphs)?;
+    let title = options
+        .title
+        .as_deref()
+        .filter(|s| !s.is_empty())
+        .unwrap_or("JSesh Export");
+    let escaped_title = title
+        .replace('&', "&amp;")
+        .replace('<', "&lt;")
+        .replace('>', "&gt;");
+    Ok(format!(
+        "<!DOCTYPE html>\n<html lang=\"en\">\n<head>\n<meta charset=\"utf-8\">\n<title>{escaped_title}</title>\n<style>body{{margin:24px;font-family:system-ui,sans-serif;background:#fff;color:#111;}}svg{{max-width:100%;height:auto;}}</style>\n</head>\n<body>\n{svg}\n</body>\n</html>\n"
+    ))
 }
 
 pub fn export_mdc(
@@ -310,11 +426,27 @@ pub fn export_mdc(
     format: ExportFormat,
     options: &ExportOptions,
 ) -> Result<Vec<u8>, String> {
+    export_mdc_with_glyphs(mdc, format, options, None)
+}
+
+pub fn export_mdc_with_glyphs(
+    mdc: &str,
+    format: ExportFormat,
+    options: &ExportOptions,
+    glyphs: Option<&dyn GlyphProvider>,
+) -> Result<Vec<u8>, String> {
     match format {
-        ExportFormat::Svg => export_to_svg(mdc, &options.svg).map(|s| s.into_bytes()),
-        ExportFormat::Png => export_to_png(mdc, &options.png),
-        ExportFormat::Pdf => export_to_pdf(mdc, &options.pdf),
-        ExportFormat::Rtf => export_to_rtf(mdc, &options.rtf).map(|s| s.into_bytes()),
+        ExportFormat::Svg => {
+            export_to_svg_with_glyphs(mdc, &options.svg, glyphs).map(|s| s.into_bytes())
+        }
+        ExportFormat::Png => export_to_png_with_glyphs(mdc, &options.png, glyphs),
+        ExportFormat::Pdf => export_to_pdf_with_glyphs(mdc, &options.pdf, glyphs),
+        ExportFormat::Rtf => {
+            export_to_rtf_with_glyphs(mdc, &options.rtf, glyphs).map(|s| s.into_bytes())
+        }
+        ExportFormat::Html => {
+            export_to_html_with_glyphs(mdc, &options.svg, glyphs).map(|s| s.into_bytes())
+        }
         ExportFormat::Unicode => MdCToUnicodeConverter::with_options(options.unicode)
             .convert_mdc_to_unicode(mdc)
             .map(|s| s.into_bytes())
@@ -327,6 +459,16 @@ pub fn export_to_file(
     path: &Path,
     format: Option<ExportFormat>,
     options: &ExportOptions,
+) -> Result<(), String> {
+    export_to_file_with_glyphs(mdc, path, format, options, None)
+}
+
+pub fn export_to_file_with_glyphs(
+    mdc: &str,
+    path: &Path,
+    format: Option<ExportFormat>,
+    options: &ExportOptions,
+    glyphs: Option<&dyn GlyphProvider>,
 ) -> Result<(), String> {
     let fmt = match format {
         Some(f) => f,
@@ -341,7 +483,7 @@ pub fn export_to_file(
                 )
             })?,
     };
-    let bytes = export_mdc(mdc, fmt, options)?;
+    let bytes = export_mdc_with_glyphs(mdc, fmt, options, glyphs)?;
     if let Some(parent) = path.parent() {
         if !parent.as_os_str().is_empty() {
             std::fs::create_dir_all(parent)
@@ -351,6 +493,7 @@ pub fn export_to_file(
     std::fs::write(path, bytes).map_err(|e| format!("Unable to write export file: {e}"))
 }
 
+#[allow(dead_code)]
 fn with_laid_out_text<F, R>(
     text: &HieroglyphicText,
     properties: &[(String, String)],
@@ -360,7 +503,20 @@ fn with_laid_out_text<F, R>(
 where
     F: FnOnce(&LaidOutText<'_>) -> Result<R, String>,
 {
-    let base_glyphs: &dyn GlyphProvider = default_glyph_provider();
+    with_laid_out_text_with_glyphs(text, properties, custom_style, None, f)
+}
+
+fn with_laid_out_text_with_glyphs<F, R>(
+    text: &HieroglyphicText,
+    properties: &[(String, String)],
+    custom_style: Option<&JSeshStyle>,
+    glyphs: Option<&dyn GlyphProvider>,
+    f: F,
+) -> Result<R, String>
+where
+    F: FnOnce(&LaidOutText<'_>) -> Result<R, String>,
+{
+    let base_glyphs: &dyn GlyphProvider = glyphs.unwrap_or_else(|| default_glyph_provider());
     let embedded = embedded_signs_from_map(properties);
     let embedded_opt = (!embedded.signs.is_empty()).then_some(&embedded);
     let overlay = EmbeddedGlyphOverlay::new(base_glyphs, embedded_opt);
@@ -2205,6 +2361,7 @@ fn pdf_escape_text(text: &str) -> String {
 fn render_model_to_rtf(
     text: &HieroglyphicText,
     options: &RtfExportOptions,
+    glyphs: Option<&dyn GlyphProvider>,
 ) -> Result<String, String> {
     let mut rtf = String::from(
         "{\\rtf1\\ansi\\ansicpg1252\\deff0\\nouicompat\
@@ -2221,7 +2378,7 @@ fn render_model_to_rtf(
                 padding: 2.0,
                 style: options.style.clone(),
             };
-            let png = export_model_to_png(text, &png_opts)?;
+            let png = export_model_to_png_with_glyphs(text, &png_opts, glyphs)?;
             append_rtf_png(&mut rtf, &png, options.png_scale);
         }
         RtfExportMode::GroupedCadrats | RtfExportMode::PicturePerCadrat => {
@@ -2235,6 +2392,7 @@ fn render_model_to_rtf(
                             &mut buffer,
                             &text.metadata.header_properties,
                             options,
+                            glyphs,
                         )?;
                         rtf.push_str("\\par\n");
                     }
@@ -2244,6 +2402,7 @@ fn render_model_to_rtf(
                             &mut buffer,
                             &text.metadata.header_properties,
                             options,
+                            glyphs,
                         )?;
                         rtf.push_str("\\page\n");
                     }
@@ -2253,6 +2412,7 @@ fn render_model_to_rtf(
                             &mut buffer,
                             &text.metadata.header_properties,
                             options,
+                            glyphs,
                         )?;
                         let script_code = alpha.script.as_deref().unwrap_or("l");
                         append_rtf_alphabetic(&mut rtf, script_code, &alpha.text);
@@ -2265,6 +2425,7 @@ fn render_model_to_rtf(
                                 &mut buffer,
                                 &text.metadata.header_properties,
                                 options,
+                                glyphs,
                             )?;
                         }
                     }
@@ -2275,6 +2436,7 @@ fn render_model_to_rtf(
                 &mut buffer,
                 &text.metadata.header_properties,
                 options,
+                glyphs,
             )?;
         }
     }
@@ -2288,6 +2450,7 @@ fn flush_rtf_items(
     items: &mut Vec<TopItem>,
     header_properties: &[(String, String)],
     options: &RtfExportOptions,
+    glyphs: Option<&dyn GlyphProvider>,
 ) -> Result<(), String> {
     if items.is_empty() {
         return Ok(());
@@ -2318,7 +2481,7 @@ fn flush_rtf_items(
         padding: 2.0,
         style: options.style.clone(),
     };
-    let png = export_model_to_png(&chunk_model, &png_opts)?;
+    let png = export_model_to_png_with_glyphs(&chunk_model, &png_opts, glyphs)?;
     append_rtf_png(rtf, &png, options.png_scale);
     rtf.push(' ');
     Ok(())

@@ -43,6 +43,9 @@ pub struct RenderOptions<'a> {
     pub attributes: Option<String>,
     pub show_kerning_marks: bool,
     pub show_tabs: bool,
+    pub show_line_breaks: bool,
+    pub show_zone_limits: bool,
+    pub show_page_limits: bool,
     pub sign_annotations: Option<SignAnnotations<'a>>,
     pub mdc_metadata: Option<String>,
 }
@@ -61,6 +64,9 @@ impl<'a> Default for RenderOptions<'a> {
             attributes: None,
             show_kerning_marks: false,
             show_tabs: false,
+            show_line_breaks: false,
+            show_zone_limits: false,
+            show_page_limits: false,
             sign_annotations: None,
             mdc_metadata: None,
         }
@@ -195,6 +201,9 @@ pub fn draw_laid_out_text(laid_out: &LaidOutText<'_>, options: &RenderOptions<'_
         attributes: options.attributes.clone(),
         show_kerning_marks: options.show_kerning_marks,
         show_tabs: options.show_tabs,
+        show_line_breaks: options.show_line_breaks,
+        show_zone_limits: options.show_zone_limits,
+        show_page_limits: options.show_page_limits,
         sign_annotations: options.sign_annotations.as_ref().map(|a| match a {
             SignAnnotations::Options(o) => SignAnnotations::Options(o.clone()),
             SignAnnotations::Custom(c) => SignAnnotations::Custom(*c),
@@ -242,7 +251,7 @@ pub fn render_mdc_to_svg(source: &str, options: &RenderOptions<'_>) -> Result<St
     let embedded = embedded_signs_from_map(&properties);
     let embedded_opt = (!embedded.signs.is_empty()).then_some(&embedded);
     let opts_with_defaults = RenderOptions {
-        glyphs: None,
+        glyphs: options.glyphs,
         style: options.style.clone(),
         measurer: options.measurer,
         scale: options.scale,
@@ -253,6 +262,9 @@ pub fn render_mdc_to_svg(source: &str, options: &RenderOptions<'_>) -> Result<St
         attributes: options.attributes.clone(),
         show_kerning_marks: options.show_kerning_marks,
         show_tabs: options.show_tabs,
+        show_line_breaks: options.show_line_breaks,
+        show_zone_limits: options.show_zone_limits,
+        show_page_limits: options.show_page_limits,
         sign_annotations: options.sign_annotations.as_ref().map(|a| match a {
             SignAnnotations::Options(o) => SignAnnotations::Options(o.clone()),
             SignAnnotations::Custom(c) => SignAnnotations::Custom(*c),

@@ -12,14 +12,15 @@ pub use geometry::{
 };
 pub use mutations::{
     apply_reverse_sign, apply_rotation_angle, apply_shading_mask, apply_sign_size,
-    edit_target_group_mdc, explode_target_group, find_in_document, number_sign_ids,
-    paint_selection_color, selected_mdc, set_word_ending, stack_target_group, strip_sign_ids,
-    target_group_mdc, toggle_fill_tab_cell, toggle_grammar, wrap_selection_in_cartouche,
-    wrap_selection_in_philology, FindOutcome, MutationOutcome,
+    center_target_group, edit_target_group_mdc, explode_target_group, find_in_document,
+    legacy_ligature, number_sign_ids, paint_selection_color, selected_mdc, set_word_ending,
+    stack_target_group, strip_sign_ids, target_group_mdc, toggle_fill_tab_cell, toggle_grammar,
+    toggle_sign_modifier, wrap_selection_in_cartouche, wrap_selection_in_philology, FindOutcome,
+    MutationOutcome,
 };
 pub use session::{
     is_cadrat_groupable, item_mdc, EditorChange, EditorOptions, EditorSession, EditorState,
-    KeyInput, PossibilityProvider,
+    InputMode, KeyInput, PossibilityProvider,
 };
 pub use tabs::{
     edit_tab_line, line_bounds, move_tab_in_line, set_tab_alignment_in_line, tab_near_caret,
