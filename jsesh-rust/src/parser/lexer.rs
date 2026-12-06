@@ -26,6 +26,7 @@ enum LexState {
 enum TokenType {
     // Initial state
     PageEnd,
+    Semicolon,
     LineEnd,
     AbsoluteTab,
     Tab,
@@ -259,6 +260,7 @@ fn match_alphabetic_text(chars: &[char], pos: usize) -> Option<usize> {
     }
     let start = *chars.get(pos + 1)?;
     // `[a-rt-z+]`: lowercase letters except 's', or '+'.
+    // Note: start='s' is handled separately (as StartHieroglyphs).
     if !((start.is_ascii_lowercase() && start != 's') || start == '+') {
         return None;
     }
@@ -272,15 +274,21 @@ fn match_alphabetic_text(chars: &[char], pos: usize) -> Option<usize> {
         } else if i + 1 < chars.len() && !(chars[i + 1].is_ascii_lowercase() || chars[i + 1] == '+') {
             // '+' not followed by lowercase/+ => consume as content
             i += 2;
+        } else if start == 'b' && chars.get(i + 1) == Some(&'s') {
+            // For +b text, +s inside the text is not a terminator; consume and continue.
+            // This tolerates legacy corpus files where +s appears inside +b text.
+            i += 2;
         } else {
             // Potential terminator/command (`+s`, `+b`, `++`, ...).
             // Only treat `+s` as the end of the alphabetic block when it is
             // followed by a boundary; otherwise keep scanning (tolerates
             // unescaped '+s' inside text in legacy corpus files).
+            // For +b text (start=='b'), don't break on internal +s.
             let next = chars.get(i + 1).copied();
             let after = chars.get(i + 2).copied();
             let is_end_s = next == Some('s');
-            if is_end_s {
+            if is_end_s && start != 'b' {
+                // For non-+b text, check boundary
                 let boundary = match after {
                     None => true,
                     Some(ch) => {
@@ -295,12 +303,9 @@ fn match_alphabetic_text(chars: &[char], pos: usize) -> Option<usize> {
                 if boundary {
                     break;
                 }
-                // False positive: '+s' inside text, consume and continue.
-                i += 2;
-            } else {
-                // `+b`, `+i`, `++`, ... : real nested/start marker or command.
-                break;
             }
+            // For +b text or when boundary check doesn't apply, consume +s and continue.
+            i += 2;
         }
     }
     Some(i - pos)
@@ -391,6 +396,15 @@ fn match_separator(chars: &[char], pos: usize) -> Option<usize> {
         i += 1;
     }
     Some(i - pos)
+}
+
+/// Match a semicolon as a separator token.
+fn match_semicolon(chars: &[char], pos: usize) -> Option<usize> {
+    if chars.get(pos) == Some(&';') {
+        Some(1)
+    } else {
+        None
+    }
 }
 
 /// `-#-?`.
@@ -833,6 +847,7 @@ static INITIAL_RULES: &[(TokenType, Matcher)] = &[
     }),
     (TokenType::SentenceEndCandidate, match_sentence_end),
     (TokenType::Separator, match_separator),
+    (TokenType::Semicolon, match_semicolon),
     (TokenType::ShadingToggleLiteral, match_shading_toggle_literal),
     (TokenType::HashDashOrSpaces, match_hash_dash_or_spaces),
     (TokenType::HashAlone, m_hash_alone),
@@ -1103,6 +1118,7 @@ impl MdcLexer {
                 }
             }
             TokenType::Separator => symbol(MdcSymbolCode::Separator, SymbolValue::None),
+            TokenType::Semicolon => symbol(MdcSymbolCode::Separator, SymbolValue::None),
             TokenType::ShadingToggleLiteral => toggle(ToggleType::ShadingToggle),
             TokenType::HashDashOrSpaces => {
                 if self.just_after_sign {
