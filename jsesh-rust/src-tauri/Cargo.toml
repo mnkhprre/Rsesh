@@ -30,3 +30,4 @@ log = "0.4"
 tauri = { version = "2.13.0", features = [] }
 tauri-plugin-dialog = "2"
 tauri-plugin-fs = "2"
+tauri-plugin-persisted-scope = "2.0.0"

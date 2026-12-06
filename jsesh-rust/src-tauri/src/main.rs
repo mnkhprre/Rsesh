@@ -327,6 +327,7 @@ fn main() {
     tauri::Builder::default()
         .plugin(tauri_plugin_dialog::init())
         .plugin(tauri_plugin_fs::init())
+        .plugin(tauri_plugin_persisted_scope::init())
         .manage(std::sync::Mutex::new(jsesh_rust::DocumentState::new()))
         .invoke_handler(tauri::generate_handler![
             parse_mdc_command,

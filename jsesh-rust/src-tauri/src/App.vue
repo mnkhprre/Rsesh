@@ -1,15 +1,29 @@
 <template>
-  <div class="app" @dragover.prevent="onDragOver" @drop.prevent="onDrop">
+  <div class="app" :class="{ 'theme-dark': appPreferences.other.theme === 'DARK' }" :style="{ zoom: appPreferences.other.uiScale || 1 }" @dragover.prevent="onDragOver" @drop.prevent="onDrop">
     <input ref="glyFileInput" type="file" accept=".gly,.hie,.txt,.mdc" style="display:none" @change="onGlyFileSelected" />
     <!-- Menu bar (JSesh-like) -->
     <div class="menubar">
-      <div class="menu-title">JSesh</div>
+      <div class="menu-group">
+        <span class="menu-title">JSesh</span>
+        <div class="menu-dropdown">
+          <button @click="openPreferences">Preferences...</button>
+        </div>
+      </div>
       <div class="menu-group">
         <span class="menu-item">File</span>
         <div class="menu-dropdown">
           <button @click="newDocument">New</button>
           <button @click="openGlyFile">Open .gly file...</button>
-          <button @click="saveGlyFile">Save as .gly</button>
+          <button @click="saveCurrentFile">Save</button>
+          <button @click="saveGlyFile">Save As...</button>
+          <div class="menu-submenu">
+            <button :disabled="recentFiles.length === 0">Open Recent ▸</button>
+            <div class="menu-submenu-items">
+              <button v-if="recentFiles.length === 0" disabled>No recent files</button>
+              <button v-for="path in recentFiles" :key="path" @click="openRecentFile(path)">{{ recentFileLabel(path) }}</button>
+              <button @click="clearRecentFiles" :disabled="recentFiles.length === 0">Clear Recent Files</button>
+            </div>
+          </div>
           <button @click="exportSVG">Export SVG</button>
           <button @click="loadDocument">Open (local)</button>
           <button @click="saveDocument">Save (local)</button>
@@ -38,22 +52,28 @@
           <button @click="renderSVG">Render placeholder (debug)</button>
         </div>
       </div>
+      <div class="menu-group">
+        <span class="menu-item">Help</span>
+        <div class="menu-dropdown">
+          <button @click="showAbout = true">About JSesh</button>
+        </div>
+      </div>
       <div class="menu-spacer"></div>
-      <div class="menu-doc">Document: {{ docName }}</div>
+      <div class="menu-doc">Document: {{ docName }}{{ isDirty ? ' *' : '' }}</div>
     </div>
 
     <!-- Toolbar -->
     <div class="toolbar">
       <button class="tb" @click="newDocument" title="New">New</button>
       <button class="tb" @click="openGlyFile" title="Open .gly file">Open .gly</button>
-      <button class="tb" @click="saveGlyFile" title="Save as .gly">Save .gly</button>
+      <button class="tb" @click="saveCurrentFile" title="Save .gly">Save .gly</button>
       <button class="tb" @click="exportSVG" title="Export SVG">Export SVG</button>
       <span class="tb-sep"></span>
       <button class="tb" @click="undo" :disabled="undoStack.length === 0" title="Undo">Undo</button>
       <button class="tb" @click="redo" :disabled="redoStack.length === 0" title="Redo">Redo</button>
       <span class="tb-sep"></span>
       <label class="tb-label">MDC</label>
-      <input v-model="mdcInput" type="text" class="tb-mdc" placeholder="A1 A2 G17" @keydown.enter="parseMDC" />
+      <input v-model="mdcInput" type="text" class="tb-mdc" placeholder="A1 A2 G17" @input="markDocumentDirty" @keydown.enter="parseMDC" />
       <button class="tb primary" @click="parseMDC" title="Parse MDC">Parse</button>
       <button class="tb primary" @click="renderJSeshSVG" :disabled="isRendering" title="Render hieroglyphs">{{ isRendering ? 'Rendering...' : 'Render' }}</button>
       <span class="tb-sep"></span>
@@ -122,7 +142,7 @@
         <div class="editor-split">
           <div class="editor-block">
             <div class="pane-subtitle">MDC / Manuel de Codage</div>
-            <textarea v-model="mdcInput" class="mdc-textarea" rows="4" placeholder="A1 A2 G17"></textarea>
+            <textarea v-model="mdcInput" class="mdc-textarea" rows="4" placeholder="A1 A2 G17" @input="markDocumentDirty"></textarea>
             <div class="row">
               <button class="tb primary" @click="parseMDC">Parse &amp; Render</button>
               <button class="tb" @click="renderJSeshSVG" :disabled="isRendering">{{ isRendering ? 'Rendering...' : 'Render only' }}</button>
@@ -132,7 +152,15 @@
           </div>
           <div class="editor-block">
             <div class="pane-subtitle">jsesh-js editor (WYSIWYG component)</div>
-            <jsesh-editor class="jsesh-editor-host"></jsesh-editor>
+            <div v-if="appPreferences.other.arrowKeyPolicy !== 'VISUAL'" class="row arrow-policy-controls">
+              <button
+                v-if="appPreferences.other.arrowKeyPolicy === 'LOGICAL_SWITCHABLE'"
+                class="tb"
+                @click="toggleEditorArrowDirection"
+              >Arrow direction: {{ editorArrowDirection === 'LEFT_TO_RIGHT' ? 'Left to right' : 'Right to left' }}</button>
+              <span v-else class="muted">Logical arrow direction: {{ editorArrowDirection === 'LEFT_TO_RIGHT' ? 'Left to right' : 'Right to left' }}</span>
+            </div>
+            <jsesh-editor ref="wysiwygEditor" class="jsesh-editor-host"></jsesh-editor>
           </div>
         </div>
       </section>
@@ -152,6 +180,167 @@
       </aside>
     </div>
 
+    <div v-if="showAbout" class="about-backdrop" @click.self="showAbout = false">
+      <section
+        class="about-dialog"
+        role="dialog"
+        aria-modal="true"
+        aria-labelledby="about-title"
+        @keydown.esc="showAbout = false"
+      >
+        <button class="about-close" aria-label="Close About JSesh" @click="showAbout = false">×</button>
+        <div class="about-brand">JSesh</div>
+        <h2 id="about-title">About JSesh</h2>
+        <p class="about-version">Version {{ appVersion }} · Rust + Tauri</p>
+        <p>A hieroglyphic text editor using the Manuel de Codage encoding.</p>
+        <p>JSesh was primarily developed by Serge Rosmorduc. Most JSesh hieroglyph fonts were drawn by Serge J.-P. Thomas.</p>
+        <p>JSesh source code is distributed under the CeCILL-C license.</p>
+        <a href="https://jsesh.qenherkhopeshef.org/" target="_blank" rel="noreferrer">JSesh website</a>
+        <button class="about-done" @click="showAbout = false">Close</button>
+      </section>
+    </div>
+
+    <div v-if="showPreferences" class="about-backdrop" @click.self="showPreferences = false">
+      <section
+        class="preferences-dialog"
+        role="dialog"
+        aria-modal="true"
+        aria-labelledby="preferences-title"
+        @keydown.esc="showPreferences = false"
+      >
+        <button class="about-close" aria-label="Close preferences" @click="showPreferences = false">×</button>
+        <h2 id="preferences-title">Application Preferences</h2>
+        <div class="preferences-tabs" role="tablist" aria-label="Preference categories">
+          <button
+            v-for="tab in preferenceTabs"
+            :key="tab.id"
+            role="tab"
+            :aria-selected="preferencesTab === tab.id"
+            :class="{ active: preferencesTab === tab.id }"
+            @click="preferencesTab = tab.id"
+          >{{ tab.label }}</button>
+        </div>
+
+        <div v-if="preferencesTab === 'export'" class="preferences-content">
+          <h3>Export</h3>
+          <p class="preferences-note">These are the Java application’s RTF export defaults. RTF/PDF export is not yet available in this Rust port.</p>
+          <label>RTF picture grouping
+            <select v-model="preferencesDraft.export.granularity">
+              <option value="large-picture">One large picture</option>
+              <option value="grouped-cadrats">Grouped quadrats</option>
+              <option value="picture-per-cadrat">One picture per quadrat</option>
+            </select>
+          </label>
+          <label>RTF graphic format
+            <select v-model="preferencesDraft.export.graphicFormat">
+              <option value="DEFAULT">Platform default</option>
+              <option value="MACPICT">Mac PICT</option>
+              <option value="WMF">WMF</option>
+              <option value="EMF">EMF</option>
+            </select>
+          </label>
+          <label class="preferences-check"><input v-model="preferencesDraft.export.respectTextLayout" type="checkbox" /> Respect text layout</label>
+          <div class="preferences-grid">
+            <label>Small quadrat height (pt)<input v-model.number="preferencesDraft.export.quadratHeightSmall" type="number" min="1" step="1" /></label>
+            <label>Large quadrat height (pt)<input v-model.number="preferencesDraft.export.quadratHeightLarge" type="number" min="1" step="1" /></label>
+            <label>File export height (pt)<input v-model.number="preferencesDraft.export.quadratHeightFile" type="number" min="1" step="1" /></label>
+            <label>WYSIWYG height (pt)<input v-model.number="preferencesDraft.export.quadratHeightWysiwyg" type="number" min="1" step="1" /></label>
+          </div>
+        </div>
+
+        <div v-else-if="preferencesTab === 'clipboard'" class="preferences-content">
+          <h3>Clipboard formats</h3>
+          <p class="preferences-note">Format selection is saved. The current port’s Copy MdC command still copies MdC text only.</p>
+          <label class="preferences-check"><input v-model="preferencesDraft.clipboard.rtf" type="checkbox" /> RTF</label>
+          <label class="preferences-check"><input v-model="preferencesDraft.clipboard.pdf" type="checkbox" /> PDF</label>
+          <label class="preferences-check"><input v-model="preferencesDraft.clipboard.emf" type="checkbox" /> EMF</label>
+          <label class="preferences-check"><input v-model="preferencesDraft.clipboard.image" type="checkbox" /> Bitmap image</label>
+          <label class="preferences-check"><input v-model="preferencesDraft.clipboard.text" type="checkbox" /> Plain text</label>
+          <fieldset :disabled="!preferencesDraft.clipboard.text">
+            <legend>Plain-text format</legend>
+            <label class="preferences-check"><input v-model="preferencesDraft.clipboard.textFormat" type="radio" value="mdc" /> MdC</label>
+            <label class="preferences-check"><input v-model="preferencesDraft.clipboard.textFormat" type="radio" value="unicode" /> Unicode</label>
+            <label class="preferences-check"><input v-model="preferencesDraft.clipboard.textFormat" type="radio" value="unicode17" /> Unicode 17 format controls</label>
+            <label class="preferences-check"><input v-model="preferencesDraft.clipboard.unicodeApproximations" type="checkbox" :disabled="preferencesDraft.clipboard.textFormat === 'mdc'" /> Approximate Unicode equivalents</label>
+          </fieldset>
+        </div>
+
+        <div v-else-if="preferencesTab === 'fonts'" class="preferences-content">
+          <h3>Fonts</h3>
+          <p class="preferences-note">Font preferences are stored; live font replacement and external glyph-folder reload are not wired into the port yet.</p>
+          <label>Hieroglyph font folder
+            <div class="preferences-path">
+              <input v-model="preferencesDraft.fonts.glyphFolder" type="text" placeholder="Use the bundled glyphs" />
+              <button class="tb" @click="browseGlyphFolder">Browse...</button>
+            </div>
+          </label>
+          <label>Alphabetic font<input v-model="preferencesDraft.fonts.baseFont" type="text" /></label>
+          <label>Alphabetic font size (pt)<input v-model.number="preferencesDraft.fonts.baseFontSize" type="number" min="1" step="1" /></label>
+          <label>Transliteration font<input v-model="preferencesDraft.fonts.transliterationFont" type="text" /></label>
+          <label>Transliteration font size (pt)<input v-model.number="preferencesDraft.fonts.transliterationFontSize" type="number" min="1" step="1" /></label>
+          <label class="preferences-check"><input v-model="preferencesDraft.fonts.useUnicode" type="checkbox" /> Use Unicode transliteration</label>
+          <label class="preferences-check"><input v-model="preferencesDraft.fonts.useEmbeddedFont" type="checkbox" /> Use embedded JSesh MdC font</label>
+          <label>Egyptological yod
+            <select v-model="preferencesDraft.fonts.yodChoice">
+              <option value="U0313">U+0313</option>
+              <option value="U0486">U+0486</option>
+              <option value="UA7BD">U+A7BD</option>
+              <option value="PLAIN_J">Plain J</option>
+            </select>
+          </label>
+        </div>
+
+        <div v-else class="preferences-content">
+          <h3>Other</h3>
+          <label>Interface scale
+            <select v-model.number="preferencesDraft.other.uiScale">
+              <option :value="0">Automatic</option>
+              <option v-for="scale in uiScaleOptions" :key="scale" :value="scale">{{ Math.round(scale * 100) }}%</option>
+            </select>
+          </label>
+          <label>Theme
+            <select v-model="preferencesDraft.other.theme">
+              <option value="LIGHT">Light</option>
+              <option value="DARK">Dark</option>
+            </select>
+          </label>
+          <label>Interface language
+            <select v-model="preferencesDraft.other.locale">
+              <option value="">System default</option>
+              <option value="en">English</option>
+              <option value="fr">Français</option>
+              <option value="it">Italiano</option>
+              <option value="de">Deutsch</option>
+              <option value="ar">العربية</option>
+              <option value="es">Español</option>
+              <option value="pt">Português</option>
+              <option value="sv">Svenska</option>
+            </select>
+          </label>
+          <label>Arrow-key policy
+            <select v-model="preferencesDraft.other.arrowKeyPolicy">
+              <option value="VISUAL">Visual direction</option>
+              <option value="LOGICAL_FIXED">Logical direction (fixed)</option>
+              <option value="LOGICAL_SWITCHABLE">Logical direction (switchable)</option>
+            </select>
+          </label>
+          <label>Initial logical direction
+            <select v-model="preferencesDraft.other.arrowKeyDirection">
+              <option value="LEFT_TO_RIGHT">Left to right</option>
+              <option value="RIGHT_TO_LEFT">Right to left</option>
+            </select>
+          </label>
+          <p class="preferences-note">Theme, scale and arrow-key policy apply to the WYSIWYG editor after saving. Switchable logical arrows can be changed above the editor. Language selection is stored for future localization support.</p>
+        </div>
+
+        <p v-if="preferencesError" class="preferences-error" role="alert">{{ preferencesError }}</p>
+        <div class="preferences-actions">
+          <button class="tb" @click="showPreferences = false">Cancel</button>
+          <button class="tb primary" @click="savePreferences">Save</button>
+        </div>
+      </section>
+    </div>
+
     <!-- Status bar -->
     <div class="statusbar">
       <span>{{ parseResult || 'Ready' }}</span>
@@ -163,8 +352,122 @@
 <script setup>
 import { ref, onMounted, onUnmounted } from 'vue'
 import { invoke } from '@tauri-apps/api/core'
+import { getVersion } from '@tauri-apps/api/app'
+import { LogicalArrowKeyPolicy, VisualArrowKeyPolicy } from '@jsesh/editor'
+
+const preferencesStorageKey = 'jsesh_application_preferences'
+const recentFilesStorageKey = 'jsesh_recent_files'
+const maxRecentFiles = 10
+const uiScaleOptions = [1, 1.25, 1.5, 1.75, 2, 2.25, 2.5, 2.75, 3]
+const preferenceTabs = [
+  { id: 'export', label: 'Export' },
+  { id: 'clipboard', label: 'Clipboard' },
+  { id: 'fonts', label: 'Fonts' },
+  { id: 'other', label: 'Other' },
+]
+
+const defaultApplicationPreferences = () => ({
+  export: {
+    granularity: 'grouped-cadrats',
+    graphicFormat: 'DEFAULT',
+    respectTextLayout: true,
+    quadratHeightSmall: 12,
+    quadratHeightLarge: 20,
+    quadratHeightFile: 12,
+    quadratHeightWysiwyg: 12,
+  },
+  clipboard: {
+    rtf: true,
+    pdf: false,
+    emf: false,
+    image: false,
+    text: true,
+    textFormat: 'mdc',
+    unicodeApproximations: false,
+  },
+  fonts: {
+    glyphFolder: '',
+    baseFont: 'Serif',
+    baseFontSize: 12,
+    transliterationFont: 'Serif',
+    transliterationFontSize: 12,
+    useUnicode: false,
+    useEmbeddedFont: true,
+    yodChoice: 'U0313',
+  },
+  other: {
+    uiScale: 0,
+    theme: 'LIGHT',
+    locale: '',
+    arrowKeyPolicy: 'LOGICAL_SWITCHABLE',
+    arrowKeyDirection: 'LEFT_TO_RIGHT',
+  },
+})
+
+const isRecord = value => value !== null && typeof value === 'object' && !Array.isArray(value)
+
+const loadApplicationPreferences = () => {
+  const defaults = defaultApplicationPreferences()
+  try {
+    const stored = localStorage.getItem(preferencesStorageKey)
+    if (!stored) return defaults
+    const parsed = JSON.parse(stored)
+    if (!isRecord(parsed)) throw new Error('Stored application preferences must be an object')
+    const preferences = {
+      export: { ...defaults.export, ...(isRecord(parsed.export) ? parsed.export : {}) },
+      clipboard: { ...defaults.clipboard, ...(isRecord(parsed.clipboard) ? parsed.clipboard : {}) },
+      fonts: { ...defaults.fonts, ...(isRecord(parsed.fonts) ? parsed.fonts : {}) },
+      other: { ...defaults.other, ...(isRecord(parsed.other) ? parsed.other : {}) },
+    }
+    const positiveValues = [
+      preferences.export.quadratHeightSmall,
+      preferences.export.quadratHeightLarge,
+      preferences.export.quadratHeightFile,
+      preferences.export.quadratHeightWysiwyg,
+      preferences.fonts.baseFontSize,
+      preferences.fonts.transliterationFontSize,
+    ]
+    if (positiveValues.some(value => !Number.isFinite(value) || value <= 0)) {
+      throw new Error('Stored font sizes and export heights must be positive numbers')
+    }
+    if (![0, ...uiScaleOptions].includes(preferences.other.uiScale)) {
+      throw new Error('Stored interface scale is unsupported')
+    }
+    return preferences
+  } catch (error) {
+    console.error('Unable to load application preferences:', error)
+    return defaults
+  }
+}
+
+const loadRecentFiles = () => {
+  try {
+    const stored = localStorage.getItem(recentFilesStorageKey)
+    if (!stored) return []
+    const parsed = JSON.parse(stored)
+    if (!Array.isArray(parsed) || parsed.some(path => typeof path !== 'string')) {
+      throw new Error('Stored recent files must be an array of paths')
+    }
+    return [...new Set(parsed.filter(path => path.trim()))].slice(0, maxRecentFiles)
+  } catch (error) {
+    console.error('Unable to load recent files:', error)
+    return []
+  }
+}
 
 const mdcInput = ref('A1 A2 G17')
+const appVersion = ref('0.1.0')
+const showAbout = ref(false)
+const showPreferences = ref(false)
+const preferencesTab = ref('export')
+const preferencesError = ref('')
+const appPreferences = ref(loadApplicationPreferences())
+const preferencesDraft = ref(defaultApplicationPreferences())
+const wysiwygEditor = ref(null)
+const editorArrowDirection = ref('LEFT_TO_RIGHT')
+const recentFiles = ref(loadRecentFiles())
+const currentFilePath = ref('')
+const isDirty = ref(false)
 const signCode = ref('A1')
 const parseResult = ref('')
 const signResult = ref('')
@@ -176,7 +479,70 @@ const zoomIn = () => { zoom.value = Math.min(5, +(zoom.value + 0.1).toFixed(2)) 
 const zoomOut = () => { zoom.value = Math.max(0.2, +(zoom.value - 0.1).toFixed(2)) }
 const zoomReset = () => { zoom.value = 1.0 }
 
+const openPreferences = () => {
+  preferencesDraft.value = JSON.parse(JSON.stringify(appPreferences.value))
+  preferencesTab.value = 'export'
+  preferencesError.value = ''
+  showPreferences.value = true
+}
+
+const savePreferences = () => {
+  const numericValues = [
+    preferencesDraft.value.export.quadratHeightSmall,
+    preferencesDraft.value.export.quadratHeightLarge,
+    preferencesDraft.value.export.quadratHeightFile,
+    preferencesDraft.value.export.quadratHeightWysiwyg,
+    preferencesDraft.value.fonts.baseFontSize,
+    preferencesDraft.value.fonts.transliterationFontSize,
+  ]
+  if (numericValues.some(value => !Number.isFinite(value) || value <= 0)) {
+    preferencesError.value = 'Font sizes and export heights must be positive numbers.'
+    return
+  }
+  if (![0, ...uiScaleOptions].includes(preferencesDraft.value.other.uiScale)) {
+    preferencesError.value = 'Choose a supported interface scale.'
+    return
+  }
+  try {
+    const serialized = JSON.stringify(preferencesDraft.value)
+    localStorage.setItem(preferencesStorageKey, serialized)
+    appPreferences.value = JSON.parse(serialized)
+  } catch (error) {
+    console.error('Unable to save application preferences:', error)
+    preferencesError.value = 'Preferences could not be saved in this app storage.'
+    return
+  }
+  preferencesError.value = ''
+  showPreferences.value = false
+  editorArrowDirection.value = appPreferences.value.other.arrowKeyDirection
+  applyEditorArrowPolicy()
+  parseResult.value = 'Application preferences saved'
+}
+
+const applyEditorArrowPolicy = () => {
+  const session = wysiwygEditor.value?.session
+  if (!session) return
+  const { arrowKeyPolicy } = appPreferences.value.other
+  session.arrowPolicy = arrowKeyPolicy === 'VISUAL'
+    ? new VisualArrowKeyPolicy()
+    : new LogicalArrowKeyPolicy(editorArrowDirection.value === 'RIGHT_TO_LEFT' ? 'rtl' : 'ltr')
+}
+
+const toggleEditorArrowDirection = () => {
+  if (appPreferences.value.other.arrowKeyPolicy !== 'LOGICAL_SWITCHABLE') return
+  editorArrowDirection.value = editorArrowDirection.value === 'LEFT_TO_RIGHT' ? 'RIGHT_TO_LEFT' : 'LEFT_TO_RIGHT'
+  applyEditorArrowPolicy()
+}
+
 const handleKeydown = (e) => {
+  if (showAbout.value || showPreferences.value) {
+    if (e.key === 'Escape') {
+      e.preventDefault()
+      showAbout.value = false
+      showPreferences.value = false
+    }
+    return
+  }
   const mod = e.ctrlKey || e.metaKey
   if (!mod) return
   const key = e.key.toLowerCase()
@@ -193,6 +559,13 @@ const handleKeydown = (e) => {
 
 onMounted(() => {
   window.addEventListener('keydown', handleKeydown)
+  editorArrowDirection.value = appPreferences.value.other.arrowKeyDirection
+  applyEditorArrowPolicy()
+  if (isTauri()) {
+    getVersion()
+      .then(version => { appVersion.value = version })
+      .catch(error => console.error('Unable to read application version:', error))
+  }
   loadSignPalette()
   // Auto-render the default MDC on startup
   renderJSeshSVG()
@@ -358,7 +731,59 @@ const removeLastHieroglyph = async () => {
   } catch (e) { parseResult.value = 'Error removing: ' + (e.message || e) }
 }
 
+const markDocumentDirty = () => { isDirty.value = true }
+
+const confirmDiscardChanges = () => {
+  return !isDirty.value || window.confirm('Discard unsaved changes to this document?')
+}
+
+const recentFileLabel = (path) => path.split(/[/\\\\]/).pop() || path
+
+const persistRecentFiles = () => {
+  try {
+    localStorage.setItem(recentFilesStorageKey, JSON.stringify(recentFiles.value))
+    return true
+  } catch (error) {
+    console.error('Unable to save recent files:', error)
+    parseResult.value = 'Recent files could not be saved.'
+    return false
+  }
+}
+
+const recordRecentFile = (path) => {
+  if (!path) return true
+  recentFiles.value = [path, ...recentFiles.value.filter(recent => recent !== path)].slice(0, maxRecentFiles)
+  return persistRecentFiles()
+}
+
+const clearRecentFiles = () => {
+  recentFiles.value = []
+  try {
+    localStorage.removeItem(recentFilesStorageKey)
+    parseResult.value = 'Recent files cleared'
+  } catch (error) {
+    console.error('Unable to clear recent files:', error)
+    parseResult.value = 'Recent files could not be cleared from storage.'
+  }
+}
+
+const openRecentFile = async (path) => {
+  if (!isTauri()) {
+    parseResult.value = 'Recent files can only be opened in the desktop app.'
+    return
+  }
+  try {
+    const { readTextFile } = await import('@tauri-apps/plugin-fs')
+    const text = await readTextFile(path)
+    await openMdcText(text, recentFileLabel(path), path)
+  } catch (error) {
+    console.error('Unable to open recent file:', error)
+    parseResult.value = 'Unable to open recent file: ' + (error.message || error)
+  }
+}
+
 const newDocument = async () => {
+  if (!confirmDiscardChanges()) return
   pushUndoState()
   try {
     currentDocument.value = JSON.parse(await invoke('create_empty_document_command', {}))
@@ -366,6 +791,8 @@ const newDocument = async () => {
     mdcInput.value = ''
     svgOutput.value = ''
     docName.value = 'untitled'
+    currentFilePath.value = ''
+    isDirty.value = false
     parseResult.value = 'New document'
   } catch (e) { parseResult.value = 'Error: ' + (e.message || e) }
 }
@@ -384,22 +811,26 @@ const exportJSON = () => {
 const saveGlyFile = async () => {
   const text = mdcInput.value || ''
   if (!text.trim()) { parseResult.value = 'No MDC text to save'; return }
-  // Prefer Tauri native dialog when available
   if (isTauri()) {
     try {
       const { save } = await import('@tauri-apps/plugin-dialog')
       const { writeTextFile } = await import('@tauri-apps/plugin-fs')
       const path = await save({
-        defaultPath: (docName.value || 'document') + '.gly',
+        defaultPath: currentFilePath.value || ((docName.value || 'document') + '.gly'),
         filters: [{ name: 'JSesh / MDC', extensions: ['gly', 'hie', 'txt', 'mdc'] }]
       })
       if (!path) return
       await writeTextFile(path, text)
-      docName.value = path.split(/[/\\\\]/).pop()?.replace(/\.[^.]+$/, '') || docName.value
-      parseResult.value = 'Saved: ' + path
+      currentFilePath.value = path
+      docName.value = recentFileLabel(path).replace(/\.[^.]+$/, '') || docName.value
+      isDirty.value = false
+      const recentSaved = recordRecentFile(path)
+      parseResult.value = recentSaved ? 'Saved: ' + path : 'Saved file, but recent files could not be saved.'
       return
     } catch (e) {
-      console.warn('Tauri save failed, falling back to browser download:', e)
+      console.error('Tauri save failed:', e)
+      parseResult.value = 'Unable to save file: ' + (e.message || e)
+      return
     }
   }
   const blob = new Blob([text], { type: 'text/plain;charset=utf-8' })
@@ -408,7 +839,27 @@ const saveGlyFile = async () => {
   a.download = (docName.value || 'document') + '.gly'
   a.click()
   URL.revokeObjectURL(a.href)
+  isDirty.value = false
   parseResult.value = 'Saved: ' + (docName.value || 'document') + '.gly'
+}
+
+const saveCurrentFile = async () => {
+  if (!currentFilePath.value || !isTauri()) {
+    await saveGlyFile()
+    return
+  }
+  try {
+    const { writeTextFile } = await import('@tauri-apps/plugin-fs')
+    await writeTextFile(currentFilePath.value, mdcInput.value || '')
+    isDirty.value = false
+    const recentSaved = recordRecentFile(currentFilePath.value)
+    parseResult.value = recentSaved
+      ? 'Saved: ' + currentFilePath.value
+      : 'Saved file, but recent files could not be saved.'
+  } catch (error) {
+    console.error('Unable to save current file:', error)
+    parseResult.value = 'Unable to save file: ' + (error.message || error)
+  }
 }
 
 const exportSVG = () => {
@@ -439,8 +890,22 @@ const glyFileInput = ref(null)
 
 const isTauri = () => !!window.__TAURI_INTERNALS__
 
+const browseGlyphFolder = async () => {
+  if (!isTauri()) {
+    preferencesError.value = 'Choose a glyph folder from the desktop app.'
+    return
+  }
+  try {
+    const { open } = await import('@tauri-apps/plugin-dialog')
+    const selected = await open({ directory: true, multiple: false })
+    if (typeof selected === 'string') preferencesDraft.value.fonts.glyphFolder = selected
+  } catch (error) {
+    console.error('Unable to choose glyph folder:', error)
+    preferencesError.value = 'The glyph folder could not be selected.'
+  }
+}
+
 const openGlyFile = async () => {
-  // Prefer Tauri native dialog when available
   if (isTauri()) {
     try {
       const { open } = await import('@tauri-apps/plugin-dialog')
@@ -452,11 +917,12 @@ const openGlyFile = async () => {
       if (!selected) return
       const path = typeof selected === 'string' ? selected : selected.path
       const text = await readTextFile(path)
-      const name = path.split(/[/\\\\]/).pop() || 'document'
-      await openMdcText(text, name)
+      await openMdcText(text, recentFileLabel(path), path)
       return
     } catch (e) {
-      console.warn('Tauri open failed, falling back to browser picker:', e)
+      console.error('Tauri open failed:', e)
+      parseResult.value = 'Unable to open file: ' + (e.message || e)
+      return
     }
   }
   if (glyFileInput.value) glyFileInput.value.click()
@@ -508,9 +974,13 @@ function stripJSeshHeaderForRust(text) {
   return i > 0 ? lines.slice(i).join('\n') : text
 }
 
-const openMdcText = async (text, name) => {
+const openMdcText = async (text, name, path = '') => {
+  if (!confirmDiscardChanges()) return false
   mdcInput.value = text
   docName.value = (name || 'document').replace(/\.[^.]+$/, '')
+  currentFilePath.value = path
+  currentDocument.value = null
+  jsonOutput.value = ''
   parseResult.value = 'Opened: ' + (name || 'document') + ' (' + text.length + ' chars)'
   // Render first (JSesh renderer handles JSesh headers / MDC)
   await renderJSeshSVG()
@@ -533,6 +1003,10 @@ const openMdcText = async (text, name) => {
     jsonOutput.value = '(Model parse skipped for large text; rendering uses JSesh renderer.)'
     parseResult.value = 'Opened: ' + (name || 'document') + ' (' + text.length + ' chars) - rendered (large text: model parse skipped)'
   }
+  isDirty.value = false
+  const recentSaved = path ? recordRecentFile(path) : true
+  if (!recentSaved) parseResult.value = 'Opened file, but recent files could not be saved.'
+  return true
 }
 
 const onDragOver = () => {}
@@ -566,6 +1040,7 @@ const onGlyFileSelected = async (event) => {
 }
 
 const clearDocument = async () => {
+  if (!confirmDiscardChanges()) return
   pushUndoState()
   try {
     currentDocument.value = JSON.parse(await invoke('create_empty_document_command', {}))
@@ -574,6 +1049,8 @@ const clearDocument = async () => {
     localStorage.removeItem('jsesh_current_doc')
     parseResult.value = 'Document cleared'
     docName.value = 'untitled'
+    currentFilePath.value = ''
+    isDirty.value = false
   } catch (e) { parseResult.value = 'Error clearing: ' + (e.message || e) }
 }
 
@@ -730,8 +1207,62 @@ body { font-family: "Segoe UI", Tahoma, Arial, sans-serif; background: #d4d0c8; 
 .menu-dropdown button { display: block; width: 100%; text-align: left; padding: 6px 12px; border: none; background: transparent; cursor: pointer; font-size: 13px; }
 .menu-dropdown button:hover:not(:disabled) { background: #316ac5; color: #fff; }
 .menu-dropdown button:disabled { color: #999; }
+.menu-submenu { position: relative; }
+.menu-submenu-items { display: none; position: absolute; top: 0; left: 100%; min-width: 210px; max-height: 60vh; overflow-y: auto; background: #f5f5f5; border: 1px solid #aca899; box-shadow: 2px 2px 4px rgba(0,0,0,0.2); }
+.menu-submenu:hover .menu-submenu-items { display: block; }
 .menu-spacer { flex: 1; }
 .menu-doc { color: #555; font-size: 12px; padding-right: 6px; }
+
+/* About dialog */
+.about-backdrop { position: fixed; inset: 0; z-index: 100; display: grid; place-items: center; padding: 20px; background: rgba(25, 28, 34, 0.48); }
+.about-dialog { position: relative; width: min(520px, 100%); padding: 30px 34px 26px; border: 1px solid #aaa; border-radius: 6px; background: #f8f7f2; box-shadow: 0 12px 38px rgba(0, 0, 0, 0.3); color: #222; }
+.about-brand { margin-bottom: 12px; color: #5a3a1a; font-size: 28px; font-weight: 700; letter-spacing: 0.04em; }
+.about-dialog h2 { margin-bottom: 5px; font-size: 20px; }
+.about-dialog p { margin-top: 12px; line-height: 1.5; }
+.about-dialog .about-version { margin-top: 0; color: #666; font-size: 12px; }
+.about-dialog a { display: inline-block; margin-top: 14px; color: #24599b; }
+.about-close { position: absolute; top: 8px; right: 10px; width: 30px; height: 30px; border: 0; background: transparent; color: #555; cursor: pointer; font-size: 22px; }
+.about-done { display: block; min-width: 90px; margin: 24px 0 0 auto; padding: 6px 16px; border: 1px solid #7da2ce; border-radius: 3px; background: #e8f0fb; cursor: pointer; }
+.about-done:hover, .about-close:hover { background: #e5f1fb; }
+.preferences-dialog { position: relative; display: flex; flex-direction: column; width: min(760px, 100%); max-height: min(760px, 92vh); padding: 24px; border: 1px solid #aaa; border-radius: 6px; background: #f8f7f2; box-shadow: 0 12px 38px rgba(0, 0, 0, 0.3); color: #222; }
+.preferences-dialog h2 { margin: 0 34px 16px 0; font-size: 20px; }
+.preferences-tabs { display: flex; gap: 4px; padding-bottom: 8px; border-bottom: 1px solid #ccc; }
+.preferences-tabs button { padding: 7px 12px; border: 1px solid transparent; border-radius: 3px 3px 0 0; background: transparent; color: inherit; cursor: pointer; }
+.preferences-tabs button.active { border-color: #aaa; border-bottom-color: #f8f7f2; background: #f8f7f2; font-weight: 600; }
+.preferences-content { display: flex; flex-direction: column; gap: 12px; min-height: 0; padding: 16px 4px; overflow: auto; }
+.preferences-content h3 { font-size: 16px; }
+.preferences-content label { display: flex; flex-direction: column; gap: 5px; font-size: 12px; }
+.preferences-content input:not([type="checkbox"]):not([type="radio"]), .preferences-content select { width: 100%; min-height: 30px; padding: 5px 7px; border: 1px solid #aaa; border-radius: 2px; background: #fff; color: #222; font: inherit; }
+.preferences-content .preferences-check { flex-direction: row; align-items: center; gap: 8px; }
+.preferences-content fieldset { display: flex; flex-direction: column; gap: 8px; padding: 10px 12px; border: 1px solid #ccc; }
+.preferences-content fieldset legend { padding: 0 5px; font-size: 12px; }
+.preferences-grid { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 12px; }
+.preferences-path { display: flex; gap: 6px; }
+.preferences-path input { min-width: 0; flex: 1; }
+.preferences-note { color: #666; font-size: 12px; line-height: 1.45; }
+.preferences-error { padding: 7px 9px; border: 1px solid #c33; border-radius: 3px; background: #fff0f0; color: #a00; }
+.preferences-actions { display: flex; justify-content: flex-end; gap: 8px; padding-top: 12px; border-top: 1px solid #ccc; }
+.theme-dark { background: #202124; color: #e8eaed; }
+.theme-dark .menubar, .theme-dark .toolbar, .theme-dark .statusbar, .theme-dark .family-bar { background: #303134; color: #e8eaed; border-color: #555; }
+.theme-dark .menu-title { color: #e7c99d; }
+.theme-dark .menu-doc, .theme-dark .tb-label { color: #c4c7c5; }
+.theme-dark .menu-dropdown, .theme-dark .tb, .theme-dark .family-btn { background: #3c4043; border-color: #666; color: #e8eaed; }
+.theme-dark .menu-submenu-items { background: #3c4043; border-color: #666; }
+.theme-dark .menu-dropdown button:hover:not(:disabled), .theme-dark .family-btn:hover, .theme-dark .family-btn.active { background: #315b91; color: #fff; }
+.theme-dark .palette-pane, .theme-dark .editor-pane, .theme-dark .model-pane { background: #292a2d; border-color: #555; }
+.theme-dark .pane-title { background: linear-gradient(#3c4043, #303134); border-color: #555; color: #e8eaed; }
+.theme-dark .pane-subtitle { background: #303134; border-color: #555; color: #c4c7c5; }
+.theme-dark .sign-grid, .theme-dark .sign-btn, .theme-dark .editor-canvas, .theme-dark .jsesh-editor-host, .theme-dark .sign-info, .theme-dark .result-box, .theme-dark .json-box { background: #202124; color: #e8eaed; border-color: #555; }
+.theme-dark .sign-glyph { color: #e8eaed; }
+.theme-dark .sign-code, .theme-dark .empty-editor, .theme-dark .empty-editor .muted { color: #c4c7c5; }
+.theme-dark .mdc-textarea, .theme-dark .palette-search input, .theme-dark .sign-code-input { background: #202124; color: #e8eaed; border-color: #666; }
+.theme-dark .about-dialog, .theme-dark .preferences-dialog { background: #292a2d; color: #e8eaed; border-color: #555; }
+.theme-dark .preferences-content input:not([type="checkbox"]):not([type="radio"]), .theme-dark .preferences-content select { background: #202124; color: #e8eaed; border-color: #666; }
+.theme-dark .preferences-tabs { border-color: #555; }
+.theme-dark .preferences-tabs button.active { background: #292a2d; border-color: #555; border-bottom-color: #292a2d; }
+.theme-dark .preferences-content fieldset, .theme-dark .preferences-actions { border-color: #555; }
+.theme-dark .preferences-note { color: #bdc1c6; }
+.theme-dark .preferences-error { background: #3b2020; color: #ffb4ab; border-color: #a44; }
 
 /* Toolbar */
 .toolbar { display: flex; align-items: center; gap: 6px; padding: 4px 8px; background: #f0f0f0; border-bottom: 1px solid #aca899; flex-wrap: wrap; }

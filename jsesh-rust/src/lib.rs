@@ -22,6 +22,7 @@ pub mod layout_settings;
 pub mod document_preferences;
 pub mod base64;
 pub mod embedded_signs;
+pub mod sign_info_events;
 
 pub use model::*;
 pub use undo::*;
@@ -33,3 +34,4 @@ pub use writer::*;
 pub use render::*;
 pub use glyphs::*;
 pub use io::*;
+pub use sign_info_events::*;
