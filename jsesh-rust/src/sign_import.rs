@@ -26,7 +26,16 @@ pub fn is_valid_glyph_code(code: &str) -> bool {
         return false;
     }
     trimmed.chars().all(|c| {
-        !c.is_whitespace() && c != '/' && c != '\\' && c != ':' && c != '*' && c != '?' && c != '"' && c != '<' && c != '>' && c != '|'
+        !c.is_whitespace()
+            && c != '/'
+            && c != '\\'
+            && c != ':'
+            && c != '*'
+            && c != '?'
+            && c != '"'
+            && c != '<'
+            && c != '>'
+            && c != '|'
     })
 }
 
@@ -525,7 +534,7 @@ fn arc_to_cubics(
     }
 }
 
-fn extract_svg_segments(xml: &str) -> Result<(Vec<PathSegment>, bool), String> {
+pub fn extract_svg_segments(xml: &str) -> Result<(Vec<PathSegment>, bool), String> {
     let mut segments = Vec::new();
     let mut even_odd = false;
     let mut group_stack: Vec<Matrix> = vec![IDENTITY];
@@ -881,9 +890,7 @@ fn parse_svg_transform(spec: &str) -> Matrix {
             nums.push(v);
         }
         let m = match name.as_str() {
-            "matrix" if nums.len() >= 6 => {
-                [nums[0], nums[1], nums[2], nums[3], nums[4], nums[5]]
-            }
+            "matrix" if nums.len() >= 6 => [nums[0], nums[1], nums[2], nums[3], nums[4], nums[5]],
             "translate" if !nums.is_empty() => {
                 translation(nums[0], nums.get(1).copied().unwrap_or(0.0))
             }
@@ -904,12 +911,8 @@ fn parse_svg_transform(spec: &str) -> Matrix {
                     rotation(deg)
                 }
             }
-            "skewx" if !nums.is_empty() => {
-                [1.0, 0.0, nums[0].to_radians().tan(), 1.0, 0.0, 0.0]
-            }
-            "skewy" if !nums.is_empty() => {
-                [1.0, nums[0].to_radians().tan(), 0.0, 1.0, 0.0, 0.0]
-            }
+            "skewx" if !nums.is_empty() => [1.0, 0.0, nums[0].to_radians().tan(), 1.0, 0.0, 0.0],
+            "skewy" if !nums.is_empty() => [1.0, nums[0].to_radians().tan(), 0.0, 1.0, 0.0, 0.0],
             _ => IDENTITY,
         };
         ctm = concatenate(ctm, m);
@@ -985,7 +988,20 @@ impl<'a> BzrCursor<'a> {
     }
 }
 
-pub fn inspect_bzr_bytes(bytes: &[u8]) -> Result<Vec<ImportedSignCandidate>, String> {
+/// A glyph read from a BZR font, in the font's original coordinate system.
+#[derive(Debug, Clone)]
+pub struct BzrGlyph {
+    pub char_code: u8,
+    /// Path segments in the original BZR coordinate system (y already flipped).
+    pub segments: Vec<PathSegment>,
+    /// Bounding box as stored in the BZR char record.
+    pub width: f64,
+    pub height: f64,
+    pub bbox_x: f64,
+    pub bbox_y: f64,
+}
+
+pub fn read_bzr_glyphs(bytes: &[u8]) -> Result<Vec<BzrGlyph>, String> {
     let mut cur = BzrCursor::new(bytes);
     let size = cur.read_bdouble()?;
     if !size.is_finite() || size <= 0.0 {
@@ -1000,21 +1016,25 @@ pub fn inspect_bzr_bytes(bytes: &[u8]) -> Result<Vec<ImportedSignCandidate>, Str
             break;
         }
         if op != b'b' && op != b'B' {
-            return Err(format!("Unexpected BZR opcode 0x{op:02x} expecting char start"));
+            return Err(format!(
+                "Unexpected BZR opcode 0x{op:02x} expecting char start"
+            ));
         }
         let char_code = cur.read_u8()?;
-        let ury = if op == b'B' {
-            let _width = cur.read_sdouble()? * size;
-            let _llx = cur.read_sdouble()? * size;
-            let _lly = cur.read_sdouble()? * size;
-            let _urx = cur.read_sdouble()? * size;
-            cur.read_sdouble()? * size
+        let (width, llx, lly, urx, ury) = if op == b'B' {
+            let width = cur.read_sdouble()? * size;
+            let llx = cur.read_sdouble()? * size;
+            let lly = cur.read_sdouble()? * size;
+            let urx = cur.read_sdouble()? * size;
+            let ury = cur.read_sdouble()? * size;
+            (width, llx, lly, urx, ury)
         } else {
-            let _width = cur.read_bdouble()? * size;
-            let _llx = cur.read_bdouble()? * size;
-            let _lly = cur.read_bdouble()? * size;
-            let _urx = cur.read_bdouble()? * size;
-            cur.read_bdouble()? * size
+            let width = cur.read_bdouble()? * size;
+            let llx = cur.read_bdouble()? * size;
+            let lly = cur.read_bdouble()? * size;
+            let urx = cur.read_bdouble()? * size;
+            let ury = cur.read_bdouble()? * size;
+            (width, llx, lly, urx, ury)
         };
 
         let mut segments = Vec::new();
@@ -1094,12 +1114,29 @@ pub fn inspect_bzr_bytes(bytes: &[u8]) -> Result<Vec<ImportedSignCandidate>, Str
             }
         }
 
-        if let Ok((normalized, w, h)) = normalize_segments(&segments) {
+        out.push(BzrGlyph {
+            char_code,
+            segments,
+            width: (urx - llx).abs(),
+            height: (ury - lly).abs(),
+            bbox_x: llx,
+            bbox_y: lly,
+        });
+        let _ = width;
+    }
+    Ok(out)
+}
+
+pub fn inspect_bzr_bytes(bytes: &[u8]) -> Result<Vec<ImportedSignCandidate>, String> {
+    let glyphs = read_bzr_glyphs(bytes)?;
+    let mut out = Vec::new();
+    for glyph in glyphs {
+        if let Ok((normalized, w, h)) = normalize_segments(&glyph.segments) {
             let d = path_to_string(&normalized);
-            let code_name = if (char_code as char).is_ascii_alphanumeric() {
-                format!("bzr_{}", char_code as char)
+            let code_name = if (glyph.char_code as char).is_ascii_alphanumeric() {
+                format!("bzr_{}", glyph.char_code as char)
             } else {
-                format!("bzr_{char_code:03}")
+                format!("bzr_{:03}", glyph.char_code)
             };
             out.push(ImportedSignCandidate {
                 suggested_code: code_name,
@@ -1110,7 +1147,6 @@ pub fn inspect_bzr_bytes(bytes: &[u8]) -> Result<Vec<ImportedSignCandidate>, Str
             });
         }
     }
-
     if out.is_empty() {
         return Err("No drawable glyphs found in BZR file".to_string());
     }
@@ -1271,14 +1307,7 @@ pub fn inspect_tml_str(input: &str) -> Result<Vec<ImportedSignCandidate>, String
                 if let Some(sub) = contour[idx].as_list() {
                     if let Some(op) = sub.first().and_then(TclVal::as_str) {
                         if op == "s" && sub.len() >= 7 {
-                            if let (
-                                Some(c1x),
-                                Some(c1y),
-                                Some(c2x),
-                                Some(c2y),
-                                Some(x),
-                                Some(y),
-                            ) = (
+                            if let (Some(c1x), Some(c1y), Some(c2x), Some(c2y), Some(x), Some(y)) = (
                                 sub[1].as_f64(),
                                 sub[2].as_f64(),
                                 sub[3].as_f64(),
@@ -1286,9 +1315,7 @@ pub fn inspect_tml_str(input: &str) -> Result<Vec<ImportedSignCandidate>, String
                                 sub[5].as_f64(),
                                 sub[6].as_f64(),
                             ) {
-                                segments.push(PathSegment::C(
-                                    c1x, -c1y, c2x, -c2y, x, -y,
-                                ));
+                                segments.push(PathSegment::C(c1x, -c1y, c2x, -c2y, x, -y));
                             }
                         } else if op == "l" && sub.len() >= 3 {
                             if let (Some(x), Some(y)) = (sub[1].as_f64(), sub[2].as_f64()) {
@@ -1299,14 +1326,7 @@ pub fn inspect_tml_str(input: &str) -> Result<Vec<ImportedSignCandidate>, String
                     idx += 1;
                 } else if let Some(op) = contour[idx].as_str() {
                     if op == "s" && idx + 6 < contour.len() {
-                        if let (
-                            Some(c1x),
-                            Some(c1y),
-                            Some(c2x),
-                            Some(c2y),
-                            Some(x),
-                            Some(y),
-                        ) = (
+                        if let (Some(c1x), Some(c1y), Some(c2x), Some(c2y), Some(x), Some(y)) = (
                             contour[idx + 1].as_f64(),
                             contour[idx + 2].as_f64(),
                             contour[idx + 3].as_f64(),

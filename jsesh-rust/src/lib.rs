@@ -16,6 +16,7 @@ pub mod editor;
 pub mod embedded_signs;
 pub mod export;
 pub mod glossary;
+pub mod glyph_export;
 pub mod glyphs;
 pub mod importer;
 pub mod io;
