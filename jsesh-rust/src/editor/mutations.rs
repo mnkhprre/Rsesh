@@ -2,14 +2,25 @@
 
 use uuid::Uuid;
 
-use crate::editor::session::{is_cadrat_groupable, item_mdc, EditorSession};
+use crate::editor::session::{
+    is_cadrat_groupable, item_mdc, resolve_scope_items, EditorSession,
+};
+use crate::glyphs::GlyphProvider;
+use crate::layout_settings::{LayoutDirection, LayoutOrientation, SettingValue};
 use crate::mdcreader::parse_mdc_structural;
 use crate::model::{
-    Cadrat, HBox, Hieroglyph, HieroglyphPosition, HieroglyphicText, Modifier, TopItem,
-    TopItemState,
+    Cadrat, HBox, Hieroglyph, HieroglyphPosition, HieroglyphicText, Insert, Ligature, Modifier,
+    TopItem, TopItemState, Zone,
 };
 use crate::render::glyph_drawer::resolve_hieroglyph_info;
-use crate::shared_vocabulary::WordEnding;
+use crate::render::insert::{
+    enlarged_frame, fit_insertion, FitRequest, HorizontalSide, VerticalSide, ViewOutlineExtractor,
+};
+use crate::render::style::JSeshStyle;
+use crate::render::text::ApproximateTextMeasurer;
+use crate::render::view::Rect;
+use crate::render::{default_glyph_provider, lay_out_model};
+use crate::shared_vocabulary::{InsertionDirection, WordEnding};
 use crate::writer::to_mdc;
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -25,15 +36,36 @@ pub struct FindOutcome {
     pub span: usize,
 }
 
-fn target_slice_range(session: &EditorSession) -> Option<(usize, usize)> {
-    let st = session.state();
-    if st.selection > 0 {
-        Some((st.selection_start, st.selection_end))
-    } else if st.caret > 0 {
-        Some((st.caret - 1, st.caret))
-    } else {
-        None
+#[derive(Debug, Clone, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct ZoneParametersPayload {
+    pub layout: String,
+    pub dir: String,
+    pub scale: i32,
+    #[serde(default)]
+    pub width: Option<i32>,
+    #[serde(default)]
+    pub height: Option<i32>,
+    #[serde(default)]
+    pub tab_gap: Option<i32>,
+    #[serde(default)]
+    pub separator: Option<i32>,
+    pub frame: bool,
+    pub fill: bool,
+}
+
+fn target_two_or_selection(session: &EditorSession) -> Option<(Vec<usize>, usize, usize)> {
+    let (scope_path, start, end) = session.effective_scope_selection();
+    if end - start >= 2 {
+        return Some((scope_path, start, end));
     }
+    if end == start && session.is_in_scope_gap() {
+        let c = session.caret();
+        if c >= 2 {
+            return Some((scope_path, c - 2, c));
+        }
+    }
+    None
 }
 
 fn visit_top_items_mut(items: &mut [TopItem], visitor: &mut impl FnMut(&mut TopItem)) {
@@ -187,15 +219,18 @@ fn set_hieroglyph_scale(h: &mut Hieroglyph, percent: i32) {
     }
 }
 
-fn replace_target_items(session: &mut EditorSession, start: usize, end: usize, items: Vec<TopItem>) {
+fn replace_target_items_in_scope(
+    session: &mut EditorSession,
+    scope_path: &[usize],
+    start: usize,
+    end: usize,
+    items: Vec<TopItem>,
+) {
     let updated_mdc = to_mdc(&HieroglyphicText {
         top_items: items,
         ..Default::default()
     });
-    if session.state().selection == 0 {
-        session.move_caret(start, false);
-        session.move_caret(end, true);
-    }
+    session.select_range_in_scope(scope_path, start, end);
     session.insert_mdc(&updated_mdc);
 }
 
@@ -207,20 +242,22 @@ fn mutate_target_items<F>(
 where
     F: FnOnce(&mut Vec<TopItem>) -> Result<(), String>,
 {
-    let Some((start, end)) = target_slice_range(session) else {
+    let Some((scope_path, start, end)) = session.target_slice_in_scope() else {
         return MutationOutcome {
             applied: false,
             message: "Select a sign or place the cursor after one".to_string(),
         };
     };
-    let mut items = session.text().top_items[start..end].to_vec();
+    let mut items = resolve_scope_items(session.text(), &scope_path)
+        .map(|s| s[start..end].to_vec())
+        .unwrap_or_default();
     if let Err(msg) = mutator(&mut items) {
         return MutationOutcome {
             applied: false,
             message: msg,
         };
     }
-    replace_target_items(session, start, end, items);
+    replace_target_items_in_scope(session, &scope_path, start, end, items);
     MutationOutcome {
         applied: true,
         message: status_label.to_string(),
@@ -229,12 +266,15 @@ where
 
 /// The selected MdC with `sid` modifiers stripped (matching `selectedMdc` in `App.vue`).
 pub fn selected_mdc(session: &EditorSession) -> String {
-    let st = session.state();
-    if st.selection == 0 {
+    let (scope_path, start, end) = session.effective_scope_selection();
+    if end <= start {
         return String::new();
     }
+    let slice = resolve_scope_items(session.text(), &scope_path)
+        .map(|s| s[start..end].to_vec())
+        .unwrap_or_default();
     let mut text = HieroglyphicText {
-        top_items: session.text().top_items[st.selection_start..st.selection_end].to_vec(),
+        top_items: slice,
         ..Default::default()
     };
     visit_text_hieroglyphs_mut(&mut text, &mut |h| {
@@ -245,8 +285,8 @@ pub fn selected_mdc(session: &EditorSession) -> String {
 
 /// The target range's MdC string (for Edit Group dialog).
 pub fn target_group_mdc(session: &EditorSession) -> Option<String> {
-    let (start, end) = target_slice_range(session)?;
-    let items = session.text().top_items[start..end].to_vec();
+    let (scope_path, start, end) = session.target_slice_in_scope()?;
+    let items = resolve_scope_items(session.text(), &scope_path)?[start..end].to_vec();
     let mdc = to_mdc(&HieroglyphicText {
         top_items: items,
         ..Default::default()
@@ -479,13 +519,15 @@ fn is_half_space_hbox(hbox: &HBox) -> bool {
 }
 
 pub fn center_target_group(session: &mut EditorSession) -> MutationOutcome {
-    let Some((start, end)) = target_slice_range(session) else {
+    let Some((scope_path, start, end)) = session.target_slice_in_scope() else {
         return MutationOutcome {
             applied: false,
             message: "Select or place cursor after a sign or group to center".to_string(),
         };
     };
-    let slice = session.text().top_items[start..end].to_vec();
+    let slice = resolve_scope_items(session.text(), &scope_path)
+        .map(|s| s[start..end].to_vec())
+        .unwrap_or_default();
     if slice.len() == 1 {
         if let TopItem::Cadrat(c) = &slice[0] {
             if c.h_boxes.len() >= 3
@@ -499,7 +541,13 @@ pub fn center_target_group(session: &mut EditorSession) -> MutationOutcome {
                     .iter()
                     .flat_map(|hbox| hbox.elements.iter().cloned())
                     .collect();
-                replace_target_items(session, start, end, vec![TopItem::Cadrat(unwrapped)]);
+                replace_target_items_in_scope(
+                    session,
+                    &scope_path,
+                    start,
+                    end,
+                    vec![TopItem::Cadrat(unwrapped)],
+                );
                 return MutationOutcome {
                     applied: true,
                     message: "Removed vertical centering".to_string(),
@@ -525,10 +573,7 @@ pub fn center_target_group(session: &mut EditorSession) -> MutationOutcome {
             message: "Nothing to center".to_string(),
         };
     }
-    if session.state().selection == 0 {
-        session.move_caret(start, false);
-        session.move_caret(end, true);
-    }
+    session.select_range_in_scope(&scope_path, start, end);
     session.insert_mdc(&format!(".:{inner}:."));
     MutationOutcome {
         applied: true,
@@ -594,21 +639,15 @@ fn format_legacy_inner_group(items: &[TopItem]) -> Option<String> {
 }
 
 pub fn legacy_ligature(session: &mut EditorSession, group_before: bool) -> MutationOutcome {
-    let st = session.state();
-    let (start, end) = if st.selection >= 2 {
-        (st.selection_start, st.selection_end)
-    } else if st.caret >= 2 {
-        (st.caret - 2, st.caret)
-    } else {
-        (0, 0)
-    };
-    if end - start < 2 {
+    let Some((scope_path, start, end)) = target_two_or_selection(session) else {
         return MutationOutcome {
             applied: false,
             message: "Select or place cursor after two items for a legacy ligature".to_string(),
         };
-    }
-    let slice = &session.text().top_items[start..end];
+    };
+    let slice = resolve_scope_items(session.text(), &scope_path)
+        .map(|s| s[start..end].to_vec())
+        .unwrap_or_default();
     let mdc = if group_before {
         let Some(anchor) = extract_single_hieroglyph_mdc(&slice[slice.len() - 1]) else {
             return MutationOutcome {
@@ -638,10 +677,7 @@ pub fn legacy_ligature(session: &mut EditorSession, group_before: bool) -> Mutat
         };
         format!("{anchor}&&&{after}")
     };
-    if st.selection == 0 {
-        session.move_caret(start, false);
-        session.move_caret(end, true);
-    }
+    session.select_range_in_scope(&scope_path, start, end);
     let change = session.insert_mdc(&mdc);
     if change.layout {
         MutationOutcome {
@@ -698,22 +734,64 @@ pub fn toggle_fill_tab_cell(session: &mut EditorSession) -> MutationOutcome {
     })
 }
 
+fn parse_cartouche_spec(spec: Option<&str>) -> (char, u8, u8) {
+    let raw = spec.map(str::trim).unwrap_or("");
+    if raw.is_empty() {
+        return ('c', 1, 2);
+    }
+    let parts: Vec<&str> = raw.split(':').collect();
+    let t = parts[0]
+        .chars()
+        .next()
+        .map(|c| c.to_ascii_lowercase())
+        .filter(|c| matches!(c, 'c' | 's' | 'h' | 'f' | 'g'))
+        .unwrap_or('c');
+    let start = parts
+        .get(1)
+        .and_then(|s| s.parse::<u8>().ok())
+        .filter(|&d| d <= 3)
+        .unwrap_or(1);
+    let end = parts
+        .get(2)
+        .and_then(|s| s.parse::<u8>().ok())
+        .filter(|&d| d <= 3)
+        .unwrap_or(2);
+    (t, start, end)
+}
+
+fn format_cartouche_tags(kind: char, start: u8, end: u8) -> (String, String) {
+    if start == 1 && end == 2 {
+        let open = if kind == 'c' {
+            "<-".to_string()
+        } else {
+            format!("<{}-", kind.to_ascii_uppercase())
+        };
+        return (open, "->".to_string());
+    }
+    let t = if kind == 'c' {
+        String::new()
+    } else {
+        kind.to_string()
+    };
+    (format!("<{t}{start}-"), format!("-{t}{end}>"))
+}
+
 pub fn wrap_selection_in_cartouche(
     session: &mut EditorSession,
     type_code: Option<&str>,
 ) -> MutationOutcome {
-    let prefix = match type_code.map(str::trim).filter(|s| !s.is_empty()) {
-        Some(code) => format!("<{code}-"),
-        None => "<-".to_string(),
-    };
-    let Some((start, end)) = target_slice_range(session) else {
-        session.insert_mdc(&format!("{prefix}A1->"));
+    let (kind, start_part, end_part) = parse_cartouche_spec(type_code);
+    let (open, close) = format_cartouche_tags(kind, start_part, end_part);
+    let Some((scope_path, start, end)) = session.target_slice_in_scope() else {
+        session.insert_mdc(&format!("{open}A1{close}"));
         return MutationOutcome {
             applied: true,
             message: "Inserted cartouche".to_string(),
         };
     };
-    let items = session.text().top_items[start..end].to_vec();
+    let items = resolve_scope_items(session.text(), &scope_path)
+        .map(|s| s[start..end].to_vec())
+        .unwrap_or_default();
     let inner = to_mdc(&HieroglyphicText {
         top_items: items,
         ..Default::default()
@@ -721,11 +799,13 @@ pub fn wrap_selection_in_cartouche(
     .trim_end_matches('-')
     .trim()
     .to_string();
-    if session.state().selection == 0 {
-        session.move_caret(start, false);
-        session.move_caret(end, true);
-    }
-    session.insert_mdc(&format!("{prefix}{inner}->"));
+    let inner = if inner.is_empty() {
+        "A1".to_string()
+    } else {
+        inner
+    };
+    session.select_range_in_scope(&scope_path, start, end);
+    session.insert_mdc(&format!("{open}{inner}{close}"));
     MutationOutcome {
         applied: true,
         message: "Wrapped in enclosure".to_string(),
@@ -748,24 +828,23 @@ pub fn wrap_selection_in_philology(session: &mut EditorSession, kind: &str) -> M
             message: format!("Unknown philology kind: {kind}"),
         };
     };
-    let Some((start, end)) = target_slice_range(session) else {
+    let Some((scope_path, start, end)) = session.target_slice_in_scope() else {
         session.insert_mdc(&format!("{open}-..-{close}"));
         return MutationOutcome {
             applied: true,
             message: format!("Inserted {kind} markup"),
         };
     };
-    let items = session.text().top_items[start..end].to_vec();
+    let items = resolve_scope_items(session.text(), &scope_path)
+        .map(|s| s[start..end].to_vec())
+        .unwrap_or_default();
     let raw_inner = to_mdc(&HieroglyphicText {
         top_items: items,
         ..Default::default()
     });
     let inner = raw_inner.trim_end_matches('-').trim();
     let inner = if inner.is_empty() { ".." } else { inner };
-    if session.state().selection == 0 {
-        session.move_caret(start, false);
-        session.move_caret(end, true);
-    }
+    session.select_range_in_scope(&scope_path, start, end);
     session.insert_mdc(&format!("{open}-{inner}-{close}"));
     MutationOutcome {
         applied: true,
@@ -787,19 +866,26 @@ fn push_exploded_inner_element(el: &TopItem, out: &mut Vec<TopItem>) {
 }
 
 pub fn explode_target_group(session: &mut EditorSession) -> MutationOutcome {
-    let Some((start, end)) = target_slice_range(session) else {
+    let Some((scope_path, start, end)) = session.target_slice_in_scope() else {
         return MutationOutcome {
             applied: false,
             message: "Select or place cursor after a group to explode".to_string(),
         };
     };
+    let slice = resolve_scope_items(session.text(), &scope_path)
+        .map(|s| s[start..end].to_vec())
+        .unwrap_or_default();
     let mut out_items: Vec<TopItem> = Vec::new();
-    for raw in &session.text().top_items[start..end] {
+    for raw in &slice {
         match raw {
             TopItem::Cartouche(cart) => out_items.extend(cart.text.top_items.iter().cloned()),
             TopItem::Stack(stack) => {
                 out_items.extend(stack.first_items.iter().cloned());
                 out_items.extend(stack.second_items.iter().cloned());
+            }
+            TopItem::Insert(ins) => {
+                out_items.extend(ins.first_items.iter().cloned());
+                out_items.extend(ins.second_items.iter().cloned());
             }
             TopItem::SubCadrat(sub) => out_items.extend(sub.content.iter().cloned()),
             TopItem::Philology(p) => out_items.extend(p.content.iter().cloned()),
@@ -824,6 +910,10 @@ pub fn explode_target_group(session: &mut EditorSession) -> MutationOutcome {
                     Some(TopItem::Stack(stack)) => {
                         out_items.extend(stack.first_items.iter().cloned());
                         out_items.extend(stack.second_items.iter().cloned());
+                    }
+                    Some(TopItem::Insert(ins)) => {
+                        out_items.extend(ins.first_items.iter().cloned());
+                        out_items.extend(ins.second_items.iter().cloned());
                     }
                     Some(TopItem::SubCadrat(sub)) => {
                         out_items.extend(sub.content.iter().cloned());
@@ -853,7 +943,7 @@ pub fn explode_target_group(session: &mut EditorSession) -> MutationOutcome {
             message: "Nothing to explode in selection".to_string(),
         };
     }
-    replace_target_items(session, start, end, out_items);
+    replace_target_items_in_scope(session, &scope_path, start, end, out_items);
     MutationOutcome {
         applied: true,
         message: "Exploded group".to_string(),
@@ -861,21 +951,15 @@ pub fn explode_target_group(session: &mut EditorSession) -> MutationOutcome {
 }
 
 pub fn stack_target_group(session: &mut EditorSession) -> MutationOutcome {
-    let st = session.state();
-    let (start, end) = if st.selection >= 2 {
-        (st.selection_start, st.selection_end)
-    } else if st.caret >= 2 {
-        (st.caret - 2, st.caret)
-    } else {
-        (0, 0)
-    };
-    if end - start < 2 {
+    let Some((scope_path, start, end)) = target_two_or_selection(session) else {
         return MutationOutcome {
             applied: false,
             message: "Select or place cursor after two quadrats to stack".to_string(),
         };
-    }
-    let items = session.text().top_items[start..end].to_vec();
+    };
+    let items = resolve_scope_items(session.text(), &scope_path)
+        .map(|s| s[start..end].to_vec())
+        .unwrap_or_default();
     let first_mdc = to_mdc(&HieroglyphicText {
         top_items: vec![items[0].clone()],
         ..Default::default()
@@ -890,10 +974,7 @@ pub fn stack_target_group(session: &mut EditorSession) -> MutationOutcome {
     .trim_end_matches('-')
     .trim()
     .to_string();
-    if st.selection == 0 {
-        session.move_caret(start, false);
-        session.move_caret(end, true);
-    }
+    session.select_range_in_scope(&scope_path, start, end);
     session.insert_mdc(&format!("%stack({first_mdc},{second_mdc})"));
     MutationOutcome {
         applied: true,
@@ -901,8 +982,244 @@ pub fn stack_target_group(session: &mut EditorSession) -> MutationOutcome {
     }
 }
 
+fn collect_hieroglyphs_from_item(item: &TopItem, out: &mut Vec<Hieroglyph>) {
+    match item {
+        TopItem::Hieroglyph(h) => out.push(h.clone()),
+        TopItem::Cadrat(c) => {
+            if !c.h_boxes.is_empty() {
+                for hb in &c.h_boxes {
+                    for el in &hb.elements {
+                        collect_hieroglyphs_from_item(el, out);
+                    }
+                }
+            } else {
+                for el in &c.children {
+                    collect_hieroglyphs_from_item(el, out);
+                }
+            }
+        }
+        TopItem::Ligature(l) => out.extend(l.hieroglyphs.iter().cloned()),
+        TopItem::AbsoluteGroup(g) => out.extend(g.hieroglyphs.iter().cloned()),
+        TopItem::Overwrite(o) => {
+            out.push(o.first.clone());
+            out.push(o.second.clone());
+        }
+        TopItem::SubCadrat(s) => {
+            for it in &s.content {
+                collect_hieroglyphs_from_item(it, out);
+            }
+        }
+        TopItem::Philology(p) => {
+            for it in &p.content {
+                collect_hieroglyphs_from_item(it, out);
+            }
+        }
+        TopItem::Insert(i) => {
+            for it in &i.first_items {
+                collect_hieroglyphs_from_item(it, out);
+            }
+            for it in &i.second_items {
+                collect_hieroglyphs_from_item(it, out);
+            }
+        }
+        TopItem::Stack(s) => {
+            for it in &s.first_items {
+                collect_hieroglyphs_from_item(it, out);
+            }
+            for it in &s.second_items {
+                collect_hieroglyphs_from_item(it, out);
+            }
+        }
+        TopItem::ComplexLigature(cl) => {
+            if let Some(b) = &cl.before_group {
+                collect_hieroglyphs_from_item(b, out);
+            }
+            out.push(cl.hieroglyph.clone());
+            if let Some(a) = &cl.after_group {
+                collect_hieroglyphs_from_item(a, out);
+            }
+        }
+        TopItem::Cartouche(cart) => {
+            for it in &cart.text.top_items {
+                collect_hieroglyphs_from_item(it, out);
+            }
+        }
+        _ => {}
+    }
+}
+
+/// Extracts all individual signs from the selection (or previous items) into a flat ligature (`a&b&c`).
+pub fn ligature_elements(session: &mut EditorSession) -> MutationOutcome {
+    let range = target_two_or_selection(session).or_else(|| session.target_slice_in_scope());
+    let Some((scope_path, start, end)) = range else {
+        return MutationOutcome {
+            applied: false,
+            message: "Select signs or a compound quadrat to ligature".to_string(),
+        };
+    };
+    let slice = resolve_scope_items(session.text(), &scope_path)
+        .map(|s| s[start..end].to_vec())
+        .unwrap_or_default();
+    let mut glyphs = Vec::new();
+    for item in &slice {
+        collect_hieroglyphs_from_item(item, &mut glyphs);
+    }
+    if glyphs.len() < 2 {
+        return MutationOutcome {
+            applied: false,
+            message: "Select at least two signs to ligature".to_string(),
+        };
+    }
+    let is_red = slice.first().is_some_and(|it| it.state().is_red);
+    let lig = TopItem::Ligature(Ligature {
+        hieroglyphs: glyphs,
+        state: TopItemState {
+            is_red,
+            is_shaded: false,
+        },
+    });
+    replace_target_items_in_scope(session, &scope_path, start, end, vec![lig]);
+    MutationOutcome {
+        applied: true,
+        message: "Created ligature from elements".to_string(),
+    }
+}
+
+fn direction_sides(dir: InsertionDirection) -> (HorizontalSide, VerticalSide) {
+    match dir {
+        InsertionDirection::Start => (HorizontalSide::Left, VerticalSide::Center),
+        InsertionDirection::End => (HorizontalSide::Right, VerticalSide::Center),
+        InsertionDirection::Top => (HorizontalSide::Center, VerticalSide::Top),
+        InsertionDirection::Bottom => (HorizontalSide::Center, VerticalSide::Bottom),
+        InsertionDirection::TopStart => (HorizontalSide::Left, VerticalSide::Top),
+        InsertionDirection::BottomStart => (HorizontalSide::Left, VerticalSide::Bottom),
+        InsertionDirection::TopEnd => (HorizontalSide::Right, VerticalSide::Top),
+        InsertionDirection::BottomEnd => (HorizontalSide::Right, VerticalSide::Bottom),
+        InsertionDirection::Center => (HorizontalSide::Center, VerticalSide::Center),
+    }
+}
+
+pub fn group_as_insertion(session: &mut EditorSession) -> MutationOutcome {
+    group_as_insertion_with_glyphs(session, default_glyph_provider())
+}
+
+pub fn group_as_insertion_with_glyphs(
+    session: &mut EditorSession,
+    glyphs: &dyn GlyphProvider,
+) -> MutationOutcome {
+    let Some((scope_path, start, end)) = target_two_or_selection(session) else {
+        return MutationOutcome {
+            applied: false,
+            message: "Select or place cursor after two quadrats to insert".to_string(),
+        };
+    };
+    let slice = resolve_scope_items(session.text(), &scope_path)
+        .map(|s| s[start..end].to_vec())
+        .unwrap_or_default();
+    if slice.len() != 2 || !slice.iter().all(is_cadrat_groupable) {
+        return MutationOutcome {
+            applied: false,
+            message: "Insertion requires exactly two hieroglyphic groups".to_string(),
+        };
+    }
+
+    let first_items = vec![slice[0].clone()];
+    let second_items = vec![slice[1].clone()];
+    let is_red = slice[0].state().is_red;
+
+    let style = JSeshStyle::default();
+    let measurer = ApproximateTextMeasurer;
+    let first_model = HieroglyphicText {
+        top_items: first_items.clone(),
+        ..Default::default()
+    };
+    let second_model = HieroglyphicText {
+        top_items: second_items.clone(),
+        ..Default::default()
+    };
+
+    let mut best_dir = InsertionDirection::TopEnd;
+    let mut best_target: u8 = 1;
+    let mut best_scale: f64 = -1.0;
+
+    if let (Ok(l1), Ok(l2)) = (
+        lay_out_model(&first_model, style.clone(), glyphs, &measurer),
+        lay_out_model(&second_model, style.clone(), glyphs, &measurer),
+    ) {
+        if let (Some(v1), Some(v2)) = (l1.view.subviews.first(), l2.view.subviews.first()) {
+            let base_scale = style.geometry.standard_sign_height / l1.drawer.get_height_of_a1().max(1e-6);
+            let extractor = ViewOutlineExtractor::new(
+                &l1.drawer,
+                base_scale,
+                crate::model::TextDirection::LeftToRight,
+            );
+            let s1 = extractor.outlines(v1);
+            let s2 = extractor.outlines(v2);
+            let b1 = Rect::new(0.0, 0.0, v1.width.max(1.0), v1.height.max(1.0));
+            let b2 = Rect::new(0.0, 0.0, v2.width.max(1.0), v2.height.max(1.0));
+
+            let candidates = [
+                InsertionDirection::BottomStart,
+                InsertionDirection::BottomEnd,
+                InsertionDirection::TopEnd,
+                InsertionDirection::TopStart,
+                InsertionDirection::Bottom,
+                InsertionDirection::Top,
+                InsertionDirection::End,
+                InsertionDirection::Start,
+                InsertionDirection::Center,
+            ];
+            for target in [1u8, 2u8] {
+                let (main_shapes, main_box, ins_shapes, ins_box) = if target == 1 {
+                    (&s1, b1, &s2, b2)
+                } else {
+                    (&s2, b2, &s1, b1)
+                };
+                for dir in candidates {
+                    let (h_side, v_side) = direction_sides(dir);
+                    let frame = enlarged_frame(main_box, ins_box, h_side, v_side, 0.0, 0.0);
+                    let placement = fit_insertion(
+                        &FitRequest {
+                            target: main_shapes,
+                            frame,
+                            inserted: ins_shapes,
+                            inserted_box: ins_box,
+                            horizontal: h_side,
+                            vertical: v_side,
+                        },
+                        32,
+                        1,
+                    );
+                    if placement.fits && placement.scale > best_scale + 1e-6 {
+                        best_scale = placement.scale;
+                        best_dir = dir;
+                        best_target = target;
+                    }
+                }
+            }
+        }
+    }
+
+    let inserted = TopItem::Insert(Insert {
+        direction: best_dir,
+        target: best_target,
+        options: Vec::new(),
+        first_items,
+        second_items,
+        state: TopItemState {
+            is_red,
+            is_shaded: false,
+        },
+    });
+    replace_target_items_in_scope(session, &scope_path, start, end, vec![inserted]);
+    MutationOutcome {
+        applied: true,
+        message: format!("Inserted group (dir={})", best_dir.code()),
+    }
+}
+
 pub fn edit_target_group_mdc(session: &mut EditorSession, edited_mdc: &str) -> MutationOutcome {
-    let Some((start, end)) = target_slice_range(session) else {
+    let Some((scope_path, start, end)) = session.target_slice_in_scope() else {
         return MutationOutcome {
             applied: false,
             message: "Select a group or place cursor after one to edit".to_string(),
@@ -920,14 +1237,224 @@ pub fn edit_target_group_mdc(session: &mut EditorSession, edited_mdc: &str) -> M
             message: format!("Invalid MdC: {err:?}"),
         };
     }
-    if session.state().selection == 0 {
-        session.move_caret(start, false);
-        session.move_caret(end, true);
-    }
+    session.select_range_in_scope(&scope_path, start, end);
     session.insert_mdc(edited_mdc);
     MutationOutcome {
         applied: true,
         message: "Updated group MdC".to_string(),
+    }
+}
+
+fn zone_at_path<'a>(text: &'a HieroglyphicText, zone_path: &[usize]) -> Option<&'a Zone> {
+    let (item_idx, scope_path) = zone_path.split_last()?;
+    let items = resolve_scope_items(text, scope_path)?;
+    match items.get(*item_idx)? {
+        TopItem::Zone(z) => Some(z),
+        _ => None,
+    }
+}
+
+fn zone_at_path_mut<'a>(
+    text: &'a mut HieroglyphicText,
+    zone_path: &[usize],
+) -> Option<&'a mut Zone> {
+    let (item_idx, scope_path) = zone_path.split_last()?;
+    let items = crate::editor::session::resolve_scope_items_mut(text, scope_path)?;
+    match items.get_mut(*item_idx)? {
+        TopItem::Zone(z) => Some(z),
+        _ => None,
+    }
+}
+
+pub fn current_zone_params(session: &EditorSession) -> Option<ZoneParametersPayload> {
+    let zone_path = session.innermost_zone_path()?;
+    let zone = zone_at_path(session.text(), &zone_path)?;
+    let layout = zone
+        .properties
+        .layout_settings
+        .iter()
+        .find(|(k, _)| k == "layout")
+        .and_then(|(_, v)| match v {
+            SettingValue::Orientation(LayoutOrientation::Vertical) => Some("columns"),
+            SettingValue::Orientation(LayoutOrientation::Horizontal) => Some("lines"),
+            _ => None,
+        })
+        .unwrap_or("lines")
+        .to_string();
+    let dir = zone
+        .properties
+        .layout_settings
+        .iter()
+        .find(|(k, _)| k == "dir")
+        .and_then(|(_, v)| match v {
+            SettingValue::Direction(LayoutDirection::RightToLeft) => Some("rl"),
+            SettingValue::Direction(LayoutDirection::LeftToRight) => Some("lr"),
+            _ => None,
+        })
+        .unwrap_or("lr")
+        .to_string();
+    Some(ZoneParametersPayload {
+        layout,
+        dir,
+        scale: zone.properties.scale.unwrap_or(100),
+        width: zone.properties.width,
+        height: zone.properties.height,
+        tab_gap: zone.properties.tab_gap,
+        separator: zone.properties.separator,
+        frame: zone.properties.frame,
+        fill: zone.properties.fill,
+    })
+}
+
+pub fn edit_current_zone_params(
+    session: &mut EditorSession,
+    params: &ZoneParametersPayload,
+) -> MutationOutcome {
+    let Some(zone_path) = session.innermost_zone_path() else {
+        return MutationOutcome {
+            applied: false,
+            message: "Cursor is not inside a zone".to_string(),
+        };
+    };
+    let mut updated_text = session.text().clone();
+    let Some(zone) = zone_at_path_mut(&mut updated_text, &zone_path) else {
+        return MutationOutcome {
+            applied: false,
+            message: "Zone not found".to_string(),
+        };
+    };
+
+    let orientation = if params.layout == "columns" {
+        LayoutOrientation::Vertical
+    } else {
+        LayoutOrientation::Horizontal
+    };
+    let direction = if params.dir == "rl" {
+        LayoutDirection::RightToLeft
+    } else {
+        LayoutDirection::LeftToRight
+    };
+    zone.orientation = match orientation {
+        LayoutOrientation::Vertical => crate::model::TextOrientation::Vertical,
+        LayoutOrientation::Horizontal => crate::model::TextOrientation::Horizontal,
+    };
+    zone.properties
+        .layout_settings
+        .retain(|(k, _)| k != "layout" && k != "dir");
+    zone.properties
+        .layout_settings
+        .push(("layout".to_string(), SettingValue::Orientation(orientation)));
+    zone.properties
+        .layout_settings
+        .push(("dir".to_string(), SettingValue::Direction(direction)));
+    zone.properties.scale = if params.scale > 0 && params.scale != 100 {
+        Some(params.scale)
+    } else {
+        None
+    };
+    if params.width.is_some() {
+        zone.properties.width = params.width;
+    }
+    if params.height.is_some() {
+        zone.properties.height = params.height;
+    }
+    if params.tab_gap.is_some() {
+        zone.properties.tab_gap = params.tab_gap;
+    }
+    if params.separator.is_some() {
+        zone.properties.separator = params.separator;
+    }
+    zone.properties.frame = params.frame;
+    zone.properties.fill = params.fill;
+
+    let caret_path = session.caret_path().to_vec();
+    session.replace_text_with_path(updated_text, caret_path, true);
+    MutationOutcome {
+        applied: true,
+        message: "Updated zone settings".to_string(),
+    }
+}
+
+pub fn unwrap_current_zone(session: &mut EditorSession) -> MutationOutcome {
+    let Some(zone_path) = session.innermost_zone_path() else {
+        return MutationOutcome {
+            applied: false,
+            message: "Cursor is not inside a zone".to_string(),
+        };
+    };
+    let Some((&z_idx, parent_scope)) = zone_path.split_last() else {
+        return MutationOutcome {
+            applied: false,
+            message: "Zone not found".to_string(),
+        };
+    };
+    let mut updated_text = session.text().clone();
+    let Some(parent_items) =
+        crate::editor::session::resolve_scope_items_mut(&mut updated_text, parent_scope)
+    else {
+        return MutationOutcome {
+            applied: false,
+            message: "Parent scope not found".to_string(),
+        };
+    };
+    let Some(TopItem::Zone(zone)) = parent_items.get(z_idx).cloned() else {
+        return MutationOutcome {
+            applied: false,
+            message: "Zone not found".to_string(),
+        };
+    };
+    let inner_items = zone.content.items;
+    let inner_len = inner_items.len();
+    parent_items.splice(z_idx..=z_idx, inner_items);
+
+    let zone_scope_len = zone_path.len() + 1;
+    let old_path = session.caret_path();
+    let mut new_path = parent_scope.to_vec();
+    if old_path.len() > zone_scope_len {
+        let k = old_path[zone_scope_len].min(inner_len);
+        new_path.push(z_idx + k);
+        new_path.extend_from_slice(&old_path[zone_scope_len + 1..]);
+    } else {
+        new_path.push(z_idx + inner_len);
+    }
+
+    session.replace_text_with_path(updated_text, new_path, true);
+    MutationOutcome {
+        applied: true,
+        message: "Unwrapped zone".to_string(),
+    }
+}
+
+pub fn select_current_zone(session: &mut EditorSession) -> MutationOutcome {
+    let Some(zone_path) = session.innermost_zone_path() else {
+        return MutationOutcome {
+            applied: false,
+            message: "Cursor is not inside a zone".to_string(),
+        };
+    };
+    let mut zone_scope = zone_path;
+    zone_scope.push(0);
+    let len = resolve_scope_items(session.text(), &zone_scope)
+        .map(|s| s.len())
+        .unwrap_or(0);
+    session.select_range_in_scope(&zone_scope, 0, len);
+    MutationOutcome {
+        applied: true,
+        message: "Selected current zone".to_string(),
+    }
+}
+
+pub fn move_to_parent_zone(session: &mut EditorSession) -> MutationOutcome {
+    let Some(zone_path) = session.innermost_zone_path() else {
+        return MutationOutcome {
+            applied: false,
+            message: "Cursor is not inside a zone".to_string(),
+        };
+    };
+    session.move_caret_path(zone_path, false);
+    MutationOutcome {
+        applied: true,
+        message: "Moved to parent scope".to_string(),
     }
 }
 
@@ -1206,5 +1733,94 @@ mod visual_group_tests {
         assert_eq!(exploded[0].code, "p");
         assert_eq!(exploded[1].code, "t");
         assert!(exploded[1].y > exploded[0].y);
+    }
+}
+
+#[cfg(test)]
+mod ported_menu_mutations_tests {
+    use super::*;
+
+    #[test]
+    fn cartouche_variants_preserve_part_codes() {
+        let mut session = EditorSession::new();
+        assert!(session.set_mdc("r:a", false));
+        let outcome = wrap_selection_in_cartouche(&mut session, Some("s:2:1"));
+        assert!(outcome.applied);
+        assert_eq!(session.state().mdc, "<s2-r:a-s1>");
+
+        let mut session_h = EditorSession::new();
+        assert!(session_h.set_mdc("n", false));
+        let outcome_h = wrap_selection_in_cartouche(&mut session_h, Some("h:3:0"));
+        assert!(outcome_h.applied);
+        assert_eq!(session_h.state().mdc, "<h3-n-h0>");
+
+        let mut session_c = EditorSession::new();
+        assert!(session_c.set_mdc("A1", false));
+        let outcome_c = wrap_selection_in_cartouche(&mut session_c, Some("c:1:1"));
+        assert!(outcome_c.applied);
+        assert_eq!(session_c.state().mdc, "<1-A1-1>");
+    }
+
+    #[test]
+    fn ligature_elements_collects_signs_across_compounds() {
+        let mut session = EditorSession::new();
+        assert!(session.set_mdc("p:t-A1", false));
+        session.move_caret_path(vec![2], false);
+        let outcome = ligature_elements(&mut session);
+        assert!(outcome.applied);
+        assert_eq!(session.state().mdc, "p&t&A1");
+    }
+
+    #[test]
+    fn group_as_insertion_creates_insert_item_for_two_quadrats() {
+        let mut session = EditorSession::new();
+        assert!(session.set_mdc("D21-X1", false));
+        session.move_caret_path(vec![2], false);
+        let outcome = group_as_insertion(&mut session);
+        assert!(outcome.applied);
+        assert!(
+            matches!(session.text().top_items.as_slice(), [TopItem::Insert(_)]),
+            "expected TopItem::Insert, got: {}",
+            session.state().mdc
+        );
+    }
+
+    #[test]
+    fn zone_edit_select_parent_and_unwrap_roundtrip() {
+        let mut session = EditorSession::new();
+        assert!(session.set_mdc("%zone[layout=lines,dir=lr](A1-B1)-G17", false));
+        // Caret at 0..2 inside zone content
+        session.move_caret_path(vec![0, 0, 1], false);
+        let params = current_zone_params(&session).expect("caret is inside zone");
+        assert_eq!(params.layout, "lines");
+        assert_eq!(params.dir, "lr");
+
+        let mut next = params;
+        next.layout = "columns".to_string();
+        next.dir = "rl".to_string();
+        next.frame = true;
+        let edit_out = edit_current_zone_params(&mut session, &next);
+        assert!(edit_out.applied);
+        let reread = current_zone_params(&session).unwrap();
+        assert_eq!(reread.layout, "columns");
+        assert_eq!(reread.dir, "rl");
+        assert!(reread.frame);
+
+        let sel_out = select_current_zone(&mut session);
+        assert!(sel_out.applied);
+        assert_eq!(selected_mdc(&session), "A1-B1");
+
+        let unwrap_out = unwrap_current_zone(&mut session);
+        assert!(unwrap_out.applied);
+        assert_eq!(session.state().mdc, "A1-B1-G17");
+
+        // Re-enter nested zone and move_to_parent_zone exits to outer scope
+        assert!(session.set_mdc("%zone(A1)-G17", false));
+        session.move_caret_path(vec![0, 0, 1], false);
+        assert!(session.state().in_zone);
+        let parent_out = move_to_parent_zone(&mut session);
+        assert!(parent_out.applied);
+        assert!(!session.state().in_zone);
+        assert_eq!(session.caret_path(), &[0]);
     }
 }

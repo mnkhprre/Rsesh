@@ -35,7 +35,13 @@
           <button @click="executeCommand('file.document_settings')">Document Settings…</button>
           <button @click="executeCommand('file.document_resources')">Document Resources…</button>
           <button @click="executeCommand('file.import_custom_sign')">Import Custom Sign…</button>
-          <button @click="executeCommand('file.browse_corpus')">Text Library ▸ Browse Corpus…</button>
+          <div class="menu-submenu">
+            <button>Text Library ▸</button>
+            <div class="menu-submenu-items">
+              <button @click="executeCommand('file.browse_corpus')">Browse Corpus…</button>
+              <button @click="executeCommand('file.export_text_library')">Export Text Library…</button>
+            </div>
+          </div>
           <button v-if="inTauri" @click="executeCommand('file.exit')">Exit</button>
         </div>
       </div>
@@ -50,6 +56,8 @@
           <div class="menu-submenu">
             <button>Copy as ▸</button>
             <div class="menu-submenu-items">
+              <button @click="executeCommand('edit.copy_as.pdf')">PDF</button>
+              <button @click="executeCommand('edit.copy_as.rtf')">RTF</button>
               <button @click="executeCommand('edit.copy_as.mdc')">MdC</button>
               <button @click="executeCommand('edit.copy_as.unicode')">Plain Unicode</button>
               <button @click="executeCommand('edit.copy_as.unicode17')">Unicode V17</button>
@@ -87,6 +95,7 @@
           <button @click="executeCommand('view.toggle_zone_limits')">{{ showZoneLimits ? '✓ ' : '' }}Zone Limits</button>
           <button @click="executeCommand('view.toggle_page_limits')">{{ showPageLimits ? '✓ ' : '' }}Page Limits</button>
           <button @click="executeCommand('view.toggle_wrap_lines')">{{ wrapLines ? '✓ ' : '' }}Wrap Lines</button>
+          <button @click="executeCommand('view.toggle_inner_cursor')">{{ wysiwygState.innerCursor ? '✓ ' : '' }}Inner Cursor</button>
         </div>
       </div>
 
@@ -114,9 +123,114 @@
           <button @click="executeCommand('insert.red_point')">Red Point (o)</button>
           <button @click="executeCommand('insert.black_point')">Black Point (O)</button>
           <button @click="executeCommand('insert.tab')">Tab (%tab)</button>
-          <button @click="executeCommand('insert.cartouche.cartouche')">Cartouche</button>
-          <button @click="executeCommand('insert.cartouche.serekh')">Serekh</button>
-          <button @click="executeCommand('insert.cartouche.hwt')">Hwt</button>
+          <div class="menu-submenu">
+            <button>Cartouche ▸</button>
+            <div class="menu-submenu-items">
+              <button @click="executeCommand('insert.cartouche.cartouche')">Cartouche</button>
+              <div class="menu-submenu">
+                <button>Cartouche Variants ▸</button>
+                <div class="menu-submenu-items">
+                  <button @click="executeCommand('insert.cartouche.c:1:1')">Start / Start (&lt;1-…-1&gt;)</button>
+                  <button @click="executeCommand('insert.cartouche.c:2:1')">End / Start (&lt;2-…-1&gt;)</button>
+                  <button @click="executeCommand('insert.cartouche.c:0:1')">Open / Start (&lt;0-…-1&gt;)</button>
+                  <button @click="executeCommand('insert.cartouche.c:1:0')">Start / Open (&lt;1-…-0&gt;)</button>
+                  <button @click="executeCommand('insert.cartouche.c:2:0')">End / Open (&lt;2-…-0&gt;)</button>
+                  <button @click="executeCommand('insert.cartouche.c:0:2')">Open / End (&lt;0-…-2&gt;)</button>
+                </div>
+              </div>
+              <button @click="executeCommand('insert.cartouche.serekh')">Serekh</button>
+              <div class="menu-submenu">
+                <button>Serekh Variants ▸</button>
+                <div class="menu-submenu-items">
+                  <button @click="executeCommand('insert.cartouche.s:2:1')">Reversed Serekh (&lt;s2-…-s1&gt;)</button>
+                </div>
+              </div>
+              <button @click="executeCommand('insert.cartouche.hwt')">Hwt</button>
+              <div class="menu-submenu">
+                <button>Hwt Variants ▸</button>
+                <div class="menu-submenu-items">
+                  <button @click="executeCommand('insert.cartouche.h:1:2')">Hwt (h1–h2)</button>
+                  <button @click="executeCommand('insert.cartouche.h:1:3')">Hwt (h1–h3)</button>
+                  <button @click="executeCommand('insert.cartouche.h:1:1')">Hwt (h1–h1)</button>
+                  <button @click="executeCommand('insert.cartouche.h:1:0')">Hwt (h1–h0)</button>
+                  <button @click="executeCommand('insert.cartouche.h:2:1')">Hwt (h2–h1)</button>
+                  <button @click="executeCommand('insert.cartouche.h:2:0')">Hwt (h2–h0)</button>
+                  <button @click="executeCommand('insert.cartouche.h:3:1')">Hwt (h3–h1)</button>
+                  <button @click="executeCommand('insert.cartouche.h:3:0')">Hwt (h3–h0)</button>
+                  <button @click="executeCommand('insert.cartouche.h:0:2')">Hwt (h0–h2)</button>
+                  <button @click="executeCommand('insert.cartouche.h:0:3')">Hwt (h0–h3)</button>
+                  <button @click="executeCommand('insert.cartouche.h:0:1')">Hwt (h0–h1)</button>
+                  <button @click="executeCommand('insert.cartouche.h:0:0')">Hwt (h0–h0)</button>
+                </div>
+              </div>
+              <button @click="executeCommand('insert.cartouche.castle')">Enclosure (F)</button>
+              <button @click="executeCommand('insert.cartouche.circular')">Circular Enclosure (G)</button>
+            </div>
+          </div>
+          <div class="menu-submenu">
+            <button>Philological Markers ▸</button>
+            <div class="menu-submenu-items">
+              <div class="menu-submenu">
+                <button>Erased Signs ([[ / ]]) ▸</button>
+                <div class="menu-submenu-items">
+                  <button @click="executeCommand('insert.philology.erased.start')">Start ([[)</button>
+                  <button @click="executeCommand('insert.philology.erased.end')">End (]])</button>
+                </div>
+              </div>
+              <div class="menu-submenu">
+                <button>Editor Addition ([&amp; / &amp;]) ▸</button>
+                <div class="menu-submenu-items">
+                  <button @click="executeCommand('insert.philology.editor.start')">Start ([&amp;)</button>
+                  <button @click="executeCommand('insert.philology.editor.end')">End (&amp;])</button>
+                </div>
+              </div>
+              <div class="menu-submenu">
+                <button>Editor Superfluous ([{ / }]) ▸</button>
+                <div class="menu-submenu-items">
+                  <button @click="executeCommand('insert.philology.superfluous.start')">Start ([{)</button>
+                  <button @click="executeCommand('insert.philology.superfluous.end')">End (}])</button>
+                </div>
+              </div>
+              <div class="menu-submenu">
+                <button>Previously Readable ([" / "]) ▸</button>
+                <div class="menu-submenu-items">
+                  <button @click="executeCommand('insert.philology.readable.start')">Start ([")</button>
+                  <button @click="executeCommand('insert.philology.readable.end')">End ("])</button>
+                </div>
+              </div>
+              <div class="menu-submenu">
+                <button>Scribe Addition ([' / ']) ▸</button>
+                <div class="menu-submenu-items">
+                  <button @click="executeCommand('insert.philology.scribe.start')">Start ([')</button>
+                  <button @click="executeCommand('insert.philology.scribe.end')">End ('])</button>
+                </div>
+              </div>
+              <div class="menu-submenu">
+                <button>Minor Addition ([( / )]) ▸</button>
+                <div class="menu-submenu-items">
+                  <button @click="executeCommand('insert.philology.minor.start')">Start ([( )</button>
+                  <button @click="executeCommand('insert.philology.minor.end')">End ()])</button>
+                </div>
+              </div>
+              <div class="menu-submenu">
+                <button>Dubious ([? / ?]) ▸</button>
+                <div class="menu-submenu-items">
+                  <button @click="executeCommand('insert.philology.dubious.start')">Start ([?)</button>
+                  <button @click="executeCommand('insert.philology.dubious.end')">End (?])</button>
+                </div>
+              </div>
+              <div class="menu-submenu">
+                <button>Arrows ▸</button>
+                <div class="menu-submenu-items">
+                  <button @click="executeCommand('insert.arrow.PF1')">Right Arrow (PF1)</button>
+                  <button @click="executeCommand('insert.arrow.PF2')">Left Arrow (PF2)</button>
+                  <button @click="executeCommand('insert.arrow.PF3')">Up Arrow (PF3)</button>
+                  <button @click="executeCommand('insert.arrow.PF4')">Down Arrow (PF4)</button>
+                  <button @click="executeCommand('insert.arrow.PF5')">Bidirectional Arrow (PF5)</button>
+                </div>
+              </div>
+            </div>
+          </div>
           <button @click="executeCommand('insert.zone')">Zone…</button>
           <button @click="executeCommand('insert.haplography')">Haplography…</button>
           <button @click="executeCommand('insert.lacuna')">Lacuna…</button>
@@ -155,16 +269,27 @@
           <button @click="executeCommand('group.horizontal')">Group Horizontally</button>
           <button @click="executeCommand('group.vertical')">Group Vertically</button>
           <button @click="executeCommand('group.center_vertically')">Center Vertically</button>
+          <button @click="executeCommand('group.insert')">Insert</button>
           <button @click="executeCommand('group.ligature')">Ligature</button>
           <div class="menu-submenu">
             <button>Legacy Ligatures ▸</button>
             <div class="menu-submenu-items">
+              <button @click="executeCommand('group.ligature_elements')">Ligature Elements (&amp;)</button>
               <button @click="executeCommand('group.legacy_before')">Group Before Sign (^^^)</button>
               <button @click="executeCommand('group.legacy_after')">Sign Before Group (&amp;&amp;&amp;)</button>
             </div>
           </div>
           <button @click="executeCommand('group.stack')">Stack</button>
           <button @click="executeCommand('group.explode')">Explode</button>
+          <div class="menu-submenu">
+            <button>Zone ▸</button>
+            <div class="menu-submenu-items">
+              <button @click="executeCommand('group.edit_zone')" :disabled="!wysiwygState.inZone">Edit Zone…</button>
+              <button @click="executeCommand('group.unwrap_zone')" :disabled="!wysiwygState.inZone">Unwrap Zone</button>
+              <button @click="executeCommand('group.select_current_zone')" :disabled="!wysiwygState.inZone">Select Current Zone</button>
+              <button @click="executeCommand('group.move_to_parent_zone')" :disabled="!wysiwygState.inZone">Move to Parent Zone</button>
+            </div>
+          </div>
           <button @click="executeCommand('group.edit_group')">Edit Group…</button>
           <button @click="executeCommand('group.add_to_glossary')" :disabled="selectedItemCount === 0">Add Selection to Glossary</button>
         </div>
@@ -181,6 +306,8 @@
       <div class="menu-group">
         <span class="menu-item">Help</span>
         <div class="menu-dropdown">
+          <button @click="executeCommand('help.documentation')">JSesh Documentation</button>
+          <button @click="executeCommand('help.tutorials')">Tutorials</button>
           <button @click="executeCommand('help.menu_guide')">Where Did My Menu Go?</button>
           <button @click="executeCommand('help.about')">About JSesh</button>
         </div>
@@ -280,6 +407,7 @@
       </span>
 
       <span class="tb-sep"></span>
+      <button class="tb" :class="{ primary: wysiwygState.innerCursor }" @click="executeCommand('view.toggle_inner_cursor')" title="Toggle Inner Cursor">Inner</button>
       <button class="tb" :class="{ primary: showPalette }" @click="executeCommand('view.toggle_palette')">Palette</button>
       <button class="tb" :class="{ primary: showMdcPanels }" @click="executeCommand('view.toggle_mdc_bar')">MdC/Model</button>
       <button class="tb" @click="executeCommand('edit.find_command')" title="Find Command… (Ctrl/Cmd+Shift+K)">Commands…</button>
@@ -334,7 +462,10 @@
           <span>{{ docName }}{{ isDirty ? ' *' : '' }} — Hieroglyphic Editor</span>
           <span class="editor-meta">
             <span>Mode: {{ inputModeLabel(wysiwygState.inputMode) }}</span>
-            <span> · Caret: {{ wysiwygState.caret }}/{{ wysiwygState.length }}</span>
+            <span v-if="wysiwygState.innerCursor"> · [Inner]</span>
+            <span v-if="wysiwygState.inZone"> · [Zone]</span>
+            <span v-if="wysiwygState.inCartouche"> · [Cartouche]</span>
+            <span> · Caret: {{ (wysiwygState.caretPath && wysiwygState.caretPath.length > 1) ? wysiwygState.caretPath.join('.') : wysiwygState.caret }}/{{ wysiwygState.length }}</span>
             <span v-if="wysiwygState.selection > 0"> · Selected: {{ wysiwygState.selection }}</span>
             <span v-if="wysiwygState.code"> · Typing: <code>{{ wysiwygState.code }}</code></span>
           </span>
@@ -427,24 +558,58 @@
       :style="{ left: contextMenu.x + 'px', top: contextMenu.y + 'px' }"
       @click.stop
     >
-      <button @click="runContextCommand('format.reverse_sign')">Reverse Sign</button>
-      <button @click="runContextCommand('format.rotation')">Rotation…</button>
-      <button @click="runContextCommand('format.shading')">Shading…</button>
-      <button @click="runContextCommand('format.paint_red')">Paint in Red / Black</button>
+      <template v-if="wysiwygState.hasSignAtCaret">
+        <button @click="runContextCommand('format.reverse_sign')">Reverse Sign</button>
+        <div class="menu-submenu">
+          <button>Size ▸</button>
+          <div class="menu-submenu-items">
+            <button v-for="pct in [240, 200, 150, 120, 100, 80, 70, 50, 35, 25]" :key="pct" @click="runContextCommand(`format.size.${pct}`)">{{ pct }}%</button>
+          </div>
+        </div>
+        <div class="menu-submenu">
+          <button>Rotation ▸</button>
+          <div class="menu-submenu-items">
+            <button v-for="deg in [0, 45, 90, 135, 180, 225, 270, 315]" :key="deg" @click="runContextRotation(deg)">{{ deg }}°</button>
+            <hr />
+            <button @click="runContextCommand('format.rotation')">Other…</button>
+          </div>
+        </div>
+        <button @click="runContextCommand('format.shading')">Shading…</button>
+        <button @click="runContextCommand('format.paint_red')">Paint in Red</button>
+        <button @click="runContextCommand('format.paint_black')">Paint in Black</button>
+        <hr />
+      </template>
       <button @click="runContextCommand('insert.choose_sign')">Choose Sign from List…</button>
       <hr />
       <button @click="runContextCommand('group.horizontal')">Group Horizontally</button>
       <button @click="runContextCommand('group.vertical')">Group Vertically</button>
       <button @click="runContextCommand('group.center_vertically')">Center Vertically</button>
+      <button @click="runContextCommand('group.insert')">Insert</button>
       <button @click="runContextCommand('group.ligature')">Ligature</button>
       <button @click="runContextCommand('group.explode')">Explode</button>
       <button @click="runContextCommand('group.edit_group')">Edit Group…</button>
+      <template v-if="wysiwygState.inZone">
+        <hr />
+        <button @click="runContextCommand('group.edit_zone')">Edit Zone…</button>
+        <button @click="runContextCommand('group.unwrap_zone')">Unwrap Zone</button>
+        <button @click="runContextCommand('group.select_current_zone')">Select Current Zone</button>
+        <button @click="runContextCommand('group.move_to_parent_zone')">Move to Parent Zone</button>
+      </template>
       <hr />
       <button @click="runContextCommand('edit.cut')">Cut</button>
       <button @click="runContextCommand('edit.copy')">Copy</button>
-      <button @click="runContextCommand('edit.copy_as.unicode17')">Copy as Unicode V17</button>
-      <button @click="runContextCommand('edit.copy_as.svg')">Copy as SVG</button>
-      <button @click="runContextCommand('edit.copy_as.png')">Copy as PNG</button>
+      <div class="menu-submenu">
+        <button>Copy as ▸</button>
+        <div class="menu-submenu-items">
+          <button @click="runContextCommand('edit.copy_as.pdf')">PDF</button>
+          <button @click="runContextCommand('edit.copy_as.rtf')">RTF</button>
+          <button @click="runContextCommand('edit.copy_as.svg')">SVG</button>
+          <button @click="runContextCommand('edit.copy_as.png')">PNG Image</button>
+          <button @click="runContextCommand('edit.copy_as.mdc')">MdC</button>
+          <button @click="runContextCommand('edit.copy_as.unicode')">Plain Unicode</button>
+          <button @click="runContextCommand('edit.copy_as.unicode17')">Unicode V17</button>
+        </div>
+      </div>
       <button @click="runContextCommand('edit.paste')">Paste</button>
     </div>
 
@@ -901,13 +1066,13 @@
       </section>
     </div>
 
-    <!-- 4. Insert Zone Modal -->
+    <!-- 4. Insert / Edit Zone Modal -->
     <div v-if="zoneModal.visible" class="about-backdrop" @click.self="closeModal('zone')">
       <section class="preferences-dialog compact-modal-wide" role="dialog" aria-modal="true" aria-labelledby="zone-modal-title" @keydown.esc.stop="closeModal('zone')">
-        <button class="about-close" aria-label="Close Insert Zone" @click="closeModal('zone')">×</button>
-        <h2 id="zone-modal-title">Insert Zone</h2>
+        <button class="about-close" :aria-label="zoneModal.mode === 'edit' ? 'Close Edit Zone' : 'Close Insert Zone'" @click="closeModal('zone')">×</button>
+        <h2 id="zone-modal-title">{{ zoneModal.mode === 'edit' ? 'Edit Zone' : 'Insert Zone' }}</h2>
         <form class="preferences-content" @submit.prevent="submitZoneModal">
-          <label>Zone MdC content
+          <label v-if="zoneModal.mode !== 'edit'">Zone MdC content
             <textarea ref="zoneInputRef" v-model="zoneModal.content" class="mdc-textarea modal-mdc-input" rows="3"></textarea>
           </label>
           <div class="preferences-grid">
@@ -933,7 +1098,7 @@
           </div>
           <div class="preferences-actions">
             <button type="button" class="tb" @click="closeModal('zone')">Cancel</button>
-            <button type="submit" class="tb primary">Insert Zone</button>
+            <button type="submit" class="tb primary">{{ zoneModal.mode === 'edit' ? 'Apply' : 'Insert Zone' }}</button>
           </div>
         </form>
       </section>
@@ -1230,7 +1395,20 @@ const selectedVisualSign = computed(() => {
   const list = editGroupModal.value.signs
   return idx >= 0 && idx < list.length ? list[idx] : null
 })
-const zoneModal = ref({ visible: false, content: '', layout: 'lines', dir: 'lr', scale: 100, frame: false, fill: false })
+const zoneModal = ref({
+  visible: false,
+  mode: 'insert',
+  content: '',
+  layout: 'lines',
+  dir: 'lr',
+  scale: 100,
+  width: null,
+  height: null,
+  tabGap: null,
+  separator: null,
+  frame: false,
+  fill: false,
+})
 const annotationModal = ref({ visible: false, kind: 'haplography', size: 100, fill: false })
 const shortTextModal = ref({ visible: false, script: 'l', text: '' })
 const philologyModal = ref({
@@ -1238,13 +1416,13 @@ const philologyModal = ref({
   arrows: ['PF1', 'PF2', 'PF3', 'PF4', 'PF5'].map(code => ({ code, svg: '' })),
 })
 const philologyMarkerPairs = [
-  { label: 'Erased Signs', start: '[[', end: ']]' },
-  { label: 'Editor Addition', start: '[&', end: '&]' },
-  { label: 'Editor Superfluous', start: '[{', end: '}]' },
-  { label: 'Previously Readable', start: '["', end: '"]' },
-  { label: 'Scribe Addition', start: "['", end: "']" },
-  { label: 'Minor Addition', start: '[(', end: ')]' },
-  { label: 'Dubious', start: '[?', end: '?]' },
+  { key: 'erased', label: 'Erased Signs', start: '[[', end: ']]' },
+  { key: 'editor', label: 'Editor Addition', start: '[&', end: '&]' },
+  { key: 'superfluous', label: 'Editor Superfluous', start: '[{', end: '}]' },
+  { key: 'readable', label: 'Previously Readable', start: '["', end: '"]' },
+  { key: 'scribe', label: 'Scribe Addition', start: "['", end: "']" },
+  { key: 'minor', label: 'Minor Addition', start: '[(', end: ')]' },
+  { key: 'dubious', label: 'Dubious', start: '[?', end: '?]' },
 ]
 
 const rotationInputRef = ref(null)
@@ -1298,6 +1476,11 @@ const wysiwygState = ref({
   error: undefined,
   canUndo: false,
   canRedo: false,
+  caretPath: [0],
+  innerCursor: false,
+  inZone: false,
+  inCartouche: false,
+  hasSignAtCaret: false,
 })
 const selectedItemCount = ref(0)
 const editorArrowDirection = ref('LEFT_TO_RIGHT')
@@ -1371,8 +1554,8 @@ const toggleRotationPopup = () => {
 
 const openContextMenu = (event) => {
   closeTransientPopups()
-  const maxX = Math.max(8, window.innerWidth - 220)
-  const maxY = Math.max(8, window.innerHeight - 360)
+  const maxX = Math.max(8, window.innerWidth - 230)
+  const maxY = Math.max(8, window.innerHeight - 440)
   contextMenu.value = {
     visible: true,
     x: Math.min(event.clientX, maxX),
@@ -1383,6 +1566,11 @@ const openContextMenu = (event) => {
 const runContextCommand = async (id) => {
   contextMenu.value.visible = false
   await executeCommand(id)
+}
+
+const runContextRotation = async (deg) => {
+  contextMenu.value.visible = false
+  await applyRotationAngle(deg)
 }
 
 const splitJSeshHeader = async (rawText) => {
@@ -2073,13 +2261,22 @@ const submitEditGroupModal = async () => {
 }
 
 const openZoneModal = async () => {
+  if (wysiwygState.value.inCartouche) {
+    parseResult.value = 'Zones cannot be inserted inside a cartouche'
+    return
+  }
   const initial = (await selectedMdc()) || 'A1'
   zoneModal.value = {
     visible: true,
+    mode: 'insert',
     content: initial,
     layout: 'lines',
     dir: isCurrentDocRtl() ? 'rl' : 'lr',
     scale: 100,
+    width: null,
+    height: null,
+    tabGap: null,
+    separator: null,
     frame: false,
     fill: false,
   }
@@ -2089,7 +2286,48 @@ const openZoneModal = async () => {
   })
 }
 
+const openEditZoneModal = async () => {
+  const editor = wysiwygEditor.value
+  if (!editor) return
+  const current = await editor.getCurrentZone()
+  if (!current) {
+    parseResult.value = 'Place cursor inside a zone to edit'
+    return
+  }
+  zoneModal.value = {
+    visible: true,
+    mode: 'edit',
+    content: '',
+    layout: current.layout || 'lines',
+    dir: current.dir || 'lr',
+    scale: Number.isFinite(Number(current.scale)) ? Number(current.scale) : 100,
+    width: current.width ?? null,
+    height: current.height ?? null,
+    tabGap: current.tabGap ?? null,
+    separator: current.separator ?? null,
+    frame: !!current.frame,
+    fill: !!current.fill,
+  }
+}
+
 const submitZoneModal = async () => {
+  if (zoneModal.value.mode === 'edit') {
+    const scaleNum = Number(zoneModal.value.scale)
+    const scale = Number.isFinite(scaleNum) && scaleNum > 0 ? Math.round(scaleNum) : 100
+    const applied = await runEditorMutation('editCurrentZone', {
+      layout: zoneModal.value.layout || 'lines',
+      dir: zoneModal.value.dir || 'lr',
+      scale,
+      width: zoneModal.value.width,
+      height: zoneModal.value.height,
+      tabGap: zoneModal.value.tabGap,
+      separator: zoneModal.value.separator,
+      frame: !!zoneModal.value.frame,
+      fill: !!zoneModal.value.fill,
+    })
+    if (applied) closeModal('zone')
+    return
+  }
   const content = (zoneModal.value.content || '').trim()
   if (!content) return
   const opts = [
@@ -2215,6 +2453,21 @@ const copyAsFormat = async (format) => {
       parseResult.value = 'Copied SVG'
       return
     }
+    if (format === 'pdf' || format === 'rtf') {
+      if (!isTauri()) {
+        parseResult.value = `Copying ${format.toUpperCase()} requires the desktop app.`
+        return
+      }
+      await invoke('copy_formatted_to_clipboard_command', {
+        format,
+        mdc: fullDocumentMdc(),
+        selectionMdc: selectedItemCount.value > 0 ? source : null,
+        cadratHeight: targetHeight,
+        userDir: appPreferences.value.fonts.glyphFolder || null,
+      })
+      parseResult.value = `Copied ${format.toUpperCase()} to clipboard`
+      return
+    }
     if (format === 'png') {
       let blob
       if (isTauri()) {
@@ -2243,6 +2496,41 @@ const copyAsFormat = async (format) => {
   } catch (error) {
     console.error('Copy failed:', error)
     parseResult.value = 'Copy failed: ' + (error.message || error)
+  }
+}
+
+const openExternalUrl = async (url) => {
+  if (isTauri()) {
+    try {
+      await invoke('open_external_url_command', { url })
+      return
+    } catch (error) {
+      parseResult.value = 'Unable to open link: ' + (error?.message || error)
+      return
+    }
+  }
+  window.open(url, '_blank', 'noopener')
+}
+
+const exportTextLibrary = async () => {
+  if (!isTauri()) {
+    parseResult.value = 'Exporting the text library requires the desktop app.'
+    return
+  }
+  try {
+    const { open } = await import('@tauri-apps/plugin-dialog')
+    const selected = await open({
+      defaultPath: await getWorkingDirectoryForDialog(),
+      directory: true,
+      multiple: false,
+    })
+    if (!selected) return
+    const destDir = typeof selected === 'string' ? selected : selected.path
+    if (!destDir) return
+    const exportedPath = await invoke('export_text_library_command', { destDir })
+    parseResult.value = `Exported text library to: ${exportedPath}`
+  } catch (error) {
+    parseResult.value = 'Export text library failed: ' + (error?.message || error)
   }
 }
 
@@ -3387,6 +3675,7 @@ const executeCommand = async (id) => {
     case 'file.document_resources': await openDocumentResources(); break
     case 'file.import_custom_sign': openImportSignDialog(); break
     case 'file.browse_corpus': await openCorpusDialog(); break
+    case 'file.export_text_library': await exportTextLibrary(); break
     case 'file.exit':
       if (isTauri() && (await confirmDiscardChanges())) {
         allowWindowClose = true
@@ -3405,6 +3694,8 @@ const executeCommand = async (id) => {
       }
       break
     case 'edit.copy': await copyAsFormat(defaultCopyFormat()); break
+    case 'edit.copy_as.pdf': await copyAsFormat('pdf'); break
+    case 'edit.copy_as.rtf': await copyAsFormat('rtf'); break
     case 'edit.copy_as.mdc': await copyAsFormat('mdc'); break
     case 'edit.copy_as.unicode': await copyAsFormat('unicode'); break
     case 'edit.copy_as.unicode17': await copyAsFormat('unicode17'); break
@@ -3439,6 +3730,11 @@ const executeCommand = async (id) => {
     case 'view.toggle_zone_limits': showZoneLimits.value = !showZoneLimits.value; break
     case 'view.toggle_page_limits': showPageLimits.value = !showPageLimits.value; break
     case 'view.toggle_wrap_lines': wrapLines.value = !wrapLines.value; break
+    case 'view.toggle_inner_cursor':
+      await editor?.toggleInnerCursor()
+      editor?.focus()
+      parseResult.value = wysiwygState.value.innerCursor ? 'Inner cursor enabled' : 'Inner cursor disabled'
+      break
     case 'view.arrows_visual':
       appPreferences.value.other.arrowKeyPolicy = 'VISUAL'
       persistArrowPreferences()
@@ -3533,11 +3829,17 @@ const executeCommand = async (id) => {
     case 'group.horizontal': await editor?.group('*'); editor?.focus(); parseResult.value = 'Grouped horizontally'; break
     case 'group.vertical': await editor?.group(':'); editor?.focus(); parseResult.value = 'Grouped vertically'; break
     case 'group.center_vertically': await runEditorMutation('centerTargetGroup'); break
+    case 'group.insert': await runEditorMutation('groupAsInsertion'); break
     case 'group.ligature': await editor?.group('&'); editor?.focus(); parseResult.value = 'Created ligature'; break
+    case 'group.ligature_elements': await runEditorMutation('ligatureElements'); break
     case 'group.legacy_before': await runEditorMutation('legacyLigature', true); break
     case 'group.legacy_after': await runEditorMutation('legacyLigature', false); break
     case 'group.stack': await stackTargetGroup(); break
     case 'group.explode': await explodeTargetGroup(); break
+    case 'group.edit_zone': await openEditZoneModal(); break
+    case 'group.unwrap_zone': await runEditorMutation('unwrapZone'); break
+    case 'group.select_current_zone': await runEditorMutation('selectCurrentZone'); break
+    case 'group.move_to_parent_zone': await runEditorMutation('moveToParentZone'); break
     case 'group.edit_group': await editTargetGroupMdc(); break
     case 'group.add_to_glossary': await prepareToAddGlossaryEntry(); break
 
@@ -3547,6 +3849,8 @@ const executeCommand = async (id) => {
       break
     case 'window.glossary': openGlossaryEditor(); break
     case 'window.sign_info_editor': showSignInfoEditor.value = true; break
+    case 'help.documentation': await openExternalUrl('http://jseshdoc.qenherkhopeshef.org/'); break
+    case 'help.tutorials': await openExternalUrl('https://jseshdoc.qenherkhopeshef.org/tutorials'); break
     case 'help.menu_guide': libraryDialogMode.value = 'menu-guide'; break
     case 'help.about': showAbout.value = true; break
 
@@ -3556,6 +3860,18 @@ const executeCommand = async (id) => {
         if (Number.isFinite(size) && size > 0) applySignSize(size)
       } else if (id.startsWith('format.philology.')) {
         wrapSelectionInPhilology(id.slice('format.philology.'.length))
+      } else if (id.startsWith('insert.cartouche.')) {
+        await wrapSelectionInCartouche(id.slice('insert.cartouche.'.length))
+      } else if (id.startsWith('insert.philology.')) {
+        const parts = id.slice('insert.philology.'.length).split('.')
+        const pair = philologyMarkerPairs.find(p => p.key === parts[0])
+        if (pair && (parts[1] === 'start' || parts[1] === 'end')) {
+          const token = parts[1] === 'start' ? pair.start : pair.end
+          await insertMdcIntoEditor(token, `Inserted marker ${token}`)
+        }
+      } else if (id.startsWith('insert.arrow.')) {
+        const code = id.slice('insert.arrow.'.length)
+        if (code) await insertPaletteSign(code)
       }
       break
   }
@@ -3721,13 +4037,13 @@ body { font-family: "Segoe UI", Tahoma, Arial, sans-serif; background: #d4d0c8; 
 .menu-item { padding: 4px 8px; cursor: default; border: 1px solid transparent; border-radius: 2px; display: inline-block; }
 .menu-group:hover .menu-item { background: #dbeafe; border-color: #7da2ce; }
 .menu-dropdown { display: none; position: absolute; top: 100%; left: 0; background: #f5f5f5; border: 1px solid #aca899; min-width: 210px; z-index: 50; box-shadow: 2px 2px 4px rgba(0,0,0,0.2); }
-.menu-group:hover .menu-dropdown { display: block; }
+.menu-group:hover > .menu-dropdown { display: block; }
 .menu-dropdown button { display: block; width: 100%; text-align: left; padding: 6px 12px; border: none; background: transparent; cursor: pointer; font-size: 13px; color: inherit; }
 .menu-dropdown button:hover:not(:disabled) { background: #316ac5; color: #fff; }
 .menu-dropdown button:disabled { color: #999; }
 .menu-submenu { position: relative; }
-.menu-submenu-items { display: none; position: absolute; top: 0; left: 100%; min-width: 210px; max-height: 60vh; overflow-y: auto; background: #f5f5f5; border: 1px solid #aca899; box-shadow: 2px 2px 4px rgba(0,0,0,0.2); }
-.menu-submenu:hover .menu-submenu-items { display: block; }
+.menu-submenu-items { display: none; position: absolute; top: 0; left: 100%; min-width: 210px; overflow: visible; background: #f5f5f5; border: 1px solid #aca899; box-shadow: 2px 2px 4px rgba(0,0,0,0.2); z-index: 60; }
+.menu-submenu:hover > .menu-submenu-items { display: block; }
 .menu-spacer { flex: 1; }
 .menu-doc { color: #555; font-size: 12px; padding-right: 6px; }
 
@@ -3902,7 +4218,9 @@ body { font-family: "Segoe UI", Tahoma, Arial, sans-serif; background: #d4d0c8; 
   cursor: pointer;
   color: #222;
 }
-.context-menu button:hover { background: #316ac5; color: #fff; }
+.context-menu button:hover:not(:disabled) { background: #316ac5; color: #fff; }
+.context-menu button:disabled { color: #999; cursor: default; }
+.context-menu .menu-submenu-items { min-width: 170px; background: #f8f8f8; border: 1px solid #999; padding: 4px 0; box-shadow: 2px 6px 16px rgba(0, 0, 0, 0.28); }
 .context-menu hr { border: none; border-top: 1px solid #ddd; margin: 4px 0; }
 
 /* Dialogs */
@@ -4011,7 +4329,7 @@ body { font-family: "Segoe UI", Tahoma, Arial, sans-serif; background: #d4d0c8; 
 .theme-dark .menu-doc, .theme-dark .editor-meta { color: #c4c7c5; }
 .theme-dark .menu-dropdown, .theme-dark .menu-submenu-items, .theme-dark .tb, .theme-dark .family-btn, .theme-dark .tb-popover, .theme-dark .tb-grid-popover, .theme-dark .context-menu { background: #3c4043; border-color: #666; color: #e8eaed; }
 .theme-dark .grid-cell-btn, .theme-dark .shading-cell-btn, .theme-dark .context-menu button, .theme-dark .tb-popover-item { background: #3c4043; color: #e8eaed; border-color: #555; }
-.theme-dark .menu-dropdown button:hover:not(:disabled), .theme-dark .family-btn:hover, .theme-dark .family-btn.active, .theme-dark .grid-cell-btn:hover, .theme-dark .grid-cell-btn.active, .theme-dark .shading-cell-btn:hover, .theme-dark .context-menu button:hover, .theme-dark .tb-popover-item:hover { background: #315b91; color: #fff; }
+.theme-dark .menu-dropdown button:hover:not(:disabled), .theme-dark .family-btn:hover, .theme-dark .family-btn.active, .theme-dark .grid-cell-btn:hover, .theme-dark .grid-cell-btn.active, .theme-dark .shading-cell-btn:hover, .theme-dark .context-menu button:hover:not(:disabled), .theme-dark .tb-popover-item:hover { background: #315b91; color: #fff; }
 .theme-dark .palette-pane, .theme-dark .editor-pane, .theme-dark .model-pane { background: #292a2d; border-color: #555; }
 .theme-dark .pane-title { background: linear-gradient(#3c4043, #303134); border-color: #555; color: #e8eaed; }
 .theme-dark .pane-subtitle { background: #303134; border-color: #555; color: #c4c7c5; }

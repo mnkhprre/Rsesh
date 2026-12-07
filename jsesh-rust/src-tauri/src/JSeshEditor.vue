@@ -82,6 +82,11 @@ const state = ref({
   error: undefined,
   canUndo: false,
   canRedo: false,
+  caretPath: [0],
+  innerCursor: false,
+  inZone: false,
+  inCartouche: false,
+  hasSignAtCaret: false,
 })
 
 let laidOutWidth = 0
@@ -338,6 +343,8 @@ const selectAll = () => runCommand('selectAll')
 const escape = () => runCommand('escape')
 const setInputMode = (mode) => runCommand('setInputMode', mode)
 const insertNextLineNumber = () => runCommand('insertNextLineNumber')
+const setInnerCursor = (enabled) => runCommand('setInnerCursor', enabled ? 'true' : 'false')
+const toggleInnerCursor = () => runCommand('toggleInnerCursor')
 
 const mutate = (action, arg = null) => {
   if (!isTauri()) return Promise.resolve({ applied: false, message: '', snapshot: null })
@@ -356,6 +363,11 @@ const getSelectedMdc = () => {
 const getTargetGroupMdc = () => {
   if (!isTauri()) return Promise.resolve(null)
   return enqueue(() => invoke('editor_get_target_group_mdc'))
+}
+
+const getCurrentZone = () => {
+  if (!isTauri()) return Promise.resolve(null)
+  return enqueue(() => invoke('editor_get_current_zone'))
 }
 
 const findInDocument = (query, continueFromLast = true, mode = 'auto') => {
@@ -443,9 +455,12 @@ defineExpose({
   escape,
   setInputMode,
   insertNextLineNumber,
+  setInnerCursor,
+  toggleInnerCursor,
   mutate,
   getSelectedMdc,
   getTargetGroupMdc,
+  getCurrentZone,
   findInDocument,
   resetFind,
 })

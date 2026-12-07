@@ -8,20 +8,27 @@ pub mod tabs;
 
 pub use arrows::{ArrowContext, ArrowDirection, ArrowKeyPolicy, ArrowOrientation};
 pub use geometry::{
-    caret_area, item_areas, item_areas_for_text, position_at, Area, TextFlow, CARET_THICKNESS,
+    caret_area, caret_area_for_path, caret_area_for_path_with_view, item_areas,
+    item_areas_for_scope, item_areas_for_scope_with_view, item_areas_for_text, position_at,
+    position_at_for_text, position_at_for_view, selection_boxes_for_session,
+    selection_boxes_for_view, Area, TextFlow, CARET_THICKNESS,
 };
 pub use mutations::{
     apply_reverse_sign, apply_rotation_angle, apply_shading_mask, apply_sign_size,
-    center_target_group, edit_target_group_mdc, explode_target_group, find_in_document,
-    find_in_document_with_options, legacy_ligature, number_sign_ids, paint_selection_color,
-    parse_group_for_visual_editor, selected_mdc, serialize_group_from_visual_editor,
-    set_word_ending, stack_target_group, strip_sign_ids, target_group_mdc, toggle_fill_tab_cell,
-    toggle_grammar, toggle_sign_modifier, wrap_selection_in_cartouche,
+    center_target_group, current_zone_params, edit_current_zone_params, edit_target_group_mdc,
+    explode_target_group, find_in_document, find_in_document_with_options, group_as_insertion,
+    group_as_insertion_with_glyphs, legacy_ligature, ligature_elements, move_to_parent_zone,
+    number_sign_ids, paint_selection_color, parse_group_for_visual_editor, select_current_zone,
+    selected_mdc, serialize_group_from_visual_editor, set_word_ending, stack_target_group,
+    strip_sign_ids, target_group_mdc, toggle_fill_tab_cell, toggle_grammar,
+    toggle_sign_modifier, unwrap_current_zone, wrap_selection_in_cartouche,
     wrap_selection_in_philology, FindOutcome, GroupEditorSign, MutationOutcome,
+    ZoneParametersPayload,
 };
 pub use session::{
-    is_cadrat_groupable, item_mdc, EditorChange, EditorOptions, EditorSession, EditorState,
-    InputMode, KeyInput, PossibilityProvider,
+    active_scope_prefix, canonicalize_path, collect_all_stops, is_cadrat_groupable, item_mdc,
+    resolve_scope_items, resolve_scope_items_mut, CaretGranularity, EditorChange, EditorOptions,
+    EditorSession, EditorState, InputMode, KeyInput, PossibilityProvider,
 };
 pub use tabs::{
     edit_tab_line, line_bounds, move_tab_in_line, set_tab_alignment_in_line, tab_near_caret,

@@ -1,10 +1,14 @@
 use std::sync::Mutex;
-use tauri::menu::{Menu, MenuBuilder, MenuItemBuilder, PredefinedMenuItem, Submenu, SubmenuBuilder};
+use tauri::menu::{
+    CheckMenuItem, CheckMenuItemBuilder, Menu, MenuBuilder, MenuItemBuilder, PredefinedMenuItem,
+    Submenu, SubmenuBuilder,
+};
 use tauri::{Manager, Wry};
 
 pub struct AppMenuState {
     pub open_recent: Mutex<Option<Submenu<Wry>>>,
     pub recent_paths: Mutex<Vec<String>>,
+    pub inner_cursor_item: Mutex<Option<CheckMenuItem<Wry>>>,
 }
 
 impl Default for AppMenuState {
@@ -12,8 +16,20 @@ impl Default for AppMenuState {
         Self {
             open_recent: Mutex::new(None),
             recent_paths: Mutex::new(Vec::new()),
+            inner_cursor_item: Mutex::new(None),
         }
     }
+}
+
+pub fn sync_inner_cursor_menu(app: &tauri::AppHandle, checked: bool) {
+    let Some(state) = app.try_state::<AppMenuState>() else {
+        return;
+    };
+    if let Ok(guard) = state.inner_cursor_item.lock() {
+        if let Some(item) = guard.as_ref() {
+            let _ = item.set_checked(checked);
+        }
+    };
 }
 
 fn format_recent_label(path: &str) -> String {
@@ -129,6 +145,11 @@ pub fn build_app_menu(app: &tauri::AppHandle) -> tauri::Result<Menu<Wry>> {
         }
     }
 
+    let text_library_menu = SubmenuBuilder::new(app, "Text Library")
+        .item(&MenuItemBuilder::with_id("file.browse_corpus", "Browse Corpus…").build(app)?)
+        .item(&MenuItemBuilder::with_id("file.export_text_library", "Export Text Library…").build(app)?)
+        .build()?;
+
     let file_menu = SubmenuBuilder::new(app, "File")
         .item(&MenuItemBuilder::with_id("file.new", "New").accelerator("CmdOrCtrl+N").build(app)?)
         .item(&MenuItemBuilder::with_id("file.new_from_template", "New from Template…").build(app)?)
@@ -148,12 +169,15 @@ pub fn build_app_menu(app: &tauri::AppHandle) -> tauri::Result<Menu<Wry>> {
         .item(&MenuItemBuilder::with_id("file.document_resources", "Document Resources…").build(app)?)
         .item(&MenuItemBuilder::with_id("file.import_custom_sign", "Import Custom Sign…").build(app)?)
         .separator()
-        .item(&MenuItemBuilder::with_id("file.browse_corpus", "Text Library ▸ Browse Corpus…").build(app)?)
+        .item(&text_library_menu)
         .separator()
         .item(&MenuItemBuilder::with_id("file.exit", "Exit").build(app)?)
         .build()?;
 
     let copy_as_menu = SubmenuBuilder::new(app, "Copy as")
+        .item(&MenuItemBuilder::with_id("edit.copy_as.pdf", "PDF").build(app)?)
+        .item(&MenuItemBuilder::with_id("edit.copy_as.rtf", "RTF").build(app)?)
+        .separator()
         .item(&MenuItemBuilder::with_id("edit.copy_as.mdc", "MdC").build(app)?)
         .item(&MenuItemBuilder::with_id("edit.copy_as.unicode", "Plain Unicode").build(app)?)
         .item(&MenuItemBuilder::with_id("edit.copy_as.unicode17", "Unicode V17").build(app)?)
@@ -200,6 +224,15 @@ pub fn build_app_menu(app: &tauri::AppHandle) -> tauri::Result<Menu<Wry>> {
         .item(&MenuItemBuilder::with_id("view.arrows_rtl", "Logical Right-to-Left").build(app)?)
         .build()?;
 
+    let inner_cursor_item = CheckMenuItemBuilder::with_id("view.toggle_inner_cursor", "Inner Cursor")
+        .checked(false)
+        .build(app)?;
+    if let Some(menu_state) = app.try_state::<AppMenuState>() {
+        if let Ok(mut guard) = menu_state.inner_cursor_item.lock() {
+            *guard = Some(inner_cursor_item.clone());
+        }
+    }
+
     let view_menu = SubmenuBuilder::new(app, "View")
         .item(&MenuItemBuilder::with_id("view.zoom_in", "Zoom In").accelerator("CmdOrCtrl+=").build(app)?)
         .item(&MenuItemBuilder::with_id("view.zoom_out", "Zoom Out").accelerator("CmdOrCtrl+-").build(app)?)
@@ -211,6 +244,7 @@ pub fn build_app_menu(app: &tauri::AppHandle) -> tauri::Result<Menu<Wry>> {
         .separator()
         .item(&show_marks_menu)
         .item(&MenuItemBuilder::with_id("view.toggle_wrap_lines", "Wrap Lines").build(app)?)
+        .item(&inner_cursor_item)
         .item(&arrows_menu)
         .build()?;
 
@@ -242,12 +276,91 @@ pub fn build_app_menu(app: &tauri::AppHandle) -> tauri::Result<Menu<Wry>> {
         .item(&MenuItemBuilder::with_id("insert.tab_align.justify", "Justify").build(app)?)
         .build()?;
 
+    let cartouche_variants_menu = SubmenuBuilder::new(app, "Cartouche Variants")
+        .item(&MenuItemBuilder::with_id("insert.cartouche.c:1:1", "Start / Start (<1-…-1>)").build(app)?)
+        .item(&MenuItemBuilder::with_id("insert.cartouche.c:2:1", "End / Start (<2-…-1>)").build(app)?)
+        .item(&MenuItemBuilder::with_id("insert.cartouche.c:0:1", "Open / Start (<0-…-1>)").build(app)?)
+        .item(&MenuItemBuilder::with_id("insert.cartouche.c:1:0", "Start / Open (<1-…-0>)").build(app)?)
+        .item(&MenuItemBuilder::with_id("insert.cartouche.c:2:0", "End / Open (<2-…-0>)").build(app)?)
+        .item(&MenuItemBuilder::with_id("insert.cartouche.c:0:2", "Open / End (<0-…-2>)").build(app)?)
+        .build()?;
+
+    let serekh_variants_menu = SubmenuBuilder::new(app, "Serekh Variants")
+        .item(&MenuItemBuilder::with_id("insert.cartouche.s:2:1", "Reversed Serekh (<s2-…-s1>)").build(app)?)
+        .build()?;
+
+    let hwt_variants_menu = SubmenuBuilder::new(app, "Hwt Variants")
+        .item(&MenuItemBuilder::with_id("insert.cartouche.h:1:2", "Hwt (h1–h2)").build(app)?)
+        .item(&MenuItemBuilder::with_id("insert.cartouche.h:1:3", "Hwt (h1–h3)").build(app)?)
+        .item(&MenuItemBuilder::with_id("insert.cartouche.h:1:1", "Hwt (h1–h1)").build(app)?)
+        .item(&MenuItemBuilder::with_id("insert.cartouche.h:1:0", "Hwt (h1–h0)").build(app)?)
+        .item(&MenuItemBuilder::with_id("insert.cartouche.h:2:1", "Hwt (h2–h1)").build(app)?)
+        .item(&MenuItemBuilder::with_id("insert.cartouche.h:2:0", "Hwt (h2–h0)").build(app)?)
+        .item(&MenuItemBuilder::with_id("insert.cartouche.h:3:1", "Hwt (h3–h1)").build(app)?)
+        .item(&MenuItemBuilder::with_id("insert.cartouche.h:3:0", "Hwt (h3–h0)").build(app)?)
+        .item(&MenuItemBuilder::with_id("insert.cartouche.h:0:2", "Hwt (h0–h2)").build(app)?)
+        .item(&MenuItemBuilder::with_id("insert.cartouche.h:0:3", "Hwt (h0–h3)").build(app)?)
+        .item(&MenuItemBuilder::with_id("insert.cartouche.h:0:1", "Hwt (h0–h1)").build(app)?)
+        .item(&MenuItemBuilder::with_id("insert.cartouche.h:0:0", "Hwt (h0–h0)").build(app)?)
+        .build()?;
+
     let cartouche_menu = SubmenuBuilder::new(app, "Cartouche")
         .item(&MenuItemBuilder::with_id("insert.cartouche.cartouche", "Cartouche").accelerator("CmdOrCtrl+Shift+C").build(app)?)
+        .item(&cartouche_variants_menu)
         .item(&MenuItemBuilder::with_id("insert.cartouche.serekh", "Serekh").build(app)?)
+        .item(&serekh_variants_menu)
         .item(&MenuItemBuilder::with_id("insert.cartouche.hwt", "Hwt").build(app)?)
-        .item(&MenuItemBuilder::with_id("insert.cartouche.castle", "Enclosure").build(app)?)
-        .item(&MenuItemBuilder::with_id("insert.cartouche.circular", "Circular Enclosure").build(app)?)
+        .item(&hwt_variants_menu)
+        .item(&MenuItemBuilder::with_id("insert.cartouche.castle", "Enclosure (F)").build(app)?)
+        .item(&MenuItemBuilder::with_id("insert.cartouche.circular", "Circular Enclosure (G)").build(app)?)
+        .build()?;
+
+    let phil_erased = SubmenuBuilder::new(app, "Erased Signs ([[ / ]])")
+        .item(&MenuItemBuilder::with_id("insert.philology.erased.start", "Start ([[)").build(app)?)
+        .item(&MenuItemBuilder::with_id("insert.philology.erased.end", "End (]])").build(app)?)
+        .build()?;
+    let phil_editor = SubmenuBuilder::new(app, "Editor Addition ([& / &])")
+        .item(&MenuItemBuilder::with_id("insert.philology.editor.start", "Start ([&)").build(app)?)
+        .item(&MenuItemBuilder::with_id("insert.philology.editor.end", "End (&])").build(app)?)
+        .build()?;
+    let phil_superfluous = SubmenuBuilder::new(app, "Editor Superfluous ([{ / }])")
+        .item(&MenuItemBuilder::with_id("insert.philology.superfluous.start", "Start ([{)").build(app)?)
+        .item(&MenuItemBuilder::with_id("insert.philology.superfluous.end", "End (}])").build(app)?)
+        .build()?;
+    let phil_readable = SubmenuBuilder::new(app, "Previously Readable ([\" / \"])")
+        .item(&MenuItemBuilder::with_id("insert.philology.readable.start", "Start ([\")").build(app)?)
+        .item(&MenuItemBuilder::with_id("insert.philology.readable.end", "End (\"]").build(app)?)
+        .build()?;
+    let phil_scribe = SubmenuBuilder::new(app, "Scribe Addition ([' / '])")
+        .item(&MenuItemBuilder::with_id("insert.philology.scribe.start", "Start ([' )").build(app)?)
+        .item(&MenuItemBuilder::with_id("insert.philology.scribe.end", "End ('])").build(app)?)
+        .build()?;
+    let phil_minor = SubmenuBuilder::new(app, "Minor Addition ([( / )])")
+        .item(&MenuItemBuilder::with_id("insert.philology.minor.start", "Start ([()").build(app)?)
+        .item(&MenuItemBuilder::with_id("insert.philology.minor.end", "End ())])").build(app)?)
+        .build()?;
+    let phil_dubious = SubmenuBuilder::new(app, "Dubious ([? / ?])")
+        .item(&MenuItemBuilder::with_id("insert.philology.dubious.start", "Start ([?)").build(app)?)
+        .item(&MenuItemBuilder::with_id("insert.philology.dubious.end", "End (?])").build(app)?)
+        .build()?;
+    let phil_arrows = SubmenuBuilder::new(app, "Arrows")
+        .item(&MenuItemBuilder::with_id("insert.arrow.PF1", "Right Arrow (PF1)").build(app)?)
+        .item(&MenuItemBuilder::with_id("insert.arrow.PF2", "Left Arrow (PF2)").build(app)?)
+        .item(&MenuItemBuilder::with_id("insert.arrow.PF3", "Up Arrow (PF3)").build(app)?)
+        .item(&MenuItemBuilder::with_id("insert.arrow.PF4", "Down Arrow (PF4)").build(app)?)
+        .item(&MenuItemBuilder::with_id("insert.arrow.PF5", "Bidirectional Arrow (PF5)").build(app)?)
+        .build()?;
+
+    let philological_markers_menu = SubmenuBuilder::new(app, "Philological Markers")
+        .item(&phil_erased)
+        .item(&phil_editor)
+        .item(&phil_superfluous)
+        .item(&phil_readable)
+        .item(&phil_scribe)
+        .item(&phil_minor)
+        .item(&phil_dubious)
+        .separator()
+        .item(&phil_arrows)
         .build()?;
 
     let input_mode_menu = SubmenuBuilder::new(app, "Input Mode")
@@ -276,6 +389,7 @@ pub fn build_app_menu(app: &tauri::AppHandle) -> tauri::Result<Menu<Wry>> {
         .item(&tab_menu)
         .separator()
         .item(&cartouche_menu)
+        .item(&philological_markers_menu)
         .item(&MenuItemBuilder::with_id("insert.zone", "Zone…").build(app)?)
         .separator()
         .item(&MenuItemBuilder::with_id("insert.haplography", "Haplography…").build(app)?)
@@ -340,19 +454,29 @@ pub fn build_app_menu(app: &tauri::AppHandle) -> tauri::Result<Menu<Wry>> {
         .build()?;
 
     let legacy_ligatures_menu = SubmenuBuilder::new(app, "Legacy Ligatures")
+        .item(&MenuItemBuilder::with_id("group.ligature_elements", "Ligature Elements (&)").build(app)?)
         .item(&MenuItemBuilder::with_id("group.legacy_before", "Group Before Sign (^^^)").build(app)?)
         .item(&MenuItemBuilder::with_id("group.legacy_after", "Sign Before Group (&&&)").build(app)?)
+        .build()?;
+
+    let zone_group_menu = SubmenuBuilder::new(app, "Zone")
+        .item(&MenuItemBuilder::with_id("group.edit_zone", "Edit Zone…").build(app)?)
+        .item(&MenuItemBuilder::with_id("group.unwrap_zone", "Unwrap Zone").build(app)?)
+        .item(&MenuItemBuilder::with_id("group.select_current_zone", "Select Current Zone").build(app)?)
+        .item(&MenuItemBuilder::with_id("group.move_to_parent_zone", "Move to Parent Zone").build(app)?)
         .build()?;
 
     let group_menu = SubmenuBuilder::new(app, "Group")
         .item(&MenuItemBuilder::with_id("group.horizontal", "Group Horizontally").accelerator("CmdOrCtrl+H").build(app)?)
         .item(&MenuItemBuilder::with_id("group.vertical", "Group Vertically").accelerator("CmdOrCtrl+G").build(app)?)
         .item(&MenuItemBuilder::with_id("group.center_vertically", "Center Vertically").accelerator("CmdOrCtrl+Alt+C").build(app)?)
+        .item(&MenuItemBuilder::with_id("group.insert", "Insert").build(app)?)
         .item(&MenuItemBuilder::with_id("group.ligature", "Ligature").accelerator("CmdOrCtrl+L").build(app)?)
         .item(&legacy_ligatures_menu)
         .item(&MenuItemBuilder::with_id("group.stack", "Stack").build(app)?)
         .item(&MenuItemBuilder::with_id("group.explode", "Explode").accelerator("CmdOrCtrl+Shift+E").build(app)?)
         .separator()
+        .item(&zone_group_menu)
         .item(&MenuItemBuilder::with_id("group.edit_group", "Edit Group…").accelerator("CmdOrCtrl+Shift+G").build(app)?)
         .separator()
         .item(&MenuItemBuilder::with_id("group.add_to_glossary", "Add Selection to Glossary").build(app)?)
@@ -368,6 +492,9 @@ pub fn build_app_menu(app: &tauri::AppHandle) -> tauri::Result<Menu<Wry>> {
         .build()?;
 
     let help_menu = SubmenuBuilder::new(app, "Help")
+        .item(&MenuItemBuilder::with_id("help.documentation", "JSesh Documentation").build(app)?)
+        .item(&MenuItemBuilder::with_id("help.tutorials", "Tutorials").build(app)?)
+        .separator()
         .item(&MenuItemBuilder::with_id("help.menu_guide", "Where Did My Menu Go?").build(app)?)
         .separator()
         .item(&MenuItemBuilder::with_id("help.about", "About JSesh").build(app)?)

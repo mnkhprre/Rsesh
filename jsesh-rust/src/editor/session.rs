@@ -8,10 +8,11 @@ use crate::editor::arrows::{ArrowContext, ArrowKeyPolicy};
 use crate::editor::tabs::{edit_tab_line, move_tab_in_line, set_tab_alignment_in_line};
 use crate::mdcreader::parse_mdc_structural;
 use crate::model::{
-    AlphabeticText, DynamicTab, HieroglyphicText, LineAlignment, Superscript, TextDirection,
-    TextOrientation, TopItem, TopItemState,
+    AlphabeticText, Cadrat, DynamicTab, HBox, HieroglyphicText, LineAlignment, Superscript,
+    TextDirection, TextOrientation, TopItem, TopItemState,
 };
 use crate::writer::{to_mdc, to_mdc_top_item};
+use uuid::Uuid;
 
 const MAX_UNDO: usize = 200;
 
@@ -75,6 +76,15 @@ pub struct KeyInput {
     pub alt_key: bool,
 }
 
+/// Cursor granularity (`Quadrat` vs `Inner`, matching `CaretGranularity`).
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Serialize, Deserialize)]
+#[serde(rename_all = "SCREAMING_SNAKE_CASE")]
+pub enum CaretGranularity {
+    #[default]
+    Quadrat,
+    Inner,
+}
+
 /// Snapshot of the session state exposed to the UI.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
@@ -91,6 +101,11 @@ pub struct EditorState {
     pub can_undo: bool,
     pub can_redo: bool,
     pub input_mode: InputMode,
+    pub caret_path: Vec<usize>,
+    pub inner_cursor: bool,
+    pub in_zone: bool,
+    pub in_cartouche: bool,
+    pub has_sign_at_caret: bool,
 }
 
 /// Style options relevant to editing (`text_direction`, `text_orientation`).
@@ -115,6 +130,7 @@ struct Retry {
     candidates: Vec<String>,
     index: usize,
     separator: String,
+    scope_path: Vec<usize>,
     start: usize,
     end: usize,
 }
@@ -122,13 +138,14 @@ struct Retry {
 #[derive(Debug, Clone)]
 struct Snapshot {
     text: HieroglyphicText,
-    caret: usize,
+    caret_path: Vec<usize>,
 }
 
 pub struct EditorSession {
     text: HieroglyphicText,
-    caret: usize,
-    mark: Option<usize>,
+    caret_path: Vec<usize>,
+    mark_path: Option<Vec<usize>>,
+    granularity: CaretGranularity,
     code: String,
     separator: String,
     error: Option<String>,
@@ -151,8 +168,9 @@ impl EditorSession {
     pub fn new() -> Self {
         Self {
             text: HieroglyphicText::default(),
-            caret: 0,
-            mark: None,
+            caret_path: vec![0],
+            mark_path: None,
+            granularity: CaretGranularity::Quadrat,
             code: String::new(),
             separator: " ".to_string(),
             error: None,
@@ -171,13 +189,14 @@ impl EditorSession {
     }
 
     pub fn state(&self) -> EditorState {
-        let (start, end) = self.selection_range();
+        let (_, start, end) = self.effective_scope_selection();
+        let scope_len = self.active_scope_items().len();
         EditorState {
             mdc: to_mdc(&self.text),
             code: self.code.clone(),
             separator: self.separator.clone(),
-            caret: self.caret,
-            length: self.text.top_items.len(),
+            caret: self.caret(),
+            length: scope_len,
             selection: end - start,
             selection_start: start,
             selection_end: end,
@@ -185,6 +204,11 @@ impl EditorSession {
             can_undo: !self.undo_stack.is_empty(),
             can_redo: !self.redo_stack.is_empty(),
             input_mode: self.input_mode,
+            caret_path: self.caret_path.clone(),
+            inner_cursor: self.granularity == CaretGranularity::Inner,
+            in_zone: self.in_zone(),
+            in_cartouche: self.in_cartouche(),
+            has_sign_at_caret: self.has_sign_at_caret(),
         }
     }
 
@@ -193,11 +217,117 @@ impl EditorSession {
     }
 
     pub fn caret(&self) -> usize {
-        self.caret
+        let scope_len = self.active_scope_path().len();
+        let items_len = self.active_scope_items().len();
+        self.caret_path
+            .get(scope_len)
+            .copied()
+            .unwrap_or(0)
+            .min(items_len)
+    }
+
+    pub fn caret_path(&self) -> &[usize] {
+        &self.caret_path
     }
 
     pub fn mark(&self) -> Option<usize> {
-        self.mark
+        let m = self.mark_path.as_ref()?;
+        let scope = self.active_scope_path();
+        if m.len() == scope.len() + 1 && m[..scope.len()] == scope[..] {
+            Some(m[scope.len()])
+        } else {
+            None
+        }
+    }
+
+    pub fn mark_path(&self) -> Option<&[usize]> {
+        self.mark_path.as_deref()
+    }
+
+    pub fn inner_cursor(&self) -> bool {
+        self.granularity == CaretGranularity::Inner
+    }
+
+    pub fn set_inner_cursor(&mut self, enabled: bool) -> EditorChange {
+        let next = if enabled {
+            CaretGranularity::Inner
+        } else {
+            CaretGranularity::Quadrat
+        };
+        if self.granularity == next {
+            return EditorChange { layout: false };
+        }
+        self.granularity = next;
+        if !enabled && !self.is_in_scope_gap() {
+            let scope = self.active_scope_path();
+            let q = self.caret_path.get(scope.len()).copied().unwrap_or(0);
+            let mut snapped = scope;
+            snapped.push(q);
+            self.caret_path = canonicalize_path(&self.text, &snapped, self.granularity);
+            self.mark_path = None;
+        }
+        self.retry = None;
+        EditorChange { layout: true }
+    }
+
+    pub fn is_in_scope_gap(&self) -> bool {
+        self.caret_path.len() == self.active_scope_path().len() + 1
+    }
+
+    pub fn active_scope_path(&self) -> Vec<usize> {
+        active_scope_prefix(&self.text, &self.caret_path)
+    }
+
+    pub fn active_scope_items(&self) -> &[TopItem] {
+        resolve_scope_items(&self.text, &self.active_scope_path()).unwrap_or(&self.text.top_items)
+    }
+
+    pub fn innermost_zone_path(&self) -> Option<Vec<usize>> {
+        innermost_zone_prefix(&self.text, &self.caret_path)
+    }
+
+    pub fn in_zone(&self) -> bool {
+        self.innermost_zone_path().is_some()
+    }
+
+    pub fn in_cartouche(&self) -> bool {
+        in_cartouche_prefix(&self.text, &self.caret_path)
+    }
+
+    pub fn has_sign_at_caret(&self) -> bool {
+        let (scope_path, start, end) = self.effective_scope_selection();
+        let items = resolve_scope_items(&self.text, &scope_path).unwrap_or(&self.text.top_items);
+        if end > start {
+            return items[start..end].iter().any(item_contains_sign);
+        }
+        if self.is_in_scope_gap() {
+            let c = self.caret();
+            return c > 0 && items.get(c - 1).is_some_and(item_contains_sign);
+        }
+        let q = self.caret();
+        items.get(q).is_some_and(item_contains_sign)
+    }
+
+    /// Target `(scope_path, start, end)` for selection-or-previous mutations.
+    pub fn target_slice_in_scope(&self) -> Option<(Vec<usize>, usize, usize)> {
+        let (scope_path, start, end) = self.effective_scope_selection();
+        if end > start {
+            return Some((scope_path, start, end));
+        }
+        if self.is_in_scope_gap() {
+            let c = self.caret();
+            if c > 0 {
+                return Some((scope_path, c - 1, c));
+            }
+            return None;
+        }
+        let len = resolve_scope_items(&self.text, &scope_path)?.len();
+        let q = self.caret();
+        if q < len {
+            Some((scope_path, q, q + 1))
+        } else {
+            None
+        }
     }
 
     pub fn options(&self) -> EditorOptions {
@@ -243,9 +373,28 @@ impl EditorSession {
         if undoable {
             self.save_for_undo();
         }
-        self.caret = text.top_items.len();
+        self.caret_path = vec![text.top_items.len()];
         self.text = text;
-        self.mark = None;
+        self.mark_path = None;
+        self.clear_code();
+        self.error = None;
+        self.retry = None;
+        EditorChange { layout: true }
+    }
+
+    /// Replaces the whole text while preserving/setting an explicit `caret_path`.
+    pub fn replace_text_with_path(
+        &mut self,
+        text: HieroglyphicText,
+        caret_path: Vec<usize>,
+        undoable: bool,
+    ) -> EditorChange {
+        if undoable {
+            self.save_for_undo();
+        }
+        self.text = text;
+        self.caret_path = canonicalize_path(&self.text, &caret_path, self.granularity);
+        self.mark_path = None;
         self.clear_code();
         self.error = None;
         self.retry = None;
@@ -271,8 +420,9 @@ impl EditorSession {
     }
 
     pub fn insert_next_line_number(&mut self) -> EditorChange {
-        let limit = self.caret.min(self.text.top_items.len());
-        let last_num = self.text.top_items[..limit]
+        let items = self.active_scope_items();
+        let limit = self.caret().min(items.len());
+        let last_num = items[..limit]
             .iter()
             .rev()
             .find_map(|item| match item {
@@ -312,6 +462,14 @@ impl EditorSession {
             return EditorChange { layout: false };
         };
         self.save_for_undo();
+        if !self.is_in_scope_gap() && items.iter().all(is_cadrat_groupable) {
+            if self.try_inner_insert_items(&items) {
+                self.clear_code();
+                self.retry = None;
+                return EditorChange { layout: true };
+            }
+        }
+        self.snap_to_scope_after_quadrat_if_inner();
         self.replace_selection(&items);
         self.clear_code();
         self.retry = None;
@@ -322,17 +480,23 @@ impl EditorSession {
         if !self.code.is_empty() {
             self.accept_separator(" ");
         }
-        let (start, end) = if self.mark.is_none() {
-            (self.caret.saturating_sub(2), self.caret)
+        if !self.is_in_scope_gap() {
+            self.snap_to_scope_after_quadrat_if_inner();
+        }
+        let (scope_path, start, end) = if self.mark_path.is_none() {
+            let c = self.caret();
+            (self.active_scope_path(), c.saturating_sub(2), c)
         } else {
-            self.selection_range()
+            self.effective_scope_selection()
         };
-        let slice = self.text.top_items[start..end].to_vec();
+        let slice = resolve_scope_items(&self.text, &scope_path)
+            .map(|items| items[start..end].to_vec())
+            .unwrap_or_default();
         let Some(group) = self.build_group(&slice, separator) else {
             return EditorChange { layout: false };
         };
         self.save_for_undo();
-        self.replace_range(start, end, &group);
+        self.replace_range_in_scope(&scope_path, start, end, &group);
         self.retry = None;
         EditorChange { layout: true }
     }
@@ -341,35 +505,39 @@ impl EditorSession {
         if !self.code.is_empty() {
             self.accept_separator(" ");
         }
-        let (start, end) = self.selection_or_previous();
-        if start == end {
+        let Some((scope_path, start, end)) = self.target_slice_in_scope() else {
             return EditorChange { layout: false };
-        }
-        let inner = self.text.top_items[start..end]
-            .iter()
-            .map(item_mdc)
-            .collect::<Vec<_>>()
-            .join("-");
+        };
+        let inner = resolve_scope_items(&self.text, &scope_path)
+            .map(|items| {
+                items[start..end]
+                    .iter()
+                    .map(item_mdc)
+                    .collect::<Vec<_>>()
+                    .join("-")
+            })
+            .unwrap_or_default();
         let Some(items) = self.read(&format!("<-{inner}->")) else {
             return EditorChange { layout: false };
         };
         self.save_for_undo();
-        self.replace_range(start, end, &items);
+        self.replace_range_in_scope(&scope_path, start, end, &items);
         self.retry = None;
         EditorChange { layout: true }
     }
 
     pub fn toggle_red(&mut self) -> EditorChange {
-        let (start, end) = self.selection_or_previous();
-        if start == end {
+        let Some((scope_path, start, end)) = self.target_slice_in_scope() else {
             return EditorChange { layout: false };
-        }
+        };
         self.save_for_undo();
-        let red = !self.text.top_items[start].state().is_red;
-        for item in &mut self.text.top_items[start..end] {
-            let mut st = item.state();
-            st.is_red = red;
-            item.set_state(st);
+        if let Some(scope_items) = resolve_scope_items_mut(&mut self.text, &scope_path) {
+            let red = !scope_items[start].state().is_red;
+            for item in &mut scope_items[start..end] {
+                let mut st = item.state();
+                st.is_red = red;
+                item.set_state(st);
+            }
         }
         self.retry = None;
         EditorChange { layout: true }
@@ -381,6 +549,7 @@ impl EditorSession {
         if !self.code.is_empty() {
             self.accept_separator(" ");
         }
+        self.snap_to_scope_after_quadrat_if_inner();
         self.save_for_undo();
         self.replace_selection(&[TopItem::Tab(DynamicTab::default())]);
         self.clear_code();
@@ -407,13 +576,23 @@ impl EditorSession {
         if !self.code.is_empty() {
             self.accept_separator(" ");
         }
-        let Some(edit) = edit_tab_line(&self.text.top_items, self.caret, self.mark, change) else {
-            return false;
+        self.snap_to_scope_after_quadrat_if_inner();
+        let scope_path = self.active_scope_path();
+        let caret = self.caret();
+        let mark = self.mark();
+        let edit = {
+            let Some(scope_items) = resolve_scope_items(&self.text, &scope_path) else {
+                return false;
+            };
+            let Some(edit) = edit_tab_line(scope_items, caret, mark, change) else {
+                return false;
+            };
+            edit
         };
         self.save_for_undo();
-        self.text
-            .top_items
-            .splice(edit.start..edit.end, edit.items);
+        if let Some(scope_items) = resolve_scope_items_mut(&mut self.text, &scope_path) {
+            scope_items.splice(edit.start..edit.end, edit.items);
+        }
         self.separator = " ".to_string();
         self.retry = None;
         true
@@ -452,23 +631,36 @@ impl EditorSession {
                 return EditorChange { layout: false };
             };
             self.save_for_undo();
-            let (start, end) = self.selection_range();
+            if !self.is_in_scope_gap() && items.iter().all(is_cadrat_groupable) {
+                if self.try_inner_insert_items(&items) {
+                    self.code.clear();
+                    self.separator = separator.to_string();
+                    self.retry = None;
+                    return EditorChange { layout: true };
+                }
+            }
+            self.snap_to_scope_after_quadrat_if_inner();
+            let (scope_path, start, end) = self.effective_scope_selection();
             let prev_sep = self.separator.clone();
-            self.insert_and_group(start, end, &items, &prev_sep);
+            self.insert_and_group_in_scope(&scope_path, start, end, &items, &prev_sep);
             if cycle && candidates.len() > 1 {
                 next_retry = Some(Retry {
                     candidates,
                     index: 0,
                     separator: prev_sep,
+                    scope_path,
                     start,
                     end,
                 });
             }
             self.code.clear();
         } else if self.separator != " " {
-            self.save_for_undo();
-            let prev_sep = self.separator.clone();
-            self.group_before_caret(&prev_sep);
+            if self.is_in_scope_gap() {
+                self.save_for_undo();
+                let prev_sep = self.separator.clone();
+                let scope_path = self.active_scope_path();
+                self.group_before_caret_in_scope(&scope_path, &prev_sep);
+            }
         }
         self.separator = separator.to_string();
         self.retry = next_retry;
@@ -487,11 +679,18 @@ impl EditorSession {
             return true;
         };
         self.text = previous.text;
-        self.insert_and_group(retry.start, retry.end, &items, &retry.separator);
+        self.insert_and_group_in_scope(
+            &retry.scope_path,
+            retry.start,
+            retry.end,
+            &items,
+            &retry.separator,
+        );
         self.retry = Some(Retry {
             candidates: retry.candidates,
             index,
             separator: retry.separator,
+            scope_path: retry.scope_path,
             start: retry.start,
             end: retry.end,
         });
@@ -507,7 +706,7 @@ impl EditorSession {
 
     pub fn escape(&mut self) -> EditorChange {
         self.clear_code();
-        self.mark = None;
+        self.mark_path = None;
         self.retry = None;
         EditorChange { layout: false }
     }
@@ -523,46 +722,69 @@ impl EditorSession {
             self.retry = None;
             return Some(EditorChange { layout: false });
         }
-        if self.mark.is_some() {
+        if !self.is_in_scope_gap() {
+            self.save_for_undo();
+            if self.try_inner_delete(true) {
+                self.retry = None;
+                return Some(EditorChange { layout: true });
+            }
+            self.undo_stack.pop();
+            return None;
+        }
+        if self.mark_path.is_some() {
             self.save_for_undo();
             self.replace_selection(&[]);
-        } else if self.caret > 0 {
-            let idx = self.caret - 1;
-            let is_single_char_alpha = matches!(
-                self.text.top_items.get(idx),
-                Some(TopItem::AlphabeticText(a)) if a.script.as_deref() != Some("+") && !a.text.is_empty()
-            );
-            let is_single_char_sup = matches!(
-                self.text.top_items.get(idx),
-                Some(TopItem::Superscript(s)) if !s.text.is_empty()
-            );
-            self.save_for_undo();
-            if is_single_char_alpha {
-                let mut remove_item = false;
-                if let Some(TopItem::AlphabeticText(a)) = self.text.top_items.get_mut(idx) {
-                    a.text.pop();
-                    if a.script.as_deref() == Some("t") && a.text.ends_with('^') {
-                        a.text.pop();
+        } else {
+            let scope_path = self.active_scope_path();
+            let c = self.caret();
+            if c > 0 {
+                let idx = c - 1;
+                let (is_single_char_alpha, is_single_char_sup) = {
+                    let items = resolve_scope_items(&self.text, &scope_path)?;
+                    (
+                        matches!(
+                            items.get(idx),
+                            Some(TopItem::AlphabeticText(a))
+                                if a.script.as_deref() != Some("+") && !a.text.is_empty()
+                        ),
+                        matches!(
+                            items.get(idx),
+                            Some(TopItem::Superscript(s)) if !s.text.is_empty()
+                        ),
+                    )
+                };
+                self.save_for_undo();
+                if is_single_char_alpha {
+                    let mut remove_item = false;
+                    if let Some(items) = resolve_scope_items_mut(&mut self.text, &scope_path) {
+                        if let Some(TopItem::AlphabeticText(a)) = items.get_mut(idx) {
+                            a.text.pop();
+                            if a.script.as_deref() == Some("t") && a.text.ends_with('^') {
+                                a.text.pop();
+                            }
+                            remove_item = a.text.is_empty();
+                        }
                     }
-                    remove_item = a.text.is_empty();
-                }
-                if remove_item {
-                    self.replace_range(idx, self.caret, &[]);
-                }
-            } else if is_single_char_sup {
-                let mut remove_item = false;
-                if let Some(TopItem::Superscript(s)) = self.text.top_items.get_mut(idx) {
-                    s.text.pop();
-                    remove_item = s.text.is_empty();
-                }
-                if remove_item {
-                    self.replace_range(idx, self.caret, &[]);
+                    if remove_item {
+                        self.replace_range_in_scope(&scope_path, idx, c, &[]);
+                    }
+                } else if is_single_char_sup {
+                    let mut remove_item = false;
+                    if let Some(items) = resolve_scope_items_mut(&mut self.text, &scope_path) {
+                        if let Some(TopItem::Superscript(s)) = items.get_mut(idx) {
+                            s.text.pop();
+                            remove_item = s.text.is_empty();
+                        }
+                    }
+                    if remove_item {
+                        self.replace_range_in_scope(&scope_path, idx, c, &[]);
+                    }
+                } else {
+                    self.replace_range_in_scope(&scope_path, idx, c, &[]);
                 }
             } else {
-                self.replace_range(idx, self.caret, &[]);
+                return None;
             }
-        } else {
-            return None;
         }
         self.retry = None;
         Some(EditorChange { layout: true })
@@ -572,20 +794,37 @@ impl EditorSession {
         if !self.code.is_empty() || self.separator != " " {
             return None;
         }
-        if self.mark.is_some() {
+        if !self.is_in_scope_gap() {
+            self.save_for_undo();
+            if self.try_inner_delete(false) {
+                self.retry = None;
+                return Some(EditorChange { layout: true });
+            }
+            self.undo_stack.pop();
+            return None;
+        }
+        if self.mark_path.is_some() {
             self.save_for_undo();
             self.replace_selection(&[]);
-        } else if self.caret < self.text.top_items.len() {
-            self.save_for_undo();
-            self.text.top_items.remove(self.caret);
         } else {
-            return None;
+            let scope_path = self.active_scope_path();
+            let c = self.caret();
+            let len = resolve_scope_items(&self.text, &scope_path)?.len();
+            if c < len {
+                self.save_for_undo();
+                if let Some(items) = resolve_scope_items_mut(&mut self.text, &scope_path) {
+                    items.remove(c);
+                }
+            } else {
+                return None;
+            }
         }
         self.retry = None;
         Some(EditorChange { layout: true })
     }
 
     fn type_alphabetic_char(&mut self, character: &str) -> EditorChange {
+        self.snap_to_scope_after_quadrat_if_inner();
         let script = self.input_mode.script_code().unwrap_or("l").to_string();
         let chunk = if self.input_mode == InputMode::UppercaseTransliteration {
             format!("^{character}")
@@ -593,21 +832,30 @@ impl EditorSession {
             character.to_string()
         };
         self.save_for_undo();
-        if self.mark.is_some() {
+        if self.mark_path.is_some() {
             let item = TopItem::AlphabeticText(AlphabeticText {
                 text: chunk,
                 script: Some(script),
                 state: TopItemState::default(),
             });
             self.replace_selection(&[item]);
-        } else if self.caret > 0 {
-            let appended = matches!(
-                self.text.top_items.get(self.caret - 1),
-                Some(TopItem::AlphabeticText(a)) if a.script.as_deref() == Some(script.as_str())
-            );
+        } else {
+            let scope_path = self.active_scope_path();
+            let c = self.caret();
+            let appended = c > 0
+                && resolve_scope_items(&self.text, &scope_path)
+                    .and_then(|items| items.get(c - 1))
+                    .is_some_and(|item| {
+                        matches!(
+                            item,
+                            TopItem::AlphabeticText(a) if a.script.as_deref() == Some(script.as_str())
+                        )
+                    });
             if appended {
-                if let Some(TopItem::AlphabeticText(a)) = self.text.top_items.get_mut(self.caret - 1) {
-                    a.text.push_str(&chunk);
+                if let Some(items) = resolve_scope_items_mut(&mut self.text, &scope_path) {
+                    if let Some(TopItem::AlphabeticText(a)) = items.get_mut(c - 1) {
+                        a.text.push_str(&chunk);
+                    }
                 }
             } else {
                 let item = TopItem::AlphabeticText(AlphabeticText {
@@ -615,15 +863,8 @@ impl EditorSession {
                     script: Some(script),
                     state: TopItemState::default(),
                 });
-                self.replace_range(self.caret, self.caret, &[item]);
+                self.replace_range_in_scope(&scope_path, c, c, &[item]);
             }
-        } else {
-            let item = TopItem::AlphabeticText(AlphabeticText {
-                text: chunk,
-                script: Some(script),
-                state: TopItemState::default(),
-            });
-            self.replace_range(self.caret, self.caret, &[item]);
         }
         if self.input_mode == InputMode::UppercaseTransliteration {
             self.input_mode = InputMode::Transliteration;
@@ -634,25 +875,34 @@ impl EditorSession {
     }
 
     fn type_line_number_char(&mut self, character: &str) -> EditorChange {
+        self.snap_to_scope_after_quadrat_if_inner();
         self.save_for_undo();
-        if self.mark.is_some() {
+        if self.mark_path.is_some() {
             let item = TopItem::Superscript(Superscript {
                 text: character.to_string(),
                 state: TopItemState::default(),
             });
             self.replace_selection(&[item]);
-        } else if self.caret > 0
-            && matches!(self.text.top_items.get(self.caret - 1), Some(TopItem::Superscript(_)))
-        {
-            if let Some(TopItem::Superscript(s)) = self.text.top_items.get_mut(self.caret - 1) {
-                s.text.push_str(character);
-            }
         } else {
-            let item = TopItem::Superscript(Superscript {
-                text: character.to_string(),
-                state: TopItemState::default(),
-            });
-            self.replace_range(self.caret, self.caret, &[item]);
+            let scope_path = self.active_scope_path();
+            let c = self.caret();
+            let appended = c > 0
+                && resolve_scope_items(&self.text, &scope_path)
+                    .and_then(|items| items.get(c - 1))
+                    .is_some_and(|item| matches!(item, TopItem::Superscript(_)));
+            if appended {
+                if let Some(items) = resolve_scope_items_mut(&mut self.text, &scope_path) {
+                    if let Some(TopItem::Superscript(s)) = items.get_mut(c - 1) {
+                        s.text.push_str(character);
+                    }
+                }
+            } else {
+                let item = TopItem::Superscript(Superscript {
+                    text: character.to_string(),
+                    state: TopItemState::default(),
+                });
+                self.replace_range_in_scope(&scope_path, c, c, &[item]);
+            }
         }
         self.error = None;
         self.retry = None;
@@ -723,47 +973,86 @@ impl EditorSession {
     // ---- Moving
 
     pub fn move_key(&mut self, key: &str, extend: bool) -> Option<EditorChange> {
-        let target = if key.starts_with("Arrow") {
+        let target_path = if key.starts_with("Arrow") {
             let step = self.arrow_policy.step(key, &self.arrow_context())?;
-            self.caret as isize + step as isize
+            let stops = collect_all_stops(&self.text, self.granularity);
+            let cur_pos = stops
+                .iter()
+                .position(|s| s == &self.caret_path)
+                .unwrap_or_else(|| {
+                    stops
+                        .iter()
+                        .position(|s| s > &self.caret_path)
+                        .unwrap_or(stops.len().saturating_sub(1))
+                });
+            let next_pos =
+                (cur_pos as isize + step as isize).clamp(0, stops.len().saturating_sub(1) as isize);
+            stops[next_pos as usize].clone()
         } else if key == "Home" {
-            0
+            vec![0]
         } else if key == "End" {
-            self.text.top_items.len() as isize
+            vec![self.text.top_items.len()]
         } else {
             return None;
         };
-        let clamped = target.clamp(0, self.text.top_items.len() as isize) as usize;
-        Some(self.move_caret(clamped, extend))
+        Some(self.move_caret_path(target_path, extend))
     }
 
     pub fn move_caret(&mut self, position: usize, extend: bool) -> EditorChange {
+        let mut target = self.active_scope_path();
+        let len = self.active_scope_items().len();
+        target.push(position.min(len));
+        self.move_caret_path(target, extend)
+    }
+
+    pub fn move_caret_path(&mut self, path: Vec<usize>, extend: bool) -> EditorChange {
         let mut layout = false;
         if !self.code.is_empty() {
             layout = self.accept_separator(" ").layout;
         }
         self.separator = " ".to_string();
-        if extend && self.mark.is_none() {
-            self.mark = Some(self.caret);
+        if extend && self.mark_path.is_none() {
+            self.mark_path = Some(self.caret_path.clone());
         }
         if !extend {
-            self.mark = None;
+            self.mark_path = None;
         }
-        self.caret = position.min(self.text.top_items.len());
-        if self.mark == Some(self.caret) {
-            self.mark = None;
+        self.caret_path = canonicalize_path(&self.text, &path, self.granularity);
+        if self.mark_path.as_deref() == Some(self.caret_path.as_slice()) {
+            self.mark_path = None;
         }
         self.retry = None;
         EditorChange { layout }
     }
 
     pub fn select_all(&mut self) -> EditorChange {
-        self.mark = if self.text.top_items.is_empty() {
+        self.mark_path = if self.text.top_items.is_empty() {
             None
         } else {
-            Some(0)
+            Some(vec![0])
         };
-        self.caret = self.text.top_items.len();
+        self.caret_path = vec![self.text.top_items.len()];
+        self.retry = None;
+        EditorChange { layout: false }
+    }
+
+    pub fn select_range_in_scope(
+        &mut self,
+        scope_path: &[usize],
+        start: usize,
+        end: usize,
+    ) -> EditorChange {
+        let len = resolve_scope_items(&self.text, scope_path)
+            .map(|items| items.len())
+            .unwrap_or(0);
+        let s = start.min(len);
+        let e = end.min(len);
+        let mut m = scope_path.to_vec();
+        m.push(s);
+        let mut c = scope_path.to_vec();
+        c.push(e);
+        self.mark_path = if s == e { None } else { Some(m) };
+        self.caret_path = canonicalize_path(&self.text, &c, self.granularity);
         self.retry = None;
         EditorChange { layout: false }
     }
@@ -812,57 +1101,194 @@ impl EditorSession {
         Some(group)
     }
 
-    fn insert_and_group(
+    fn insert_and_group_in_scope(
         &mut self,
+        scope_path: &[usize],
         start: usize,
         end: usize,
         items: &[TopItem],
         separator: &str,
     ) {
         let len = items.len();
-        self.replace_range(start, end, items);
+        self.replace_range_in_scope(scope_path, start, end, items);
         if separator != " " && len == 1 {
-            self.group_before_caret(separator);
+            self.group_before_caret_in_scope(scope_path, separator);
         }
     }
 
-    fn group_before_caret(&mut self, separator: &str) {
-        if self.caret < 2 {
+    fn group_before_caret_in_scope(&mut self, scope_path: &[usize], separator: &str) {
+        let c = self.caret();
+        if c < 2 {
             return;
         }
-        let start = self.caret - 2;
-        let end = self.caret;
-        let slice = self.text.top_items[start..end].to_vec();
+        let start = c - 2;
+        let end = c;
+        let Some(slice) =
+            resolve_scope_items(&self.text, scope_path).map(|items| items[start..end].to_vec())
+        else {
+            return;
+        };
         if let Some(group) = self.build_group(&slice, separator) {
-            self.replace_range(start, end, &group);
+            self.replace_range_in_scope(scope_path, start, end, &group);
         }
     }
 
-    fn replace_range(&mut self, start: usize, end: usize, items: &[TopItem]) {
-        self.text
-            .top_items
-            .splice(start..end, items.iter().cloned());
-        self.caret = start + items.len();
-        self.mark = None;
+    fn replace_range_in_scope(
+        &mut self,
+        scope_path: &[usize],
+        start: usize,
+        end: usize,
+        items: &[TopItem],
+    ) {
+        if let Some(scope_items) = resolve_scope_items_mut(&mut self.text, scope_path) {
+            scope_items.splice(start..end, items.iter().cloned());
+        }
+        let mut next = scope_path.to_vec();
+        next.push(start + items.len());
+        self.caret_path = canonicalize_path(&self.text, &next, self.granularity);
+        self.mark_path = None;
     }
 
     fn replace_selection(&mut self, items: &[TopItem]) {
-        let (start, end) = self.selection_range();
-        self.replace_range(start, end, items);
+        let (scope_path, start, end) = self.effective_scope_selection();
+        self.replace_range_in_scope(&scope_path, start, end, items);
+    }
+
+    fn snap_to_scope_after_quadrat_if_inner(&mut self) {
+        if self.is_in_scope_gap() {
+            return;
+        }
+        let scope = self.active_scope_path();
+        let q = self.caret_path.get(scope.len()).copied().unwrap_or(0);
+        let len = self.active_scope_items().len();
+        let mut snapped = scope;
+        snapped.push((q + 1).min(len));
+        self.caret_path = canonicalize_path(&self.text, &snapped, self.granularity);
+        self.mark_path = None;
+    }
+
+    pub fn effective_scope_selection(&self) -> (Vec<usize>, usize, usize) {
+        let caret_scope = self.active_scope_path();
+        let c_idx = self.caret();
+        let Some(mark) = &self.mark_path else {
+            return (caret_scope, c_idx, c_idx);
+        };
+        let mark_scope = active_scope_prefix(&self.text, mark);
+        if mark_scope == caret_scope
+            && mark.len() == mark_scope.len() + 1
+            && self.is_in_scope_gap()
+        {
+            let m_idx = mark[mark_scope.len()];
+            return (caret_scope, c_idx.min(m_idx), c_idx.max(m_idx));
+        }
+        // Cross-scope selection collapses to common scope enclosing the boundaries.
+        let mut common = Vec::new();
+        let max_common = caret_scope.len().min(mark_scope.len());
+        let mut i = 0;
+        while i < max_common && caret_scope[i] == mark_scope[i] {
+            common.push(caret_scope[i]);
+            i += 1;
+        }
+        let k = common.len();
+        let c_pos = self.caret_path.get(k).copied().unwrap_or(0);
+        let m_pos = mark.get(k).copied().unwrap_or(0);
+        let c_nested = self.caret_path.len() > k + 1;
+        let m_nested = mark.len() > k + 1;
+        let (start, end) = if self.caret_path <= *mark {
+            (c_pos, if m_nested { m_pos + 1 } else { m_pos })
+        } else {
+            (m_pos, if c_nested { c_pos + 1 } else { c_pos })
+        };
+        let len = resolve_scope_items(&self.text, &common)
+            .map(|items| items.len())
+            .unwrap_or(0);
+        (common, start.min(len), end.min(len))
     }
 
     pub fn selection_range(&self) -> (usize, usize) {
-        match self.mark {
-            None => (self.caret, self.caret),
-            Some(m) => (self.caret.min(m), self.caret.max(m)),
-        }
+        let (_, start, end) = self.effective_scope_selection();
+        (start, end)
     }
 
     pub fn selection_or_previous(&self) -> (usize, usize) {
-        match self.mark {
-            None => (self.caret.saturating_sub(1), self.caret),
-            Some(_) => self.selection_range(),
+        let (_, start, end) = self.effective_scope_selection();
+        if end > start {
+            (start, end)
+        } else if self.is_in_scope_gap() {
+            let c = self.caret();
+            (c.saturating_sub(1), c)
+        } else {
+            let len = self.active_scope_items().len();
+            let q = self.caret();
+            if q < len {
+                (q, q + 1)
+            } else {
+                (len, len)
+            }
         }
+    }
+
+    fn try_inner_insert_items(&mut self, items: &[TopItem]) -> bool {
+        if items.is_empty() || !items.iter().all(is_cadrat_groupable) {
+            return false;
+        }
+        let scope_path = self.active_scope_path();
+        let k = scope_path.len();
+        if self.caret_path.len() <= k + 1 {
+            return false;
+        }
+        let q = self.caret_path[k];
+        let tail = self.caret_path[k + 1..].to_vec();
+        let Some(scope_items) = resolve_scope_items_mut(&mut self.text, &scope_path) else {
+            return false;
+        };
+        let Some(orig_item) = scope_items.get_mut(q) else {
+            return false;
+        };
+        let Some((new_item, new_tail)) = inner_insert_into_item(orig_item, &tail, items) else {
+            return false;
+        };
+        *orig_item = new_item;
+        let mut next = scope_path;
+        next.push(q);
+        next.extend(new_tail);
+        self.caret_path = canonicalize_path(&self.text, &next, self.granularity);
+        self.mark_path = None;
+        true
+    }
+
+    fn try_inner_delete(&mut self, before: bool) -> bool {
+        let scope_path = self.active_scope_path();
+        let k = scope_path.len();
+        if self.caret_path.len() <= k + 1 {
+            return false;
+        }
+        let q = self.caret_path[k];
+        let tail = self.caret_path[k + 1..].to_vec();
+        let Some(scope_items) = resolve_scope_items_mut(&mut self.text, &scope_path) else {
+            return false;
+        };
+        let Some(orig_item) = scope_items.get_mut(q) else {
+            return false;
+        };
+        let Some(outcome) = inner_delete_from_item(orig_item, &tail, before) else {
+            return false;
+        };
+        let mut next = scope_path;
+        match outcome {
+            Some((new_item, new_tail)) => {
+                *orig_item = new_item;
+                next.push(q);
+                next.extend(new_tail);
+            }
+            None => {
+                scope_items.remove(q);
+                next.push(q);
+            }
+        }
+        self.caret_path = canonicalize_path(&self.text, &next, self.granularity);
+        self.mark_path = None;
+        true
     }
 
     fn clear_code(&mut self) {
@@ -881,7 +1307,7 @@ impl EditorSession {
     fn snapshot(&self) -> Snapshot {
         Snapshot {
             text: self.text.clone(),
-            caret: self.caret,
+            caret_path: self.caret_path.clone(),
         }
     }
 
@@ -898,12 +1324,794 @@ impl EditorSession {
             self.undo_stack.push(current);
         }
         self.text = previous.text;
-        self.caret = previous.caret;
-        self.mark = None;
+        self.caret_path = canonicalize_path(&self.text, &previous.caret_path, self.granularity);
+        self.mark_path = None;
         self.clear_code();
         self.retry = None;
         Some(EditorChange { layout: true })
     }
+}
+
+fn item_contains_sign(item: &TopItem) -> bool {
+    match item {
+        TopItem::Hieroglyph(_)
+        | TopItem::Ligature(_)
+        | TopItem::AbsoluteGroup(_)
+        | TopItem::Overwrite(_)
+        | TopItem::ComplexLigature(_) => true,
+        TopItem::Cadrat(c) => {
+            c.h_boxes
+                .iter()
+                .any(|hb| hb.elements.iter().any(item_contains_sign))
+                || c.children.iter().any(item_contains_sign)
+        }
+        TopItem::Cartouche(c) => c.text.top_items.iter().any(item_contains_sign),
+        TopItem::Zone(z) => z.content.items.iter().any(item_contains_sign),
+        TopItem::SubCadrat(s) => s.content.iter().any(item_contains_sign),
+        TopItem::Philology(p) => p.content.iter().any(item_contains_sign),
+        TopItem::Insert(i) => {
+            i.first_items.iter().any(item_contains_sign)
+                || i.second_items.iter().any(item_contains_sign)
+        }
+        TopItem::Stack(s) => {
+            s.first_items.iter().any(item_contains_sign)
+                || s.second_items.iter().any(item_contains_sign)
+        }
+        _ => false,
+    }
+}
+
+pub fn is_virtual_cadrat_item(item: &TopItem) -> bool {
+    matches!(
+        item,
+        TopItem::Hieroglyph(_)
+            | TopItem::Ligature(_)
+            | TopItem::AbsoluteGroup(_)
+            | TopItem::Overwrite(_)
+            | TopItem::Insert(_)
+            | TopItem::Stack(_)
+            | TopItem::Kerning(_)
+            | TopItem::ComplexLigature(_)
+            | TopItem::SubCadrat(_)
+            | TopItem::Philology(_)
+    )
+}
+
+fn ensure_cadrat_rows(c: &Cadrat) -> Vec<HBox> {
+    if !c.h_boxes.is_empty() {
+        c.h_boxes.clone()
+    } else if !c.children.is_empty() {
+        c.children
+            .iter()
+            .cloned()
+            .map(|el| HBox { elements: vec![el] })
+            .collect()
+    } else {
+        Vec::new()
+    }
+}
+
+fn item_to_cadrat(item: &TopItem) -> Option<Cadrat> {
+    match item {
+        TopItem::Cadrat(c) => {
+            let mut cloned = c.clone();
+            if cloned.h_boxes.is_empty() && !cloned.children.is_empty() {
+                cloned.h_boxes = ensure_cadrat_rows(&cloned);
+            }
+            Some(cloned)
+        }
+        other if is_virtual_cadrat_item(other) => Some(Cadrat {
+            id: Uuid::new_v4(),
+            children: vec![other.clone()],
+            size: 1.0,
+            shading: 0,
+            state: other.state(),
+            h_boxes: vec![HBox {
+                elements: vec![other.clone()],
+            }],
+        }),
+        _ => None,
+    }
+}
+
+fn simplify_cadrat_item(mut c: Cadrat) -> Option<TopItem> {
+    c.children = c
+        .h_boxes
+        .iter()
+        .flat_map(|hb| hb.elements.iter().cloned())
+        .collect();
+    if c.h_boxes.is_empty() {
+        return None;
+    }
+    if c.h_boxes.len() == 1
+        && c.h_boxes[0].elements.len() == 1
+        && c.shading == 0
+        && (c.size - 1.0).abs() < 1e-4
+        && !c.state.is_shaded
+    {
+        let mut inner = c.h_boxes[0].elements[0].clone();
+        if c.state.is_red {
+            let mut st = inner.state();
+            st.is_red = true;
+            inner.set_state(st);
+        }
+        return Some(inner);
+    }
+    Some(TopItem::Cadrat(c))
+}
+
+fn inner_insert_into_item(
+    item: &TopItem,
+    tail: &[usize],
+    to_insert: &[TopItem],
+) -> Option<(TopItem, Vec<usize>)> {
+    if let TopItem::Cartouche(_) | TopItem::Zone(_) = item {
+        return None;
+    }
+    let mut cadrat = item_to_cadrat(item)?;
+    match tail {
+        [r] => {
+            let r = (*r).min(cadrat.h_boxes.len());
+            for (offset, it) in to_insert.iter().enumerate() {
+                cadrat.h_boxes.insert(
+                    r + offset,
+                    HBox {
+                        elements: vec![it.clone()],
+                    },
+                );
+            }
+            let new_item = simplify_cadrat_item(cadrat)?;
+            Some((new_item, vec![r + to_insert.len()]))
+        }
+        [r, e] => {
+            let row = cadrat.h_boxes.get_mut(*r)?;
+            let e = (*e).min(row.elements.len());
+            for (offset, it) in to_insert.iter().enumerate() {
+                row.elements.insert(e + offset, it.clone());
+            }
+            let new_item = simplify_cadrat_item(cadrat)?;
+            Some((new_item, vec![*r, e + to_insert.len()]))
+        }
+        [r, e, g] => {
+            let row = cadrat.h_boxes.get_mut(*r)?;
+            let el = row.elements.get_mut(*e)?;
+            let TopItem::Ligature(lig) = el else {
+                return None;
+            };
+            let mut glyphs = Vec::new();
+            for it in to_insert {
+                match it {
+                    TopItem::Hieroglyph(h) => glyphs.push(h.clone()),
+                    TopItem::Ligature(l2) => glyphs.extend(l2.hieroglyphs.iter().cloned()),
+                    _ => return None,
+                }
+            }
+            let g = (*g).min(lig.hieroglyphs.len());
+            let inserted_len = glyphs.len();
+            lig.hieroglyphs.splice(g..g, glyphs);
+            let new_item = simplify_cadrat_item(cadrat)?;
+            Some((new_item, vec![*r, *e, g + inserted_len]))
+        }
+        _ => None,
+    }
+}
+
+fn inner_delete_from_item(
+    item: &TopItem,
+    tail: &[usize],
+    before: bool,
+) -> Option<Option<(TopItem, Vec<usize>)>> {
+    if let TopItem::Cartouche(_) | TopItem::Zone(_) = item {
+        return None;
+    }
+    let mut cadrat = item_to_cadrat(item)?;
+    match tail {
+        [r] => {
+            let idx = if before {
+                r.checked_sub(1)?
+            } else {
+                *r
+            };
+            if idx >= cadrat.h_boxes.len() {
+                return None;
+            }
+            cadrat.h_boxes.remove(idx);
+            let next = simplify_cadrat_item(cadrat).map(|it| (it, vec![idx]));
+            Some(next)
+        }
+        [r, e] => {
+            let row_idx = *r;
+            let row = cadrat.h_boxes.get_mut(row_idx)?;
+            let idx = if before {
+                e.checked_sub(1)?
+            } else {
+                *e
+            };
+            if idx >= row.elements.len() {
+                return None;
+            }
+            row.elements.remove(idx);
+            if row.elements.is_empty() {
+                cadrat.h_boxes.remove(row_idx);
+                let next = simplify_cadrat_item(cadrat).map(|it| (it, vec![row_idx]));
+                Some(next)
+            } else {
+                let next = simplify_cadrat_item(cadrat).map(|it| (it, vec![row_idx, idx]));
+                Some(next)
+            }
+        }
+        [r, e, g] => {
+            let (row_idx, el_idx) = (*r, *e);
+            let row = cadrat.h_boxes.get_mut(row_idx)?;
+            let el = row.elements.get_mut(el_idx)?;
+            let TopItem::Ligature(lig) = el else {
+                return None;
+            };
+            let idx = if before {
+                g.checked_sub(1)?
+            } else {
+                *g
+            };
+            if idx >= lig.hieroglyphs.len() {
+                return None;
+            }
+            lig.hieroglyphs.remove(idx);
+            let mut next_tail = vec![row_idx, el_idx, idx];
+            if lig.hieroglyphs.is_empty() {
+                row.elements.remove(el_idx);
+                next_tail = vec![row_idx, el_idx];
+                if row.elements.is_empty() {
+                    cadrat.h_boxes.remove(row_idx);
+                    next_tail = vec![row_idx];
+                }
+            } else if lig.hieroglyphs.len() == 1 {
+                let h = lig.hieroglyphs[0].clone();
+                *el = TopItem::Hieroglyph(h);
+                next_tail = vec![row_idx, el_idx];
+            }
+            let next = simplify_cadrat_item(cadrat).map(|it| (it, next_tail));
+            Some(next)
+        }
+        _ => None,
+    }
+}
+
+pub fn resolve_scope_items<'a>(text: &'a HieroglyphicText, scope_path: &[usize]) -> Option<&'a [TopItem]> {
+    if scope_path.is_empty() {
+        return Some(&text.top_items);
+    }
+    let mut current: &[TopItem] = &text.top_items;
+    let mut idx = 0usize;
+    while idx < scope_path.len() {
+        let item_idx = scope_path[idx];
+        let item = current.get(item_idx)?;
+        idx += 1;
+        match item {
+            TopItem::Zone(z) => {
+                if *scope_path.get(idx)? != 0 {
+                    return None;
+                }
+                idx += 1;
+                current = &z.content.items;
+            }
+            TopItem::Cartouche(c) => {
+                if *scope_path.get(idx)? != 0 {
+                    return None;
+                }
+                idx += 1;
+                current = &c.text.top_items;
+            }
+            TopItem::SubCadrat(s) => {
+                if *scope_path.get(idx)? != 0 {
+                    return None;
+                }
+                idx += 1;
+                current = &s.content;
+            }
+            TopItem::Philology(p) => {
+                if *scope_path.get(idx)? != 0 {
+                    return None;
+                }
+                idx += 1;
+                current = &p.content;
+            }
+            TopItem::Insert(ins) => {
+                let slot = *scope_path.get(idx)?;
+                idx += 1;
+                current = if slot == 0 {
+                    &ins.first_items
+                } else if slot == 1 {
+                    &ins.second_items
+                } else {
+                    return None;
+                };
+            }
+            TopItem::Stack(st) => {
+                let slot = *scope_path.get(idx)?;
+                idx += 1;
+                current = if slot == 0 {
+                    &st.first_items
+                } else if slot == 1 {
+                    &st.second_items
+                } else {
+                    return None;
+                };
+            }
+            TopItem::Cadrat(c) => {
+                let r = *scope_path.get(idx)?;
+                let e = *scope_path.get(idx + 1)?;
+                let slot = *scope_path.get(idx + 2)?;
+                idx += 3;
+                let el = if !c.h_boxes.is_empty() {
+                    c.h_boxes.get(r)?.elements.get(e)?
+                } else if r == 0 {
+                    c.children.get(e)?
+                } else {
+                    return None;
+                };
+                match el {
+                    TopItem::Cartouche(cart) if slot == 0 => current = &cart.text.top_items,
+                    TopItem::SubCadrat(sub) if slot == 0 => current = &sub.content,
+                    TopItem::Philology(p) if slot == 0 => current = &p.content,
+                    TopItem::Insert(ins) if slot == 0 => current = &ins.first_items,
+                    TopItem::Insert(ins) if slot == 1 => current = &ins.second_items,
+                    TopItem::Stack(st) if slot == 0 => current = &st.first_items,
+                    TopItem::Stack(st) if slot == 1 => current = &st.second_items,
+                    _ => return None,
+                }
+            }
+            _ => return None,
+        }
+    }
+    Some(current)
+}
+
+pub fn resolve_scope_items_mut<'a>(
+    text: &'a mut HieroglyphicText,
+    scope_path: &[usize],
+) -> Option<&'a mut Vec<TopItem>> {
+    if scope_path.is_empty() {
+        return Some(&mut text.top_items);
+    }
+    let mut current: &mut Vec<TopItem> = &mut text.top_items;
+    let mut idx = 0usize;
+    while idx < scope_path.len() {
+        let item_idx = scope_path[idx];
+        let item = current.get_mut(item_idx)?;
+        idx += 1;
+        match item {
+            TopItem::Zone(z) => {
+                if *scope_path.get(idx)? != 0 {
+                    return None;
+                }
+                idx += 1;
+                current = &mut z.content.items;
+            }
+            TopItem::Cartouche(c) => {
+                if *scope_path.get(idx)? != 0 {
+                    return None;
+                }
+                idx += 1;
+                current = &mut c.text.top_items;
+            }
+            TopItem::SubCadrat(s) => {
+                if *scope_path.get(idx)? != 0 {
+                    return None;
+                }
+                idx += 1;
+                current = &mut s.content;
+            }
+            TopItem::Philology(p) => {
+                if *scope_path.get(idx)? != 0 {
+                    return None;
+                }
+                idx += 1;
+                current = &mut p.content;
+            }
+            TopItem::Insert(ins) => {
+                let slot = *scope_path.get(idx)?;
+                idx += 1;
+                current = if slot == 0 {
+                    &mut ins.first_items
+                } else if slot == 1 {
+                    &mut ins.second_items
+                } else {
+                    return None;
+                };
+            }
+            TopItem::Stack(st) => {
+                let slot = *scope_path.get(idx)?;
+                idx += 1;
+                current = if slot == 0 {
+                    &mut st.first_items
+                } else if slot == 1 {
+                    &mut st.second_items
+                } else {
+                    return None;
+                };
+            }
+            TopItem::Cadrat(c) => {
+                let r = *scope_path.get(idx)?;
+                let e = *scope_path.get(idx + 1)?;
+                let slot = *scope_path.get(idx + 2)?;
+                idx += 3;
+                let el = if !c.h_boxes.is_empty() {
+                    c.h_boxes.get_mut(r)?.elements.get_mut(e)?
+                } else if r == 0 {
+                    c.children.get_mut(e)?
+                } else {
+                    return None;
+                };
+                match el {
+                    TopItem::Cartouche(cart) if slot == 0 => current = &mut cart.text.top_items,
+                    TopItem::SubCadrat(sub) if slot == 0 => current = &mut sub.content,
+                    TopItem::Philology(p) if slot == 0 => current = &mut p.content,
+                    TopItem::Insert(ins) => {
+                        if slot == 0 {
+                            current = &mut ins.first_items;
+                        } else if slot == 1 {
+                            current = &mut ins.second_items;
+                        } else {
+                            return None;
+                        }
+                    }
+                    TopItem::Stack(st) => {
+                        if slot == 0 {
+                            current = &mut st.first_items;
+                        } else if slot == 1 {
+                            current = &mut st.second_items;
+                        } else {
+                            return None;
+                        }
+                    }
+                    _ => return None,
+                }
+            }
+            _ => return None,
+        }
+    }
+    Some(current)
+}
+
+pub fn active_scope_prefix(text: &HieroglyphicText, path: &[usize]) -> Vec<usize> {
+    let mut best = Vec::new();
+    let mut current: &[TopItem] = &text.top_items;
+    let mut idx = 0usize;
+    while idx + 1 < path.len() {
+        let item_idx = path[idx];
+        let Some(item) = current.get(item_idx) else {
+            break;
+        };
+        match item {
+            TopItem::Zone(z) if path.get(idx + 1) == Some(&0) => {
+                best.push(item_idx);
+                best.push(0);
+                current = &z.content.items;
+                idx += 2;
+            }
+            TopItem::Cartouche(c) if path.get(idx + 1) == Some(&0) => {
+                best.push(item_idx);
+                best.push(0);
+                current = &c.text.top_items;
+                idx += 2;
+            }
+            TopItem::SubCadrat(s) if path.get(idx + 1) == Some(&0) && idx + 2 < path.len() => {
+                best.push(item_idx);
+                best.push(0);
+                current = &s.content;
+                idx += 2;
+            }
+            TopItem::Philology(p) if path.get(idx + 1) == Some(&0) && idx + 2 < path.len() => {
+                best.push(item_idx);
+                best.push(0);
+                current = &p.content;
+                idx += 2;
+            }
+            TopItem::Insert(ins) if idx + 2 < path.len() => {
+                let slot = path[idx + 1];
+                if slot == 0 {
+                    best.push(item_idx);
+                    best.push(0);
+                    current = &ins.first_items;
+                    idx += 2;
+                } else if slot == 1 {
+                    best.push(item_idx);
+                    best.push(1);
+                    current = &ins.second_items;
+                    idx += 2;
+                } else {
+                    break;
+                }
+            }
+            TopItem::Stack(st) if idx + 2 < path.len() => {
+                let slot = path[idx + 1];
+                if slot == 0 {
+                    best.push(item_idx);
+                    best.push(0);
+                    current = &st.first_items;
+                    idx += 2;
+                } else if slot == 1 {
+                    best.push(item_idx);
+                    best.push(1);
+                    current = &st.second_items;
+                    idx += 2;
+                } else {
+                    break;
+                }
+            }
+            TopItem::Cadrat(c) if idx + 4 < path.len() => {
+                let r = path[idx + 1];
+                let e = path[idx + 2];
+                let slot = path[idx + 3];
+                let Some(el) = (if !c.h_boxes.is_empty() {
+                    c.h_boxes.get(r).and_then(|hb| hb.elements.get(e))
+                } else if r == 0 {
+                    c.children.get(e)
+                } else {
+                    None
+                }) else {
+                    break;
+                };
+                match el {
+                    TopItem::Cartouche(cart) if slot == 0 => {
+                        best.extend_from_slice(&[item_idx, r, e, 0]);
+                        current = &cart.text.top_items;
+                        idx += 4;
+                    }
+                    TopItem::SubCadrat(sub) if slot == 0 => {
+                        best.extend_from_slice(&[item_idx, r, e, 0]);
+                        current = &sub.content;
+                        idx += 4;
+                    }
+                    TopItem::Philology(p) if slot == 0 => {
+                        best.extend_from_slice(&[item_idx, r, e, 0]);
+                        current = &p.content;
+                        idx += 4;
+                    }
+                    TopItem::Insert(ins) if slot == 0 => {
+                        best.extend_from_slice(&[item_idx, r, e, 0]);
+                        current = &ins.first_items;
+                        idx += 4;
+                    }
+                    TopItem::Insert(ins) if slot == 1 => {
+                        best.extend_from_slice(&[item_idx, r, e, 1]);
+                        current = &ins.second_items;
+                        idx += 4;
+                    }
+                    TopItem::Stack(st) if slot == 0 => {
+                        best.extend_from_slice(&[item_idx, r, e, 0]);
+                        current = &st.first_items;
+                        idx += 4;
+                    }
+                    TopItem::Stack(st) if slot == 1 => {
+                        best.extend_from_slice(&[item_idx, r, e, 1]);
+                        current = &st.second_items;
+                        idx += 4;
+                    }
+                    _ => break,
+                }
+            }
+            _ => break,
+        }
+    }
+    best
+}
+
+fn innermost_zone_prefix(text: &HieroglyphicText, path: &[usize]) -> Option<Vec<usize>> {
+    let mut deepest: Option<Vec<usize>> = None;
+    let mut prefix = Vec::new();
+    let mut current: &[TopItem] = &text.top_items;
+    let mut idx = 0usize;
+    while idx + 1 < path.len() {
+        let item_idx = path[idx];
+        let item = current.get(item_idx)?;
+        match item {
+            TopItem::Zone(z) if path.get(idx + 1) == Some(&0) => {
+                let mut zone_path = prefix.clone();
+                zone_path.push(item_idx);
+                deepest = Some(zone_path);
+                prefix.push(item_idx);
+                prefix.push(0);
+                current = &z.content.items;
+                idx += 2;
+            }
+            TopItem::Cartouche(c) if path.get(idx + 1) == Some(&0) => {
+                prefix.push(item_idx);
+                prefix.push(0);
+                current = &c.text.top_items;
+                idx += 2;
+            }
+            _ => break,
+        }
+    }
+    deepest
+}
+
+fn in_cartouche_prefix(text: &HieroglyphicText, path: &[usize]) -> bool {
+    let mut current: &[TopItem] = &text.top_items;
+    let mut idx = 0usize;
+    while idx + 1 < path.len() {
+        let item_idx = path[idx];
+        let Some(item) = current.get(item_idx) else {
+            break;
+        };
+        match item {
+            TopItem::Cartouche(c) if path.get(idx + 1) == Some(&0) => return true,
+            TopItem::Zone(z) if path.get(idx + 1) == Some(&0) => {
+                current = &z.content.items;
+                idx += 2;
+            }
+            TopItem::Cadrat(c) if idx + 4 < path.len() => {
+                let r = path[idx + 1];
+                let e = path[idx + 2];
+                let slot = path[idx + 3];
+                let Some(el) = (if !c.h_boxes.is_empty() {
+                    c.h_boxes.get(r).and_then(|hb| hb.elements.get(e))
+                } else {
+                    None
+                }) else {
+                    break;
+                };
+                if matches!(el, TopItem::Cartouche(_)) && slot == 0 {
+                    return true;
+                }
+                break;
+            }
+            _ => break,
+        }
+    }
+    false
+}
+
+pub fn collect_all_stops(text: &HieroglyphicText, granularity: CaretGranularity) -> Vec<Vec<usize>> {
+    let mut stops = Vec::new();
+    collect_scope_stops(&text.top_items, &[], granularity, &mut stops);
+    stops
+}
+
+fn collect_scope_stops(
+    items: &[TopItem],
+    prefix: &[usize],
+    granularity: CaretGranularity,
+    out: &mut Vec<Vec<usize>>,
+) {
+    for i in 0..=items.len() {
+        let mut p = prefix.to_vec();
+        p.push(i);
+        out.push(p.clone());
+        if i < items.len() {
+            collect_item_stops(&items[i], &p, granularity, out);
+        }
+    }
+}
+
+fn collect_item_stops(
+    item: &TopItem,
+    item_path: &[usize],
+    granularity: CaretGranularity,
+    out: &mut Vec<Vec<usize>>,
+) {
+    match item {
+        TopItem::Zone(z) => {
+            let mut inner = item_path.to_vec();
+            inner.push(0);
+            collect_scope_stops(&z.content.items, &inner, granularity, out);
+        }
+        TopItem::Cartouche(c) => {
+            let mut inner = item_path.to_vec();
+            inner.push(0);
+            collect_scope_stops(&c.text.top_items, &inner, granularity, out);
+        }
+        TopItem::Cadrat(c) => {
+            let rows = ensure_cadrat_rows(c);
+            for r in 0..=rows.len() {
+                let mut rp = item_path.to_vec();
+                rp.push(r);
+                if granularity == CaretGranularity::Inner {
+                    out.push(rp.clone());
+                }
+                if r < rows.len() {
+                    let row = &rows[r];
+                    for e in 0..=row.elements.len() {
+                        let mut ep = rp.clone();
+                        ep.push(e);
+                        if granularity == CaretGranularity::Inner {
+                            out.push(ep.clone());
+                        }
+                        if e < row.elements.len() {
+                            collect_inner_element_stops(&row.elements[e], &ep, granularity, out);
+                        }
+                    }
+                }
+            }
+        }
+        other if granularity == CaretGranularity::Inner && is_virtual_cadrat_item(other) => {
+            let mut r0 = item_path.to_vec();
+            r0.push(0);
+            out.push(r0.clone());
+            let mut e0 = r0.clone();
+            e0.push(0);
+            out.push(e0.clone());
+            collect_inner_element_stops(other, &e0, granularity, out);
+            let mut e1 = r0;
+            e1.push(1);
+            out.push(e1);
+            let mut r1 = item_path.to_vec();
+            r1.push(1);
+            out.push(r1);
+        }
+        _ => {}
+    }
+}
+
+fn collect_inner_element_stops(
+    el: &TopItem,
+    el_path: &[usize],
+    granularity: CaretGranularity,
+    out: &mut Vec<Vec<usize>>,
+) {
+    match el {
+        TopItem::Cartouche(c) => {
+            let mut inner = el_path.to_vec();
+            inner.push(0);
+            collect_scope_stops(&c.text.top_items, &inner, granularity, out);
+        }
+        TopItem::Ligature(l) if granularity == CaretGranularity::Inner => {
+            for g in 1..l.hieroglyphs.len() {
+                let mut gp = el_path.to_vec();
+                gp.push(g);
+                out.push(gp);
+            }
+        }
+        TopItem::SubCadrat(s) if granularity == CaretGranularity::Inner => {
+            let mut inner = el_path.to_vec();
+            inner.push(0);
+            collect_scope_stops(&s.content, &inner, granularity, out);
+        }
+        TopItem::Philology(p) if granularity == CaretGranularity::Inner => {
+            let mut inner = el_path.to_vec();
+            inner.push(0);
+            collect_scope_stops(&p.content, &inner, granularity, out);
+        }
+        TopItem::Insert(ins) if granularity == CaretGranularity::Inner => {
+            let mut first = el_path.to_vec();
+            first.push(0);
+            collect_scope_stops(&ins.first_items, &first, granularity, out);
+            let mut second = el_path.to_vec();
+            second.push(1);
+            collect_scope_stops(&ins.second_items, &second, granularity, out);
+        }
+        TopItem::Stack(st) if granularity == CaretGranularity::Inner => {
+            let mut first = el_path.to_vec();
+            first.push(0);
+            collect_scope_stops(&st.first_items, &first, granularity, out);
+            let mut second = el_path.to_vec();
+            second.push(1);
+            collect_scope_stops(&st.second_items, &second, granularity, out);
+        }
+        _ => {}
+    }
+}
+
+pub fn canonicalize_path(
+    text: &HieroglyphicText,
+    path: &[usize],
+    granularity: CaretGranularity,
+) -> Vec<usize> {
+    let stops = collect_all_stops(text, granularity);
+    if stops.iter().any(|s| s.as_slice() == path) {
+        return path.to_vec();
+    }
+    // Find nearest valid stop <= path (or >= path at start)
+    let mut best = vec![0];
+    for stop in &stops {
+        if stop.as_slice() <= path {
+            best = stop.clone();
+        } else {
+            break;
+        }
+    }
+    best
 }
 
 /// Whether `item` corresponds to a cadrat / inner-group element that can be combined
@@ -930,4 +2138,54 @@ pub fn is_cadrat_groupable(item: &TopItem) -> bool {
 /// The MdC of one top item without its color/shading toggles (which live on `item.state()`).
 pub fn item_mdc(item: &TopItem) -> String {
     to_mdc_top_item(item).trim().trim_end_matches('-').to_string()
+}
+
+#[cfg(test)]
+mod hierarchical_tests {
+    use super::*;
+
+    #[test]
+    fn inner_cursor_steps_and_edits_inside_quadrat() {
+        let mut s = EditorSession::new();
+        assert!(s.set_mdc("A1-B1", false));
+        s.set_inner_cursor(true);
+        // Move to [0, 0, 0] (start of A1 row) and insert X1 -> X1*A1-B1
+        s.move_caret_path(vec![0, 0, 0], false);
+        s.insert_sign("X1");
+        assert_eq!(s.state().mdc, "X1*A1-B1");
+        assert_eq!(s.caret_path(), &[0, 0, 1]);
+
+        // Backspace removes X1 and simplifies back to A1
+        assert!(s.backspace().is_some());
+        assert_eq!(s.state().mdc, "A1-B1");
+
+        // Move to [0, 0] (top row gap of A1) and insert X1 -> X1:A1-B1
+        s.move_caret_path(vec![0, 0], false);
+        s.insert_sign("X1");
+        assert_eq!(s.state().mdc, "X1:A1-B1");
+
+        // Turning off inner cursor snaps to enclosing scope gap
+        s.set_inner_cursor(false);
+        assert!(!s.inner_cursor());
+        assert_eq!(s.caret_path().len(), 1);
+    }
+
+    #[test]
+    fn cartouche_and_zone_scopes_edit_in_place() {
+        let mut s = EditorSession::new();
+        assert!(s.set_mdc("<-A1-B1->", false));
+        s.move_caret_path(vec![0, 0, 1], false);
+        assert!(s.in_cartouche());
+        assert!(!s.in_zone());
+        s.insert_sign("G17");
+        assert_eq!(s.state().mdc, "<-A1-G17-B1->");
+        assert_eq!(s.caret_path(), &[0, 0, 2]);
+
+        assert!(s.set_mdc("%zone[layout=lines,dir=lr](A1-B1)", false));
+        s.move_caret_path(vec![0, 0, 1], false);
+        assert!(s.in_zone());
+        assert!(!s.in_cartouche());
+        s.insert_sign("D21");
+        assert_eq!(s.state().mdc, "%zone[layout=lines,dir=lr](A1-D21-B1)");
+    }
 }

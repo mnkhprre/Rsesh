@@ -1539,6 +1539,7 @@ struct EditorWindowState {
     session: jsesh_rust::editor::EditorSession,
     header_properties: Vec<(String, String)>,
     cached_areas: Vec<jsesh_rust::editor::Area>,
+    cached_layout: Option<(jsesh_rust::render::view::MDCView, f64)>,
     cached_origin: f64,
     has_rendered: bool,
     cadrat_height: f64,
@@ -1659,6 +1660,7 @@ fn ensure_editor_window<'a>(
             session,
             header_properties: Vec::new(),
             cached_areas: Vec::new(),
+            cached_layout: None,
             cached_origin: EDITOR_MARGIN,
             has_rendered: false,
             cadrat_height: 45.0,
@@ -1750,7 +1752,9 @@ fn build_editor_snapshot(
             &laid_out,
             win_state.cadrat_height,
         );
-        let actual_scale = win_state.cadrat_height / laid_out.style.geometry.standard_sign_height;
+        let std_h = laid_out.style.geometry.standard_sign_height;
+        win_state.cached_layout = Some((laid_out.view, std_h));
+        let actual_scale = win_state.cadrat_height / std_h;
         win_state.cached_origin = EDITOR_MARGIN * actual_scale;
         win_state.has_rendered = true;
         Some(svg_text)
@@ -1763,16 +1767,37 @@ fn build_editor_snapshot(
         vertical: win_state.session.is_vertical(),
         right_to_left: win_state.session.is_right_to_left(),
     };
-    let caret_area = jsesh_rust::editor::caret_area(
-        &win_state.cached_areas,
-        state.caret,
-        flow,
-        win_state.cadrat_height,
-        win_state.cached_origin,
-    );
-    let end = state.selection_end.min(win_state.cached_areas.len());
-    let start = state.selection_start.min(end);
-    let selection_boxes = win_state.cached_areas[start..end].to_vec();
+    let (caret_area, selection_boxes) = match &win_state.cached_layout {
+        Some((view, std_h)) => (
+            jsesh_rust::editor::caret_area_for_path_with_view(
+                win_state.session.text(),
+                &state.caret_path,
+                view,
+                *std_h,
+                flow,
+                win_state.cadrat_height,
+                win_state.cached_origin,
+            ),
+            jsesh_rust::editor::selection_boxes_for_view(
+                &win_state.session,
+                view,
+                *std_h,
+                win_state.cadrat_height,
+            ),
+        ),
+        None => {
+            let caret_area = jsesh_rust::editor::caret_area(
+                &win_state.cached_areas,
+                state.caret,
+                flow,
+                win_state.cadrat_height,
+                win_state.cached_origin,
+            );
+            let end = state.selection_end.min(win_state.cached_areas.len());
+            let start = state.selection_start.min(end);
+            (caret_area, win_state.cached_areas[start..end].to_vec())
+        }
+    };
 
     Ok(EditorSnapshot {
         state,
@@ -1839,6 +1864,7 @@ fn editor_set_mdc(
         win_state.session.set_mdc("", undo);
     }
     win_state.last_found_index = None;
+    menu::sync_inner_cursor_menu(&app, win_state.session.inner_cursor());
     let snapshot = build_editor_snapshot(win_state, true, &glyphs_state.0, data_dir)?;
     Ok(EditorSetMdcResponse {
         parsed_ok,
@@ -1988,6 +2014,7 @@ fn editor_render(
             win_state.client_width = w;
         }
     }
+    menu::sync_inner_cursor_menu(&app, win_state.session.inner_cursor());
     build_editor_snapshot(win_state, true, &glyphs_state.0, data_dir)
 }
 
@@ -2017,12 +2044,15 @@ fn editor_handle_key(
     );
     let (handled, change) = win_state.session.handle_key(&key_input);
     let snapshot = match change {
-        Some(ch) => Some(build_editor_snapshot(
-            win_state,
-            ch.layout,
-            &glyphs_state.0,
-            data_dir,
-        )?),
+        Some(ch) => {
+            menu::sync_inner_cursor_menu(&app, win_state.session.inner_cursor());
+            Some(build_editor_snapshot(
+                win_state,
+                ch.layout,
+                &glyphs_state.0,
+                data_dir,
+            )?)
+        }
         None => None,
     };
     Ok(EditorKeyResponse { handled, snapshot })
@@ -2058,8 +2088,26 @@ fn editor_mouse_down(
         vertical: win_state.session.is_vertical(),
         right_to_left: win_state.session.is_right_to_left(),
     };
-    let pos = jsesh_rust::editor::position_at(&win_state.cached_areas, x, y, flow);
-    let ch = win_state.session.move_caret(pos, extend);
+    let path = match &win_state.cached_layout {
+        Some((view, std_h)) => jsesh_rust::editor::position_at_for_view(
+            win_state.session.text(),
+            view,
+            *std_h,
+            x,
+            y,
+            flow,
+            win_state.cadrat_height,
+            win_state.cached_origin,
+            win_state.session.inner_cursor(),
+        ),
+        None => vec![jsesh_rust::editor::position_at(
+            &win_state.cached_areas,
+            x,
+            y,
+            flow,
+        )],
+    };
+    let ch = win_state.session.move_caret_path(path, extend);
     build_editor_snapshot(win_state, ch.layout, &glyphs_state.0, data_dir)
 }
 
@@ -2158,8 +2206,20 @@ fn editor_command(
             win_state.session.set_input_mode(mode).layout
         }
         "insertNextLineNumber" => win_state.session.insert_next_line_number().layout,
+        "setInnerCursor" => {
+            let enabled = arg
+                .as_deref()
+                .map(|v| matches!(v.trim().to_ascii_lowercase().as_str(), "true" | "1" | "on"))
+                .unwrap_or(false);
+            win_state.session.set_inner_cursor(enabled).layout
+        }
+        "toggleInnerCursor" => {
+            let next = !win_state.session.inner_cursor();
+            win_state.session.set_inner_cursor(next).layout
+        }
         other => return Err(format!("Unknown editor command: {other}")),
     };
+    menu::sync_inner_cursor_menu(&app, win_state.session.inner_cursor());
     let snapshot = build_editor_snapshot(win_state, layout, &glyphs_state.0, data_dir)?;
     Ok(EditorCommandResponse { changed, snapshot })
 }
@@ -2189,8 +2249,23 @@ fn editor_mutate(
         Arc::clone(&sign_db_state.0),
         glossary,
     );
-    let s = &mut win_state.session;
-    let outcome = match action.as_str() {
+    let outcome = if action == "groupAsInsertion" {
+        let provider = {
+            let mut g = glyphs_state
+                .0
+                .lock()
+                .map_err(|e| format!("Glyph provider lock error: {e}"))?;
+            g.get_or_load(data_dir.clone(), win_state.user_glyph_dir.clone())?
+        };
+        let embedded =
+            jsesh_rust::embedded_signs::embedded_signs_from_map(&win_state.header_properties);
+        let embedded_opt = (!embedded.signs.is_empty()).then_some(&embedded);
+        let overlay =
+            jsesh_rust::render::glyph_drawer::EmbeddedGlyphOverlay::new(&*provider, embedded_opt);
+        jsesh_rust::editor::group_as_insertion_with_glyphs(&mut win_state.session, &overlay)
+    } else {
+        let s = &mut win_state.session;
+        match action.as_str() {
         "applyShadingMask" => {
             let mask = arg.as_ref().and_then(|v| v.as_u64()).unwrap_or(0) as u8;
             jsesh_rust::editor::apply_shading_mask(s, mask)
@@ -2273,14 +2348,41 @@ fn editor_mutate(
             };
             jsesh_rust::editor::legacy_ligature(s, group_before)
         }
+        "ligatureElements" => jsesh_rust::editor::ligature_elements(s),
+        "editCurrentZone" => {
+            let params: jsesh_rust::editor::ZoneParametersPayload = serde_json::from_value(
+                arg.unwrap_or(serde_json::Value::Null),
+            )
+            .map_err(|e| format!("Invalid zone parameters: {e}"))?;
+            jsesh_rust::editor::edit_current_zone_params(s, &params)
+        }
+        "unwrapZone" => jsesh_rust::editor::unwrap_current_zone(s),
+        "selectCurrentZone" => jsesh_rust::editor::select_current_zone(s),
+        "moveToParentZone" => jsesh_rust::editor::move_to_parent_zone(s),
         other => return Err(format!("Unknown editor mutation: {other}")),
+        }
     };
+    menu::sync_inner_cursor_menu(&app, win_state.session.inner_cursor());
     let snapshot = build_editor_snapshot(win_state, outcome.applied, &glyphs_state.0, data_dir)?;
     Ok(EditorMutateResponse {
         applied: outcome.applied,
         message: outcome.message,
         snapshot,
     })
+}
+
+#[tauri::command]
+fn editor_get_current_zone(
+    window: tauri::Window,
+    editor_mgr: tauri::State<EditorManagerState>,
+) -> Result<Option<jsesh_rust::editor::ZoneParametersPayload>, String> {
+    let guard = editor_mgr
+        .0
+        .lock()
+        .map_err(|e| format!("Editor lock error: {e}"))?;
+    Ok(guard
+        .get(window.label())
+        .and_then(|w| jsesh_rust::editor::current_zone_params(&w.session)))
 }
 
 #[tauri::command]
@@ -2424,6 +2526,258 @@ fn get_startup_file_command(state: tauri::State<StartupFileState>) -> Option<Str
 #[tauri::command]
 fn sync_recent_files_command(app: tauri::AppHandle, paths: Vec<String>) -> Result<(), String> {
     menu::sync_recent_files_menu(&app, paths)
+}
+
+fn copy_dir_recursive(src: &Path, dst: &Path) -> Result<(), String> {
+    std::fs::create_dir_all(dst).map_err(|e| format!("create {}: {e}", dst.display()))?;
+    let entries = std::fs::read_dir(src).map_err(|e| format!("read {}: {e}", src.display()))?;
+    for entry in entries.flatten() {
+        let path = entry.path();
+        let target = dst.join(entry.file_name());
+        if path.is_dir() {
+            copy_dir_recursive(&path, &target)?;
+        } else {
+            std::fs::copy(&path, &target).map_err(|e| {
+                format!("copy {} -> {}: {e}", path.display(), target.display())
+            })?;
+        }
+    }
+    Ok(())
+}
+
+fn export_text_library_to_dir(src_root: Option<&Path>, dest_dir: &Path) -> Result<String, String> {
+    let Some(src) = src_root.filter(|p| p.is_dir()) else {
+        return Err("Embedded text library directory could not be found".to_string());
+    };
+    if !dest_dir.is_dir() {
+        return Err(format!("Destination is not a directory: {}", dest_dir.display()));
+    }
+    let target = dest_dir.join("jsesh-texts");
+    if target.exists() {
+        return Err(format!(
+            "Target folder '{}' already exists; choose an empty or different folder.",
+            target.display()
+        ));
+    }
+    copy_dir_recursive(src, &target)?;
+    Ok(target.to_string_lossy().to_string())
+}
+
+#[tauri::command]
+fn export_text_library_command(app: tauri::AppHandle, dest_dir: String) -> Result<String, String> {
+    let trimmed = dest_dir.trim();
+    if trimmed.is_empty() {
+        return Err("Destination folder is required".to_string());
+    }
+    let root = corpus_root_dir(Some(&app));
+    export_text_library_to_dir(root.as_deref(), Path::new(trimmed))
+}
+
+fn render_clipboard_bytes(
+    provider: &dyn GlyphProvider,
+    format: &str,
+    mdc: &str,
+    cadrat_height: Option<f64>,
+) -> Result<(&'static str, Vec<u8>), String> {
+    let h = cadrat_height.filter(|v| *v > 0.0 && v.is_finite()).unwrap_or(18.0);
+    match format.trim().to_ascii_lowercase().as_str() {
+        "pdf" => {
+            let mut opts = jsesh_rust::PdfExportOptions::default();
+            opts.paginated = false;
+            opts.cadrat_height = Some(h);
+            opts.background = false;
+            let bytes = jsesh_rust::export_to_pdf_with_glyphs(mdc, &opts, Some(provider))?;
+            Ok(("pdf", bytes))
+        }
+        "rtf" => {
+            let mut opts = jsesh_rust::RtfExportOptions::default();
+            opts.cadrat_height = h;
+            let rtf = jsesh_rust::export_to_rtf_with_glyphs(mdc, &opts, Some(provider))?;
+            Ok(("rtf", rtf.into_bytes()))
+        }
+        other => Err(format!("Unsupported formatted clipboard format: {other}")),
+    }
+}
+
+fn write_formatted_bytes_to_clipboard(kind: &str, bytes: &[u8]) -> Result<(), String> {
+    if cfg!(target_os = "macos") {
+        let uti = match kind {
+            "pdf" => "com.adobe.pdf",
+            "rtf" => "public.rtf",
+            _ => return Err(format!("Unsupported clipboard type: {kind}")),
+        };
+        let ext = if kind == "pdf" { "pdf" } else { "rtf" };
+        let tmp = std::env::temp_dir().join(format!(
+            "jsesh-clip-{}-{}.{}",
+            std::process::id(),
+            NEXT_WINDOW_ID.fetch_add(1, Ordering::Relaxed),
+            ext
+        ));
+        std::fs::write(&tmp, bytes).map_err(|e| format!("Failed writing clipboard temp: {e}"))?;
+        let script = r#"
+ObjC.import('AppKit');
+ObjC.import('Foundation');
+function run(argv) {
+    var data = $.NSData.dataWithContentsOfFile(argv[0]);
+    if (!data) { throw new Error('Could not read temp data'); }
+    var pb = $.NSPasteboard.generalPasteboard;
+    pb.clearContents;
+    var ok = pb.setDataForType(data, argv[1]);
+    if (!ok) { throw new Error('Pasteboard setDataForType failed'); }
+}
+"#;
+        let output = std::process::Command::new("/usr/bin/osascript")
+            .arg("-l")
+            .arg("JavaScript")
+            .arg("-e")
+            .arg(script)
+            .arg(tmp.to_string_lossy().as_ref())
+            .arg(uti)
+            .output();
+        let _ = std::fs::remove_file(&tmp);
+        let out = output.map_err(|e| format!("osascript failed: {e}"))?;
+        if !out.status.success() {
+            return Err(format!(
+                "Clipboard write failed: {}",
+                String::from_utf8_lossy(&out.stderr).trim()
+            ));
+        }
+        return Ok(());
+    }
+    #[cfg(target_os = "linux")]
+    {
+        use std::io::Write;
+        let mime = if kind == "pdf" {
+            "application/pdf"
+        } else {
+            "text/rtf"
+        };
+        for (cmd, args) in [
+            ("wl-copy", vec!["--type", mime]),
+            ("xclip", vec!["-selection", "clipboard", "-t", mime]),
+        ] {
+            if let Ok(mut child) = std::process::Command::new(cmd)
+                .args(&args)
+                .stdin(std::process::Stdio::piped())
+                .spawn()
+            {
+                if let Some(mut stdin) = child.stdin.take() {
+                    let _ = stdin.write_all(bytes);
+                }
+                if child.wait().is_ok_and(|s| s.success()) {
+                    return Ok(());
+                }
+            }
+        }
+        return Err("Clipboard copy requires wl-copy or xclip".to_string());
+    }
+    #[cfg(target_os = "windows")]
+    {
+        let format_name = if kind == "pdf" {
+            "Portable Document Format"
+        } else {
+            "Rich Text Format"
+        };
+        let ext = if kind == "pdf" { "pdf" } else { "rtf" };
+        let tmp = std::env::temp_dir().join(format!(
+            "jsesh-clip-{}-{}.{}",
+            std::process::id(),
+            NEXT_WINDOW_ID.fetch_add(1, Ordering::Relaxed),
+            ext
+        ));
+        std::fs::write(&tmp, bytes).map_err(|e| format!("Failed writing clipboard temp: {e}"))?;
+        let ps = format!(
+            "Add-Type -AssemblyName System.Windows.Forms; $b = [System.IO.File]::ReadAllBytes('{}'); $ms = New-Object System.IO.MemoryStream(,$b); [System.Windows.Forms.Clipboard]::SetData('{}', $ms)",
+            tmp.to_string_lossy().replace('\'', "''"),
+            format_name
+        );
+        let out = std::process::Command::new("powershell")
+            .args(["-STA", "-NoProfile", "-Command", &ps])
+            .output();
+        let _ = std::fs::remove_file(&tmp);
+        let out = out.map_err(|e| format!("PowerShell clipboard failed: {e}"))?;
+        if !out.status.success() {
+            return Err(format!(
+                "Clipboard write failed: {}",
+                String::from_utf8_lossy(&out.stderr).trim()
+            ));
+        }
+        return Ok(());
+    }
+    #[allow(unreachable_code)]
+    Err(format!("Formatted clipboard ({kind}) unsupported on this OS"))
+}
+
+#[tauri::command]
+#[allow(clippy::too_many_arguments)]
+fn copy_formatted_to_clipboard_command(
+    app: tauri::AppHandle,
+    window: tauri::Window,
+    state: tauri::State<GlyphProviderState>,
+    editor_mgr: tauri::State<EditorManagerState>,
+    format: String,
+    mdc: String,
+    selection_mdc: Option<String>,
+    cadrat_height: Option<f64>,
+    user_dir: Option<String>,
+) -> Result<(), String> {
+    let data_path = default_glyph_data_dir(Some(&app));
+    let user_path = resolve_user_glyph_dir(user_dir, &editor_mgr, window.label());
+    let provider = {
+        let mut guard = state
+            .0
+            .lock()
+            .map_err(|e| format!("Glyph provider lock error: {e}"))?;
+        guard.get_or_load(data_path, user_path)?
+    };
+    let effective_mdc = match selection_mdc.as_deref().map(str::trim).filter(|s| !s.is_empty()) {
+        Some(sel) => {
+            let (props, _) = jsesh_rust::parse_jsesh_header(&mdc);
+            if props.is_empty() {
+                sel.to_string()
+            } else {
+                format!("{}{}", jsesh_rust::write_jsesh_header(&props), sel)
+            }
+        }
+        None => mdc,
+    };
+    let (kind, bytes) = render_clipboard_bytes(&*provider, &format, &effective_mdc, cadrat_height)?;
+    write_formatted_bytes_to_clipboard(kind, &bytes)
+}
+
+fn validate_external_url(url: &str) -> Result<String, String> {
+    let trimmed = url.trim();
+    if trimmed.is_empty() || trimmed.chars().any(|c| c.is_control() || c.is_whitespace()) {
+        return Err("Invalid external URL".to_string());
+    }
+    if !(trimmed.starts_with("https://") || trimmed.starts_with("http://")) {
+        return Err("Only http:// and https:// URLs are allowed".to_string());
+    }
+    Ok(trimmed.to_string())
+}
+
+#[tauri::command]
+fn open_external_url_command(url: String) -> Result<(), String> {
+    let validated = validate_external_url(&url)?;
+    #[cfg(target_os = "macos")]
+    let status = std::process::Command::new("open")
+        .arg(&validated)
+        .status()
+        .map_err(|e| format!("Failed to open URL: {e}"))?;
+    #[cfg(target_os = "linux")]
+    let status = std::process::Command::new("xdg-open")
+        .arg(&validated)
+        .status()
+        .map_err(|e| format!("Failed to open URL: {e}"))?;
+    #[cfg(target_os = "windows")]
+    let status = std::process::Command::new("cmd")
+        .args(["/C", "start", "", &validated])
+        .status()
+        .map_err(|e| format!("Failed to open URL: {e}"))?;
+    if !status.success() {
+        return Err("Failed to launch browser for URL".to_string());
+    }
+    Ok(())
 }
 
 #[tauri::command]
@@ -2574,10 +2928,14 @@ fn main() {
             editor_mutate,
             editor_get_selected_mdc,
             editor_get_target_group_mdc,
+            editor_get_current_zone,
             parse_group_for_visual_editor_command,
             serialize_group_from_visual_editor_command,
             editor_find_in_document,
             editor_reset_find,
+            export_text_library_command,
+            copy_formatted_to_clipboard_command,
+            open_external_url_command,
             get_startup_file_command,
             sync_recent_files_command,
             exit_application_command
@@ -3167,6 +3525,50 @@ mod tests {
         .expect("export all");
         assert_eq!(exported, 1);
         assert!(export_dir.join("sign1.svg").exists());
+
+        let _ = std::fs::remove_dir_all(&temp_dir);
+    }
+
+    #[test]
+    fn ported_menu_helpers_export_library_clipboard_and_url_validation() {
+        let temp_dir =
+            std::env::temp_dir().join(format!("jsesh-ported-ipc-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&temp_dir);
+        let src_dir = temp_dir.join("src");
+        let sub_dir = src_dir.join("ramesside");
+        std::fs::create_dir_all(&sub_dir).expect("mkdir src");
+        std::fs::write(sub_dir.join("sample.gly"), "A1-G17\n").expect("write gly");
+        let dest_dir = temp_dir.join("dest");
+        std::fs::create_dir_all(&dest_dir).expect("mkdir dest");
+
+        let exported_path = export_text_library_to_dir(Some(&src_dir), &dest_dir).expect("export library");
+        assert!(Path::new(&exported_path).join("ramesside/sample.gly").exists());
+        // Exporting again into the same directory refuses to overwrite existing jsesh-texts
+        assert!(export_text_library_to_dir(Some(&src_dir), &dest_dir).is_err());
+
+        let cache = Mutex::new(GlyphProviderCache::default());
+        let data_dir = default_glyph_data_dir(None);
+        let provider = {
+            let mut guard = cache.lock().unwrap();
+            guard.get_or_load(data_dir, None).expect("load provider")
+        };
+        let (pdf_kind, pdf_bytes) =
+            render_clipboard_bytes(&*provider, "pdf", "A1-G17", Some(18.0)).expect("pdf clip");
+        assert_eq!(pdf_kind, "pdf");
+        assert!(pdf_bytes.starts_with(b"%PDF-"));
+
+        let (rtf_kind, rtf_bytes) =
+            render_clipboard_bytes(&*provider, "rtf", "A1-G17", Some(18.0)).expect("rtf clip");
+        assert_eq!(rtf_kind, "rtf");
+        assert!(rtf_bytes.starts_with(b"{\\rtf"));
+        assert!(render_clipboard_bytes(&*provider, "exe", "A1", None).is_err());
+
+        assert_eq!(
+            validate_external_url("https://jsesh.qenherkhopeshef.org/tutorials").unwrap(),
+            "https://jsesh.qenherkhopeshef.org/tutorials"
+        );
+        assert!(validate_external_url("file:///etc/passwd").is_err());
+        assert!(validate_external_url("https://evil.example/a b").is_err());
 
         let _ = std::fs::remove_dir_all(&temp_dir);
     }
