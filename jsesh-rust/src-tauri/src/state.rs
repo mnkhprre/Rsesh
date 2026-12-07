@@ -1,0 +1,307 @@
+use std::collections::HashMap;
+use std::path::{Path, PathBuf};
+use std::sync::atomic::{AtomicU64, Ordering};
+use std::sync::{Arc, Mutex, OnceLock};
+use tauri::Manager;
+
+use jsesh_rust::SignDatabase;
+
+use crate::menu;
+
+pub(crate) static NEXT_WINDOW_ID: AtomicU64 = AtomicU64::new(2);
+pub(crate) const EDITOR_MARGIN: f64 = 6.0;
+
+pub(crate) struct GlossaryState {
+    pub(crate) path: PathBuf,
+    pub(crate) glossary: Arc<Mutex<jsesh_rust::Glossary>>,
+}
+
+pub(crate) struct SignDatabaseState(pub(crate) Arc<dyn SignDatabase>);
+
+pub(crate) struct StartupFileState(pub(crate) Mutex<Option<String>>);
+
+pub(crate) fn parse_startup_file_arg<I: Iterator<Item = String>>(args: I) -> Option<String> {
+    for raw in args {
+        let trimmed = raw.trim();
+        if trimmed.is_empty() || trimmed.starts_with('-') {
+            continue;
+        }
+        let path = Path::new(trimmed);
+        if path.is_file() {
+            let resolved = std::fs::canonicalize(path)
+                .map(|p| p.to_string_lossy().to_string())
+                .unwrap_or_else(|_| trimmed.to_string());
+            return Some(resolved);
+        }
+    }
+    None
+}
+
+#[derive(Default)]
+pub(crate) struct GlyphProviderCache {
+    pub(crate) providers: HashMap<(PathBuf, Option<PathBuf>), Arc<jsesh_rust::FileGlyphProvider>>,
+}
+
+pub(crate) struct GlyphProviderState(pub(crate) Mutex<GlyphProviderCache>);
+
+pub(crate) struct EditorWindowState {
+    pub(crate) window_id: String,
+    pub(crate) session: jsesh_rust::editor::EditorSession,
+    pub(crate) header_properties: Vec<(String, String)>,
+    pub(crate) cached_areas: Vec<jsesh_rust::editor::Area>,
+    pub(crate) cached_layout: Option<(jsesh_rust::render::view::MDCView, f64)>,
+    pub(crate) cached_origin: f64,
+    pub(crate) has_rendered: bool,
+    pub(crate) cadrat_height: f64,
+    pub(crate) show_kerning_marks: bool,
+    pub(crate) show_tabs: bool,
+    pub(crate) show_line_breaks: bool,
+    pub(crate) show_zone_limits: bool,
+    pub(crate) show_page_limits: bool,
+    pub(crate) wrap_lines: bool,
+    pub(crate) client_width: f64,
+    pub(crate) user_glyph_dir: Option<PathBuf>,
+    pub(crate) font_preferences: Option<jsesh_rust::render::style::FontPreferences>,
+    pub(crate) last_found_index: Option<usize>,
+}
+
+#[derive(Default)]
+pub(crate) struct EditorManagerState(pub(crate) Mutex<HashMap<String, EditorWindowState>>);
+
+pub(crate) fn shared_sign_database() -> Result<Arc<dyn SignDatabase>, String> {
+    static DB: OnceLock<Arc<dyn SignDatabase>> = OnceLock::new();
+    if let Some(db) = DB.get() {
+        return Ok(Arc::clone(db));
+    }
+    let boxed = jsesh_rust::create_sign_database().map_err(|e| format!("{e:?}"))?;
+    let arc: Arc<dyn SignDatabase> = Arc::from(boxed);
+    let _ = DB.set(Arc::clone(&arc));
+    Ok(Arc::clone(DB.get().unwrap_or(&arc)))
+}
+
+pub(crate) fn default_glyph_data_dir(app: Option<&tauri::AppHandle>) -> PathBuf {
+    if let Some(handle) = app {
+        if let Ok(resource_dir) = handle.path().resource_dir() {
+            let candidate = resource_dir.join("glyphs-data");
+            if candidate.join("glyph-index.json").is_file() {
+                return candidate;
+            }
+        }
+    }
+    Path::new(env!("CARGO_MANIFEST_DIR"))
+        .join("..")
+        .join("data")
+        .join("glyphs-data")
+}
+
+pub(crate) fn normalize_optional_dir(dir: Option<String>) -> Option<PathBuf> {
+    dir.map(|s| s.trim().to_string())
+        .filter(|s| !s.is_empty())
+        .map(PathBuf::from)
+}
+
+impl GlyphProviderCache {
+    pub(crate) fn get_or_load(
+        &mut self,
+        data_dir: PathBuf,
+        user_dir: Option<PathBuf>,
+    ) -> Result<Arc<jsesh_rust::FileGlyphProvider>, String> {
+        let key = (data_dir.clone(), user_dir.clone());
+        if let Some(provider) = self.providers.get(&key) {
+            return Ok(Arc::clone(provider));
+        }
+        let data_dir_str = data_dir
+            .to_str()
+            .ok_or_else(|| "Invalid glyph data directory path".to_string())?;
+        let mut provider =
+            jsesh_rust::FileGlyphProvider::new(data_dir_str).map_err(|e| format!("{e:?}"))?;
+        if let Some(user_path) = user_dir {
+            let user_str = user_path
+                .to_str()
+                .ok_or_else(|| "Invalid user font directory path".to_string())?;
+            provider = provider.with_user_font_directory(user_str);
+        }
+        let arc = Arc::new(provider);
+        self.providers.insert(key, Arc::clone(&arc));
+        Ok(arc)
+    }
+
+    pub(crate) fn invalidate_all(&mut self) {
+        self.providers.clear();
+    }
+}
+
+pub(crate) fn legacy_glossary_path(home: &Path) -> PathBuf {
+    #[cfg(target_os = "macos")]
+    {
+        home.join("Library")
+            .join("Preferences")
+            .join("JSesh")
+            .join("glossary.txt")
+    }
+    #[cfg(target_os = "windows")]
+    {
+        home.join("JSeshData").join("glossary.txt")
+    }
+    #[cfg(not(any(target_os = "macos", target_os = "windows")))]
+    {
+        home.join(".jsesh").join("glossary.txt")
+    }
+}
+
+impl GlossaryState {
+    pub(crate) fn persist(&self, glossary: &jsesh_rust::Glossary) -> Result<(), String> {
+        std::fs::write(&self.path, glossary.to_tsv())
+            .map_err(|error| format!("Unable to save glossary: {error}"))
+    }
+}
+
+#[tauri::command]
+pub(crate) fn get_glossary_entries(
+    state: tauri::State<GlossaryState>,
+) -> Result<Vec<jsesh_rust::GlossaryEntry>, String> {
+    let glossary = state
+        .glossary
+        .lock()
+        .map_err(|error| format!("Glossary lock error: {error}"))?;
+    Ok(glossary.entries().to_vec())
+}
+
+#[tauri::command]
+pub(crate) fn add_glossary_entry(
+    state: tauri::State<GlossaryState>,
+    key: String,
+    mdc: String,
+) -> Result<Vec<jsesh_rust::GlossaryEntry>, String> {
+    let mut glossary = state
+        .glossary
+        .lock()
+        .map_err(|error| format!("Glossary lock error: {error}"))?;
+    let mut updated = glossary.clone();
+    let changed = updated.add(&key, &mdc).map_err(|error| error.to_string())?;
+    if changed {
+        state.persist(&updated)?;
+        *glossary = updated;
+    }
+    Ok(glossary.entries().to_vec())
+}
+
+#[tauri::command]
+pub(crate) fn remove_glossary_entry(
+    state: tauri::State<GlossaryState>,
+    key: String,
+    mdc: String,
+) -> Result<Vec<jsesh_rust::GlossaryEntry>, String> {
+    let mut glossary = state
+        .glossary
+        .lock()
+        .map_err(|error| format!("Glossary lock error: {error}"))?;
+    let mut updated = glossary.clone();
+    if updated.remove(&key, &mdc) {
+        state.persist(&updated)?;
+        *glossary = updated;
+    }
+    Ok(glossary.entries().to_vec())
+}
+
+pub(crate) fn resolve_user_glyph_dir(
+    user_dir: Option<String>,
+    editor_mgr: &EditorManagerState,
+    window_label: &str,
+) -> Option<PathBuf> {
+    if let Some(dir) = normalize_optional_dir(user_dir) {
+        return Some(dir);
+    }
+    editor_mgr
+        .0
+        .lock()
+        .ok()
+        .and_then(|guard| guard.get(window_label).and_then(|w| w.user_glyph_dir.clone()))
+}
+
+pub(crate) fn resolve_font_preferences(
+    font_preferences: Option<jsesh_rust::render::style::FontPreferences>,
+    editor_mgr: &EditorManagerState,
+    window_label: &str,
+) -> Option<jsesh_rust::render::style::FontPreferences> {
+    if font_preferences.is_some() {
+        return font_preferences;
+    }
+    editor_mgr
+        .0
+        .lock()
+        .ok()
+        .and_then(|guard| guard.get(window_label).and_then(|w| w.font_preferences.clone()))
+}
+
+pub(crate) fn open_new_document_window(app: &tauri::AppHandle) -> Result<String, String> {
+    let label = format!("main-{}", NEXT_WINDOW_ID.fetch_add(1, Ordering::Relaxed));
+    let builder = tauri::WebviewWindowBuilder::new(
+        app,
+        &label,
+        tauri::WebviewUrl::App("index.html".into()),
+    )
+    .title("untitled - JSesh")
+    .inner_size(1100.0, 760.0)
+    .resizable(true);
+    builder.build().map_err(|e| e.to_string())?;
+    Ok(label)
+}
+
+#[tauri::command]
+pub(crate) fn open_new_window(app: tauri::AppHandle) -> Result<String, String> {
+    open_new_document_window(&app)
+}
+
+#[tauri::command]
+pub(crate) fn get_startup_file_command(state: tauri::State<StartupFileState>) -> Option<String> {
+    state.0.lock().ok().and_then(|mut guard| guard.take())
+}
+
+#[tauri::command]
+pub(crate) fn sync_recent_files_command(
+    app: tauri::AppHandle,
+    paths: Vec<String>,
+) -> Result<(), String> {
+    menu::sync_recent_files_menu(&app, paths)
+}
+
+pub(crate) fn validate_external_url(url: &str) -> Result<String, String> {
+    let trimmed = url.trim();
+    if trimmed.is_empty() || trimmed.chars().any(|c| c.is_control() || c.is_whitespace()) {
+        return Err("Invalid external URL".to_string());
+    }
+    if !(trimmed.starts_with("https://") || trimmed.starts_with("http://")) {
+        return Err("Only http:// and https:// URLs are allowed".to_string());
+    }
+    Ok(trimmed.to_string())
+}
+
+#[tauri::command]
+pub(crate) fn open_external_url_command(url: String) -> Result<(), String> {
+    let validated = validate_external_url(&url)?;
+    #[cfg(target_os = "macos")]
+    let status = std::process::Command::new("open")
+        .arg(&validated)
+        .status()
+        .map_err(|e| format!("Failed to open URL: {e}"))?;
+    #[cfg(target_os = "linux")]
+    let status = std::process::Command::new("xdg-open")
+        .arg(&validated)
+        .status()
+        .map_err(|e| format!("Failed to open URL: {e}"))?;
+    #[cfg(target_os = "windows")]
+    let status = std::process::Command::new("cmd")
+        .args(["/C", "start", "", &validated])
+        .status()
+        .map_err(|e| format!("Failed to open URL: {e}"))?;
+    if !status.success() {
+        return Err("Failed to launch browser for URL".to_string());
+    }
+    Ok(())
+}
+
+#[tauri::command]
+pub(crate) fn exit_application_command(app: tauri::AppHandle) {
+    app.exit(0);
+}

@@ -10,499 +10,61 @@
     <input ref="importDocInput" type="file" accept=".pdf,.rtf" style="display:none" @change="onImportFileSelected" />
 
     <!-- Fallback 8-menu bar when running outside native Tauri window -->
-    <div v-if="!inTauri" class="menubar">
-      <div class="menu-group">
-        <span class="menu-item">File</span>
-        <div class="menu-dropdown">
-          <button @click="executeCommand('file.new')">New</button>
-          <button @click="executeCommand('file.new_from_template')">New from Template…</button>
-          <button @click="executeCommand('file.open')">Open…</button>
-          <div class="menu-submenu">
-            <button :disabled="recentFiles.length === 0">Open Recent ▸</button>
-            <div class="menu-submenu-items">
-              <button v-if="recentFiles.length === 0" disabled>No recent files</button>
-              <button v-for="path in recentFiles" :key="path" @click="openRecentFile(path)">{{ recentFileLabel(path) }}</button>
-              <button @click="clearRecentFiles" :disabled="recentFiles.length === 0">Clear Recent Files</button>
-            </div>
-          </div>
-          <button @click="executeCommand('file.import_pdf_rtf')">Import PDF / RTF…</button>
-          <button @click="executeCommand('file.close')">Close</button>
-          <button @click="executeCommand('file.save')">Save</button>
-          <button @click="executeCommand('file.save_as')">Save As…</button>
-          <button @click="executeCommand('file.export')">Export…</button>
-          <button @click="executeCommand('file.export_again')">Export Again</button>
-          <button @click="executeCommand('file.quick_pdf_export')">Quick PDF Export</button>
-          <button @click="executeCommand('file.document_settings')">Document Settings…</button>
-          <button @click="executeCommand('file.document_resources')">Document Resources…</button>
-          <button @click="executeCommand('file.import_custom_sign')">Import Custom Sign…</button>
-          <div class="menu-submenu">
-            <button>Text Library ▸</button>
-            <div class="menu-submenu-items">
-              <button @click="executeCommand('file.browse_corpus')">Browse Corpus…</button>
-              <button @click="executeCommand('file.export_text_library')">Export Text Library…</button>
-            </div>
-          </div>
-          <button v-if="inTauri" @click="executeCommand('file.exit')">Exit</button>
-        </div>
-      </div>
-
-      <div class="menu-group">
-        <span class="menu-item">Edit</span>
-        <div class="menu-dropdown">
-          <button @click="executeCommand('edit.undo')" :disabled="!wysiwygState.canUndo">Undo</button>
-          <button @click="executeCommand('edit.redo')" :disabled="!wysiwygState.canRedo">Redo</button>
-          <button @click="executeCommand('edit.cut')">Cut</button>
-          <button @click="executeCommand('edit.copy')">Copy</button>
-          <div class="menu-submenu">
-            <button>Copy as ▸</button>
-            <div class="menu-submenu-items">
-              <button @click="executeCommand('edit.copy_as.pdf')">PDF</button>
-              <button @click="executeCommand('edit.copy_as.rtf')">RTF</button>
-              <button @click="executeCommand('edit.copy_as.mdc')">MdC</button>
-              <button @click="executeCommand('edit.copy_as.unicode')">Plain Unicode</button>
-              <button @click="executeCommand('edit.copy_as.unicode17')">Unicode V17</button>
-              <button @click="executeCommand('edit.copy_as.svg')">SVG</button>
-              <button @click="executeCommand('edit.copy_as.png')">PNG Image</button>
-              <button @click="executeCommand('edit.copy_size.small')">{{ copySize === 'small' ? '✓ ' : '' }}Size: Small</button>
-              <button @click="executeCommand('edit.copy_size.large')">{{ copySize === 'large' ? '✓ ' : '' }}Size: Large</button>
-              <button @click="executeCommand('edit.copy_size.wysiwyg')">{{ copySize === 'wysiwyg' ? '✓ ' : '' }}Size: WYSIWYG</button>
-            </div>
-          </div>
-          <button @click="executeCommand('edit.paste')">Paste</button>
-          <button @click="executeCommand('edit.delete')">Delete</button>
-          <button @click="executeCommand('edit.select_all')">Select All</button>
-          <button @click="executeCommand('edit.deselect_all')">Deselect All</button>
-          <button @click="executeCommand('edit.find')">Find…</button>
-          <button @click="executeCommand('edit.find_next')">Find Next</button>
-          <button @click="executeCommand('edit.find_in_folder')">Find in Folder…</button>
-          <button @click="executeCommand('edit.find_command')">Find Command… (Ctrl+Shift+K)</button>
-          <button @click="executeCommand('edit.preferences')">Preferences…</button>
-        </div>
-      </div>
-
-      <div class="menu-group">
-        <span class="menu-item">View</span>
-        <div class="menu-dropdown">
-          <button @click="executeCommand('view.zoom_in')">Zoom In</button>
-          <button @click="executeCommand('view.zoom_out')">Zoom Out</button>
-          <button @click="executeCommand('view.zoom_actual')">Actual Size</button>
-          <button @click="executeCommand('view.toggle_toolbar')">{{ showToolbar ? '✓ ' : '' }}Toolbar</button>
-          <button @click="executeCommand('view.toggle_palette')">{{ showPalette ? '✓ ' : '' }}Hieroglyphic Palette</button>
-          <button @click="executeCommand('view.toggle_mdc_bar')">{{ showMdcPanels ? '✓ ' : '' }}MdC / Model Panels</button>
-          <button @click="executeCommand('view.toggle_kerning_marks')">{{ showKerningMarks ? '✓ ' : '' }}Kerning Marks</button>
-          <button @click="executeCommand('view.toggle_tabs')">{{ showTabs ? '✓ ' : '' }}Tabs</button>
-          <button @click="executeCommand('view.toggle_line_breaks')">{{ showLineBreaks ? '✓ ' : '' }}Line Breaks</button>
-          <button @click="executeCommand('view.toggle_zone_limits')">{{ showZoneLimits ? '✓ ' : '' }}Zone Limits</button>
-          <button @click="executeCommand('view.toggle_page_limits')">{{ showPageLimits ? '✓ ' : '' }}Page Limits</button>
-          <button @click="executeCommand('view.toggle_wrap_lines')">{{ wrapLines ? '✓ ' : '' }}Wrap Lines</button>
-          <button @click="executeCommand('view.toggle_inner_cursor')">{{ wysiwygState.innerCursor ? '✓ ' : '' }}Inner Cursor</button>
-        </div>
-      </div>
-
-      <div class="menu-group">
-        <span class="menu-item">Insert</span>
-        <div class="menu-dropdown">
-          <button @click="executeCommand('insert.choose_sign')">Choose Sign from List…</button>
-          <div class="menu-submenu">
-            <button>Input Mode ▸</button>
-            <div class="menu-submenu-items">
-              <button @click="executeCommand('insert.mode.hieroglyphs')">{{ (wysiwygState.inputMode || 'HIEROGLYPHS') === 'HIEROGLYPHS' ? '✓ ' : '' }}Hieroglyphs</button>
-              <button @click="executeCommand('insert.mode.latin')">{{ wysiwygState.inputMode === 'LATIN' ? '✓ ' : '' }}Latin</button>
-              <button @click="executeCommand('insert.mode.italic')">{{ wysiwygState.inputMode === 'ITALIC' ? '✓ ' : '' }}Italic</button>
-              <button @click="executeCommand('insert.mode.bold')">{{ wysiwygState.inputMode === 'BOLD' ? '✓ ' : '' }}Bold</button>
-              <button @click="executeCommand('insert.mode.transliteration')">{{ wysiwygState.inputMode === 'TRANSLITERATION' ? '✓ ' : '' }}Transliteration</button>
-              <button @click="executeCommand('insert.mode.uppercase_transliteration')">{{ wysiwygState.inputMode === 'UPPERCASE_TRANSLITERATION' ? '✓ ' : '' }}Uppercase Transliteration</button>
-              <button @click="executeCommand('insert.mode.line_number')">{{ wysiwygState.inputMode === 'LINE_NUMBER' ? '✓ ' : '' }}Line Number</button>
-            </div>
-          </div>
-          <button @click="executeCommand('insert.space')">Space (..)</button>
-          <button @click="executeCommand('insert.half_space')">Half Space (.)</button>
-          <button @click="executeCommand('insert.line_break')">New Line (!)</button>
-          <button @click="executeCommand('insert.page_break')">New Page (!!)</button>
-          <button @click="executeCommand('insert.next_line_number')">Next Line Number</button>
-          <button @click="executeCommand('insert.red_point')">Red Point (o)</button>
-          <button @click="executeCommand('insert.black_point')">Black Point (O)</button>
-          <button @click="executeCommand('insert.tab')">Tab (%tab)</button>
-          <div class="menu-submenu">
-            <button>Cartouche ▸</button>
-            <div class="menu-submenu-items">
-              <button @click="executeCommand('insert.cartouche.cartouche')">Cartouche</button>
-              <div class="menu-submenu">
-                <button>Cartouche Variants ▸</button>
-                <div class="menu-submenu-items">
-                  <button @click="executeCommand('insert.cartouche.c:1:1')">Start / Start (&lt;1-…-1&gt;)</button>
-                  <button @click="executeCommand('insert.cartouche.c:2:1')">End / Start (&lt;2-…-1&gt;)</button>
-                  <button @click="executeCommand('insert.cartouche.c:0:1')">Open / Start (&lt;0-…-1&gt;)</button>
-                  <button @click="executeCommand('insert.cartouche.c:1:0')">Start / Open (&lt;1-…-0&gt;)</button>
-                  <button @click="executeCommand('insert.cartouche.c:2:0')">End / Open (&lt;2-…-0&gt;)</button>
-                  <button @click="executeCommand('insert.cartouche.c:0:2')">Open / End (&lt;0-…-2&gt;)</button>
-                </div>
-              </div>
-              <button @click="executeCommand('insert.cartouche.serekh')">Serekh</button>
-              <div class="menu-submenu">
-                <button>Serekh Variants ▸</button>
-                <div class="menu-submenu-items">
-                  <button @click="executeCommand('insert.cartouche.s:2:1')">Reversed Serekh (&lt;s2-…-s1&gt;)</button>
-                </div>
-              </div>
-              <button @click="executeCommand('insert.cartouche.hwt')">Hwt</button>
-              <div class="menu-submenu">
-                <button>Hwt Variants ▸</button>
-                <div class="menu-submenu-items">
-                  <button @click="executeCommand('insert.cartouche.h:1:2')">Hwt (h1–h2)</button>
-                  <button @click="executeCommand('insert.cartouche.h:1:3')">Hwt (h1–h3)</button>
-                  <button @click="executeCommand('insert.cartouche.h:1:1')">Hwt (h1–h1)</button>
-                  <button @click="executeCommand('insert.cartouche.h:1:0')">Hwt (h1–h0)</button>
-                  <button @click="executeCommand('insert.cartouche.h:2:1')">Hwt (h2–h1)</button>
-                  <button @click="executeCommand('insert.cartouche.h:2:0')">Hwt (h2–h0)</button>
-                  <button @click="executeCommand('insert.cartouche.h:3:1')">Hwt (h3–h1)</button>
-                  <button @click="executeCommand('insert.cartouche.h:3:0')">Hwt (h3–h0)</button>
-                  <button @click="executeCommand('insert.cartouche.h:0:2')">Hwt (h0–h2)</button>
-                  <button @click="executeCommand('insert.cartouche.h:0:3')">Hwt (h0–h3)</button>
-                  <button @click="executeCommand('insert.cartouche.h:0:1')">Hwt (h0–h1)</button>
-                  <button @click="executeCommand('insert.cartouche.h:0:0')">Hwt (h0–h0)</button>
-                </div>
-              </div>
-              <button @click="executeCommand('insert.cartouche.castle')">Enclosure (F)</button>
-              <button @click="executeCommand('insert.cartouche.circular')">Circular Enclosure (G)</button>
-            </div>
-          </div>
-          <div class="menu-submenu">
-            <button>Philological Markers ▸</button>
-            <div class="menu-submenu-items">
-              <div class="menu-submenu">
-                <button>Erased Signs ([[ / ]]) ▸</button>
-                <div class="menu-submenu-items">
-                  <button @click="executeCommand('insert.philology.erased.start')">Start ([[)</button>
-                  <button @click="executeCommand('insert.philology.erased.end')">End (]])</button>
-                </div>
-              </div>
-              <div class="menu-submenu">
-                <button>Editor Addition ([&amp; / &amp;]) ▸</button>
-                <div class="menu-submenu-items">
-                  <button @click="executeCommand('insert.philology.editor.start')">Start ([&amp;)</button>
-                  <button @click="executeCommand('insert.philology.editor.end')">End (&amp;])</button>
-                </div>
-              </div>
-              <div class="menu-submenu">
-                <button>Editor Superfluous ([{ / }]) ▸</button>
-                <div class="menu-submenu-items">
-                  <button @click="executeCommand('insert.philology.superfluous.start')">Start ([{)</button>
-                  <button @click="executeCommand('insert.philology.superfluous.end')">End (}])</button>
-                </div>
-              </div>
-              <div class="menu-submenu">
-                <button>Previously Readable ([" / "]) ▸</button>
-                <div class="menu-submenu-items">
-                  <button @click="executeCommand('insert.philology.readable.start')">Start ([")</button>
-                  <button @click="executeCommand('insert.philology.readable.end')">End ("])</button>
-                </div>
-              </div>
-              <div class="menu-submenu">
-                <button>Scribe Addition ([' / ']) ▸</button>
-                <div class="menu-submenu-items">
-                  <button @click="executeCommand('insert.philology.scribe.start')">Start ([')</button>
-                  <button @click="executeCommand('insert.philology.scribe.end')">End ('])</button>
-                </div>
-              </div>
-              <div class="menu-submenu">
-                <button>Minor Addition ([( / )]) ▸</button>
-                <div class="menu-submenu-items">
-                  <button @click="executeCommand('insert.philology.minor.start')">Start ([( )</button>
-                  <button @click="executeCommand('insert.philology.minor.end')">End ()])</button>
-                </div>
-              </div>
-              <div class="menu-submenu">
-                <button>Dubious ([? / ?]) ▸</button>
-                <div class="menu-submenu-items">
-                  <button @click="executeCommand('insert.philology.dubious.start')">Start ([?)</button>
-                  <button @click="executeCommand('insert.philology.dubious.end')">End (?])</button>
-                </div>
-              </div>
-              <div class="menu-submenu">
-                <button>Arrows ▸</button>
-                <div class="menu-submenu-items">
-                  <button @click="executeCommand('insert.arrow.PF1')">Right Arrow (PF1)</button>
-                  <button @click="executeCommand('insert.arrow.PF2')">Left Arrow (PF2)</button>
-                  <button @click="executeCommand('insert.arrow.PF3')">Up Arrow (PF3)</button>
-                  <button @click="executeCommand('insert.arrow.PF4')">Down Arrow (PF4)</button>
-                  <button @click="executeCommand('insert.arrow.PF5')">Bidirectional Arrow (PF5)</button>
-                </div>
-              </div>
-            </div>
-          </div>
-          <button @click="executeCommand('insert.zone')">Zone…</button>
-          <button @click="executeCommand('insert.haplography')">Haplography…</button>
-          <button @click="executeCommand('insert.lacuna')">Lacuna…</button>
-          <button @click="executeCommand('insert.short_text')">Short Text…</button>
-        </div>
-      </div>
-
-      <div class="menu-group">
-        <span class="menu-item">Format</span>
-        <div class="menu-dropdown">
-          <button @click="executeCommand('format.reverse_sign')">Reverse Sign</button>
-          <button @click="executeCommand('format.rotation')">Rotation…</button>
-          <div class="menu-submenu">
-            <button>Sign Flags ▸</button>
-            <div class="menu-submenu-items">
-              <button @click="executeCommand('format.flag.red')">Red Sign (\red)</button>
-              <button @click="executeCommand('format.flag.wide')">Wide Sign (\l)</button>
-              <button @click="executeCommand('format.flag.ignored')">Ignored Sign (\i)</button>
-            </div>
-          </div>
-          <button @click="executeCommand('format.paint_red')">Paint in Red</button>
-          <button @click="executeCommand('format.paint_black')">Paint in Black</button>
-          <button @click="executeCommand('format.shade')">Shade</button>
-          <button @click="executeCommand('format.unshade')">Unshade</button>
-          <button @click="executeCommand('format.shading')">Shading…</button>
-          <button @click="executeCommand('format.philology.markers')">Philology Markers &amp; Arrows…</button>
-          <button @click="executeCommand('format.word.end')">Word End (_)</button>
-          <button @click="executeCommand('format.word.sentence')">Sentence End (__)</button>
-          <button @click="executeCommand('format.word.grammar')">Toggle Grammar (=)</button>
-        </div>
-      </div>
-
-      <div class="menu-group">
-        <span class="menu-item">Group</span>
-        <div class="menu-dropdown">
-          <button @click="executeCommand('group.horizontal')">Group Horizontally</button>
-          <button @click="executeCommand('group.vertical')">Group Vertically</button>
-          <button @click="executeCommand('group.center_vertically')">Center Vertically</button>
-          <button @click="executeCommand('group.insert')">Insert</button>
-          <button @click="executeCommand('group.ligature')">Ligature</button>
-          <div class="menu-submenu">
-            <button>Legacy Ligatures ▸</button>
-            <div class="menu-submenu-items">
-              <button @click="executeCommand('group.ligature_elements')">Ligature Elements (&amp;)</button>
-              <button @click="executeCommand('group.legacy_before')">Group Before Sign (^^^)</button>
-              <button @click="executeCommand('group.legacy_after')">Sign Before Group (&amp;&amp;&amp;)</button>
-            </div>
-          </div>
-          <button @click="executeCommand('group.stack')">Stack</button>
-          <button @click="executeCommand('group.explode')">Explode</button>
-          <div class="menu-submenu">
-            <button>Zone ▸</button>
-            <div class="menu-submenu-items">
-              <button @click="executeCommand('group.edit_zone')" :disabled="!wysiwygState.inZone">Edit Zone…</button>
-              <button @click="executeCommand('group.unwrap_zone')" :disabled="!wysiwygState.inZone">Unwrap Zone</button>
-              <button @click="executeCommand('group.select_current_zone')" :disabled="!wysiwygState.inZone">Select Current Zone</button>
-              <button @click="executeCommand('group.move_to_parent_zone')" :disabled="!wysiwygState.inZone">Move to Parent Zone</button>
-            </div>
-          </div>
-          <button @click="executeCommand('group.edit_group')">Edit Group…</button>
-          <button @click="executeCommand('group.add_to_glossary')" :disabled="selectedItemCount === 0">Add Selection to Glossary</button>
-        </div>
-      </div>
-
-      <div class="menu-group">
-        <span class="menu-item">Window</span>
-        <div class="menu-dropdown">
-          <button @click="executeCommand('window.glossary')">Glossary…</button>
-          <button @click="executeCommand('window.sign_info_editor')">Sign Information Editor…</button>
-        </div>
-      </div>
-
-      <div class="menu-group">
-        <span class="menu-item">Help</span>
-        <div class="menu-dropdown">
-          <button @click="executeCommand('help.documentation')">JSesh Documentation</button>
-          <button @click="executeCommand('help.tutorials')">Tutorials</button>
-          <button @click="executeCommand('help.menu_guide')">Where Did My Menu Go?</button>
-          <button @click="executeCommand('help.about')">About JSesh</button>
-        </div>
-      </div>
-
-      <div class="menu-spacer"></div>
-      <div class="menu-doc">{{ docName }}{{ isDirty ? ' *' : '' }}</div>
-    </div>
+    <FallbackMenuBar
+      v-if="!inTauri"
+      :in-tauri="inTauri"
+      :recent-files="recentFiles"
+      :doc-name="docName"
+      :is-dirty="isDirty"
+      :wysiwyg-state="wysiwygState"
+      :copy-size="copySize"
+      :show-toolbar="showToolbar"
+      :show-palette="showPalette"
+      :show-mdc-panels="showMdcPanels"
+      :show-kerning-marks="showKerningMarks"
+      :show-tabs="showTabs"
+      :show-line-breaks="showLineBreaks"
+      :show-zone-limits="showZoneLimits"
+      :show-page-limits="showPageLimits"
+      :wrap-lines="wrapLines"
+      :selected-item-count="selectedItemCount"
+      @execute-command="executeCommand"
+      @open-recent="openRecentFile"
+      @clear-recent="clearRecentFiles"
+    />
 
     <!-- JSesh Document Toolbar -->
-    <div v-if="showToolbar" class="toolbar">
-      <div class="tb-segmented" role="group" aria-label="Input Mode">
-        <button
-          type="button"
-          class="tb tb-icon-btn"
-          :class="{ active: (wysiwygState.inputMode || 'HIEROGLYPHS') === 'HIEROGLYPHS' }"
-          @mousedown.prevent
-          @click="setEditorInputMode('HIEROGLYPHS')"
-          title="Hieroglyphs mode (Ctrl/Cmd+Shift+H)"
-        >
-          <JSeshToolbarIcon name="hiero" />
-        </button>
-        <button
-          type="button"
-          class="tb tb-icon-btn"
-          :class="{ active: wysiwygState.inputMode === 'LATIN' }"
-          @mousedown.prevent
-          @click="setEditorInputMode('LATIN')"
-          title="Latin mode (Ctrl/Cmd+Shift+L)"
-        >
-          <span class="tb-glyph-text">A</span>
-        </button>
-        <button
-          type="button"
-          class="tb tb-icon-btn"
-          :class="{ active: wysiwygState.inputMode === 'ITALIC' }"
-          @mousedown.prevent
-          @click="setEditorInputMode('ITALIC')"
-          title="Italic Latin mode"
-        >
-          <span class="tb-glyph-text tb-italic">I</span>
-        </button>
-        <button
-          type="button"
-          class="tb tb-icon-btn"
-          :class="{ active: wysiwygState.inputMode === 'BOLD' }"
-          @mousedown.prevent
-          @click="setEditorInputMode('BOLD')"
-          title="Bold Latin mode"
-        >
-          <span class="tb-glyph-text tb-bold">B</span>
-        </button>
-        <button
-          type="button"
-          class="tb tb-icon-btn"
-          :class="{ active: wysiwygState.inputMode === 'TRANSLITERATION' || wysiwygState.inputMode === 'UPPERCASE_TRANSLITERATION' }"
-          @mousedown.prevent
-          @click="setEditorInputMode('TRANSLITERATION')"
-          title="Transliteration mode (Ctrl/Cmd+Shift+T)"
-        >
-          <span class="tb-glyph-text tb-translit">Tr</span>
-        </button>
-        <button
-          type="button"
-          class="tb tb-icon-btn"
-          :class="{ active: wysiwygState.inputMode === 'LINE_NUMBER' }"
-          @mousedown.prevent
-          @click="handleLineNumberToolbarClick"
-          title="Line Number mode (click again to insert next line number)"
-        >
-          <JSeshToolbarIcon name="linenumber" />
-        </button>
-      </div>
-
-      <span class="tb-sep"></span>
-
-      <div class="tb-group" role="group" aria-label="Grouping">
-        <button
-          type="button"
-          class="tb tb-icon-btn"
-          @mousedown.prevent
-          @click="executeCommand('group.horizontal')"
-          title="Group Horizontally (Ctrl/Cmd+H)"
-        >
-          <JSeshToolbarIcon name="grouph" />
-        </button>
-        <button
-          type="button"
-          class="tb tb-icon-btn"
-          @mousedown.prevent
-          @click="executeCommand('group.vertical')"
-          title="Group Vertically (Ctrl/Cmd+G)"
-        >
-          <JSeshToolbarIcon name="groupv" />
-        </button>
-        <button
-          type="button"
-          class="tb tb-icon-btn"
-          @mousedown.prevent
-          @click="executeCommand('group.ligature')"
-          title="Ligature (Ctrl/Cmd+L)"
-        >
-          <JSeshToolbarIcon name="lig" />
-        </button>
-        <button
-          type="button"
-          class="tb tb-icon-btn"
-          @mousedown.prevent
-          @click="executeCommand('group.explode')"
-          title="Explode Group (Ctrl/Cmd+Shift+E)"
-        >
-          <JSeshToolbarIcon name="ungroup" />
-        </button>
-      </div>
-
-      <div class="tb-spacer"></div>
-
-      <button
-        v-if="appPreferences.other.arrowKeyPolicy === 'LOGICAL_SWITCHABLE'"
-        type="button"
-        class="tb tb-compact"
-        @mousedown.prevent
-        @click="toggleEditorArrowDirection"
-        title="Switch logical arrow-key direction"
-      >Arrows: {{ editorArrowDirection === 'LEFT_TO_RIGHT' ? 'LTR' : 'RTL' }}</button>
-
-      <div class="zoom-controls" role="group" aria-label="Zoom">
-        <button type="button" class="tb tb-zoom-step" @mousedown.prevent @click="zoomOut" title="Zoom Out (Ctrl/Cmd+-)">−</button>
-        <button type="button" class="tb zoom-label" @mousedown.prevent @click="zoomReset" title="Actual Size (Ctrl/Cmd+0)">{{ Math.round(zoom * 100) }}%</button>
-        <button type="button" class="tb tb-zoom-step" @mousedown.prevent @click="zoomIn" title="Zoom In (Ctrl/Cmd+=)">+</button>
-      </div>
-
-      <span class="tb-sep"></span>
-
-      <button
-        type="button"
-        class="tb tb-compact"
-        :class="{ active: showPalette }"
-        @mousedown.prevent
-        @click="executeCommand('view.toggle_palette')"
-        title="Hieroglyphic Palette (Ctrl/Cmd+U)"
-      >Palette</button>
-    </div>
+    <EditorToolbar
+      v-if="showToolbar"
+      :wysiwyg-state="wysiwygState"
+      :arrow-key-policy="appPreferences.other.arrowKeyPolicy"
+      :editor-arrow-direction="editorArrowDirection"
+      :zoom="zoom"
+      :show-palette="showPalette"
+      @set-input-mode="setEditorInputMode"
+      @line-number-click="handleLineNumberToolbarClick"
+      @execute-command="executeCommand"
+      @toggle-arrow-direction="toggleEditorArrowDirection"
+      @zoom-out="zoomOut"
+      @zoom-reset="zoomReset"
+      @zoom-in="zoomIn"
+    />
 
     <div class="workspace" :class="{ 'no-palette': !showPalette, 'no-model': !showMdcPanels }">
       <!-- Left: Sign palette -->
-      <aside v-if="showPalette" class="palette-pane">
-        <div class="pane-title pane-title-row">
-          <span>Hieroglyphic Palette <span class="pane-count">({{ searchCount || searchResults.length }})</span></span>
-          <button type="button" class="pane-close" @click="showPalette = false" title="Hide Palette" aria-label="Hide Palette">×</button>
-        </div>
-        <div class="palette-search">
-          <input
-            ref="paletteSearchInput"
-            v-model="searchPattern"
-            type="text"
-            placeholder="Filter sign (A1, ankh…)"
-            @input="searchSigns"
-            @keydown.enter="searchSigns"
-            @keydown.esc="searchPattern ? (searchPattern = '', searchSigns()) : null"
-          />
-        </div>
-        <div class="family-bar">
-          <button
-            v-for="cat in families"
-            :key="cat[0]"
-            type="button"
-            class="family-btn"
-            :class="{ active: selectedFamily === cat[0] }"
-            @click="selectCategory(cat[0])"
-            :title="cat[1]"
-          >{{ cat[0] }}</button>
-        </div>
-        <div class="sign-grid" @mouseleave="hoveredPaletteSign = null">
-          <button
-            v-for="s in searchResults"
-            :key="s.code"
-            type="button"
-            class="sign-btn"
-            :title="signTooltip(s)"
-            draggable="true"
-            @mousedown.prevent
-            @mouseenter="hoveredPaletteSign = s"
-            @click="insertPaletteSign(s.code)"
-            @dragstart="startSignDrag($event, s.code)"
-          >
-            <span v-if="paletteGlyphSvgs[s.code]" class="sign-glyph-svg" aria-hidden="true" v-html="paletteGlyphSvgs[s.code]"></span>
-            <span v-else class="sign-glyph">{{ s.unicode || s.code }}</span>
-            <span class="sign-code">{{ s.code }}</span>
-          </button>
-        </div>
-        <div class="palette-caption" :title="hoveredPaletteSign ? signTooltip(hoveredPaletteSign) : ''">
-          {{ hoveredPaletteSign ? signTooltip(hoveredPaletteSign) : 'Click or drag a sign to insert' }}
-        </div>
-      </aside>
+      <KeepAlive>
+        <SignPalettePane
+          v-if="showPalette"
+          ref="signPalettePaneRef"
+          :all-signs="allSigns"
+          :all-sign-codes="allSignCodes"
+          :families="families"
+          :glyph-folder="appPreferences.fonts.glyphFolder"
+          :in-tauri="inTauri"
+          @close="showPalette = false"
+          @insert-sign="insertPaletteSign"
+        />
+      </KeepAlive>
 
       <!-- Center: primary WYSIWYG editor + optional Rust/MdC panes -->
       <section class="editor-pane">
@@ -588,267 +150,41 @@
     </div>
 
     <!-- Context menu on WYSIWYG editor -->
-    <div
-      v-if="contextMenu.visible"
-      class="context-menu"
-      :style="{ left: contextMenu.x + 'px', top: contextMenu.y + 'px' }"
-      @click.stop
-    >
-      <template v-if="wysiwygState.hasSignAtCaret">
-        <button @click="runContextCommand('format.reverse_sign')">Reverse Sign</button>
-        <div class="menu-submenu">
-          <button>Size ▸</button>
-          <div class="menu-submenu-items">
-            <button v-for="pct in [240, 200, 150, 120, 100, 80, 70, 50, 35, 25]" :key="pct" @click="runContextCommand(`format.size.${pct}`)">{{ pct }}%</button>
-          </div>
-        </div>
-        <div class="menu-submenu">
-          <button>Rotation ▸</button>
-          <div class="menu-submenu-items">
-            <button v-for="deg in [0, 45, 90, 135, 180, 225, 270, 315]" :key="deg" @click="runContextRotation(deg)">{{ deg }}°</button>
-            <hr />
-            <button @click="runContextCommand('format.rotation')">Other…</button>
-          </div>
-        </div>
-        <button @click="runContextCommand('format.shading')">Shading…</button>
-        <button @click="runContextCommand('format.paint_red')">Paint in Red</button>
-        <button @click="runContextCommand('format.paint_black')">Paint in Black</button>
-        <hr />
-      </template>
-      <button @click="runContextCommand('insert.choose_sign')">Choose Sign from List…</button>
-      <hr />
-      <button @click="runContextCommand('group.horizontal')">Group Horizontally</button>
-      <button @click="runContextCommand('group.vertical')">Group Vertically</button>
-      <button @click="runContextCommand('group.center_vertically')">Center Vertically</button>
-      <button @click="runContextCommand('group.insert')">Insert</button>
-      <button @click="runContextCommand('group.ligature')">Ligature</button>
-      <button @click="runContextCommand('group.explode')">Explode</button>
-      <button @click="runContextCommand('group.edit_group')">Edit Group…</button>
-      <template v-if="wysiwygState.inZone">
-        <hr />
-        <button @click="runContextCommand('group.edit_zone')">Edit Zone…</button>
-        <button @click="runContextCommand('group.unwrap_zone')">Unwrap Zone</button>
-        <button @click="runContextCommand('group.select_current_zone')">Select Current Zone</button>
-        <button @click="runContextCommand('group.move_to_parent_zone')">Move to Parent Zone</button>
-      </template>
-      <hr />
-      <button @click="runContextCommand('edit.cut')">Cut</button>
-      <button @click="runContextCommand('edit.copy')">Copy</button>
-      <div class="menu-submenu">
-        <button>Copy as ▸</button>
-        <div class="menu-submenu-items">
-          <button @click="runContextCommand('edit.copy_as.pdf')">PDF</button>
-          <button @click="runContextCommand('edit.copy_as.rtf')">RTF</button>
-          <button @click="runContextCommand('edit.copy_as.svg')">SVG</button>
-          <button @click="runContextCommand('edit.copy_as.png')">PNG Image</button>
-          <button @click="runContextCommand('edit.copy_as.mdc')">MdC</button>
-          <button @click="runContextCommand('edit.copy_as.unicode')">Plain Unicode</button>
-          <button @click="runContextCommand('edit.copy_as.unicode17')">Unicode V17</button>
-        </div>
-      </div>
-      <button @click="runContextCommand('edit.paste')">Paste</button>
-    </div>
+    <EditorContextMenu
+      :visible="contextMenu.visible"
+      :x="contextMenu.x"
+      :y="contextMenu.y"
+      :has-sign-at-caret="wysiwygState.hasSignAtCaret"
+      :in-zone="wysiwygState.inZone"
+      @run-command="runContextCommand"
+      @run-rotation="runContextRotation"
+    />
 
     <!-- About -->
-    <div v-if="showAbout" class="about-backdrop" @click.self="showAbout = false">
-      <section
-        class="about-dialog"
-        role="dialog"
-        aria-modal="true"
-        aria-labelledby="about-title"
-        @keydown.esc="showAbout = false"
-      >
-        <button class="about-close" aria-label="Close About JSesh" @click="showAbout = false">×</button>
-        <div class="about-brand">JSesh</div>
-        <h2 id="about-title">About JSesh</h2>
-        <p class="about-version">Version {{ appVersion }} · Rust + Tauri</p>
-        <p>A hieroglyphic text editor using the Manuel de Codage encoding.</p>
-        <p>JSesh was primarily developed by Serge Rosmorduc. Most JSesh hieroglyph fonts were drawn by Serge J.-P. Thomas.</p>
-        <p>JSesh source code is distributed under the CeCILL-C license.</p>
-        <a href="https://jsesh.qenherkhopeshef.org/" target="_blank" rel="noreferrer">JSesh website</a>
-        <button class="about-done" @click="showAbout = false">Close</button>
-      </section>
-    </div>
+    <AboutDialog
+      v-if="showAbout"
+      :app-version="appVersion"
+      @close="showAbout = false"
+    />
 
     <!-- Preferences -->
-    <div v-if="showPreferences" class="about-backdrop" @click.self="showPreferences = false">
-      <section
-        class="preferences-dialog"
-        role="dialog"
-        aria-modal="true"
-        aria-labelledby="preferences-title"
-        @keydown.esc="showPreferences = false"
-      >
-        <button class="about-close" aria-label="Close preferences" @click="showPreferences = false">×</button>
-        <h2 id="preferences-title">Application Preferences</h2>
-        <div class="preferences-tabs" role="tablist" aria-label="Preference categories">
-          <button
-            v-for="tab in preferenceTabs"
-            :key="tab.id"
-            role="tab"
-            :aria-selected="preferencesTab === tab.id"
-            :class="{ active: preferencesTab === tab.id }"
-            @click="preferencesTab = tab.id"
-          >{{ tab.label }}</button>
-        </div>
-
-        <div v-if="preferencesTab === 'export'" class="preferences-content">
-          <h3>Export</h3>
-          <p class="preferences-note">Defaults used by File ▸ Export… (PDF, RTF, SVG, PNG, JPEG, Unicode).</p>
-          <label>RTF picture grouping
-            <select v-model="preferencesDraft.export.granularity">
-              <option value="large-picture">One large picture</option>
-              <option value="grouped-cadrats">Grouped quadrats</option>
-              <option value="picture-per-cadrat">One picture per quadrat</option>
-            </select>
-          </label>
-          <label>RTF graphic format
-            <select v-model="preferencesDraft.export.graphicFormat" disabled>
-              <option value="DEFAULT">Platform default</option>
-              <option value="MACPICT">Mac PICT</option>
-              <option value="WMF">WMF</option>
-              <option value="EMF">EMF</option>
-            </select>
-          </label>
-          <p class="preferences-note">RTF export currently embeds PNG images only.</p>
-          <label class="preferences-check"><input v-model="preferencesDraft.export.respectTextLayout" type="checkbox" disabled /> Respect text layout</label>
-          <p class="preferences-note">Document layout header settings are always applied on export.</p>
-          <div class="preferences-grid">
-            <label>Small quadrat height (pt)<input v-model.number="preferencesDraft.export.quadratHeightSmall" type="number" min="1" step="1" /></label>
-            <label>Large quadrat height (pt)<input v-model.number="preferencesDraft.export.quadratHeightLarge" type="number" min="1" step="1" /></label>
-            <label>File export height (pt)<input v-model.number="preferencesDraft.export.quadratHeightFile" type="number" min="1" step="1" /></label>
-            <label>WYSIWYG height (pt)<input v-model.number="preferencesDraft.export.quadratHeightWysiwyg" type="number" min="1" step="1" /></label>
-          </div>
-          <label>Quick PDF export folder
-            <div class="preferences-path">
-              <input v-model="preferencesDraft.export.quickPdfFolder" type="text" placeholder="Ask on first Quick PDF Export" />
-              <button type="button" class="tb" @click="browseQuickPdfFolder">Browse...</button>
-            </div>
-          </label>
-        </div>
-
-        <div v-else-if="preferencesTab === 'clipboard'" class="preferences-content">
-          <h3>Clipboard formats</h3>
-          <p class="preferences-note">Choose default plain-text format for Copy and Export.</p>
-          <label class="preferences-check"><input v-model="preferencesDraft.clipboard.rtf" type="checkbox" /> RTF</label>
-          <label class="preferences-check"><input v-model="preferencesDraft.clipboard.pdf" type="checkbox" /> PDF</label>
-          <label class="preferences-check"><input v-model="preferencesDraft.clipboard.emf" type="checkbox" disabled /> EMF <span class="preferences-note">(not supported yet)</span></label>
-          <label class="preferences-check"><input v-model="preferencesDraft.clipboard.image" type="checkbox" /> Bitmap image</label>
-          <label class="preferences-check"><input v-model="preferencesDraft.clipboard.text" type="checkbox" /> Plain text</label>
-          <fieldset :disabled="!preferencesDraft.clipboard.text">
-            <legend>Plain-text format</legend>
-            <label class="preferences-check"><input v-model="preferencesDraft.clipboard.textFormat" type="radio" value="mdc" /> MdC</label>
-            <label class="preferences-check"><input v-model="preferencesDraft.clipboard.textFormat" type="radio" value="unicode" /> Unicode</label>
-            <label class="preferences-check"><input v-model="preferencesDraft.clipboard.textFormat" type="radio" value="unicode17" /> Unicode 17 format controls</label>
-            <label class="preferences-check"><input v-model="preferencesDraft.clipboard.unicodeApproximations" type="checkbox" :disabled="preferencesDraft.clipboard.textFormat === 'mdc'" /> Approximate Unicode equivalents</label>
-          </fieldset>
-        </div>
-
-        <div v-else-if="preferencesTab === 'fonts'" class="preferences-content">
-          <h3>Fonts</h3>
-          <label>Hieroglyph font folder
-            <div class="preferences-path">
-              <input v-model="preferencesDraft.fonts.glyphFolder" type="text" placeholder="Use the bundled glyphs" />
-              <button class="tb" @click="browseGlyphFolder">Browse...</button>
-            </div>
-          </label>
-          <label>Alphabetic font<input v-model="preferencesDraft.fonts.baseFont" type="text" /></label>
-          <label>Alphabetic font size (pt)<input v-model.number="preferencesDraft.fonts.baseFontSize" type="number" min="1" step="1" /></label>
-          <label>Transliteration font<input v-model="preferencesDraft.fonts.transliterationFont" type="text" /></label>
-          <label>Transliteration font size (pt)<input v-model.number="preferencesDraft.fonts.transliterationFontSize" type="number" min="1" step="1" /></label>
-          <label class="preferences-check"><input v-model="preferencesDraft.fonts.useUnicode" type="checkbox" /> Use Unicode transliteration</label>
-          <label class="preferences-check"><input v-model="preferencesDraft.fonts.useEmbeddedFont" type="checkbox" /> Use embedded JSesh MdC font</label>
-          <label>Egyptological yod
-            <select v-model="preferencesDraft.fonts.yodChoice">
-              <option value="U0313">U+0313</option>
-              <option value="U0486">U+0486</option>
-              <option value="UA7BD">U+A7BD</option>
-              <option value="PLAIN_J">Plain J</option>
-            </select>
-          </label>
-        </div>
-
-        <div v-else class="preferences-content">
-          <h3>Other</h3>
-          <label>Interface scale
-            <select v-model.number="preferencesDraft.other.uiScale">
-              <option :value="0">Automatic</option>
-              <option v-for="scale in uiScaleOptions" :key="scale" :value="scale">{{ Math.round(scale * 100) }}%</option>
-            </select>
-          </label>
-          <label>Theme
-            <select v-model="preferencesDraft.other.theme">
-              <option value="LIGHT">Light</option>
-              <option value="DARK">Dark</option>
-            </select>
-          </label>
-          <label>Interface language
-            <select v-model="preferencesDraft.other.locale">
-              <option value="">System default</option>
-              <option value="en">English</option>
-              <option value="fr">Français</option>
-              <option value="it">Italiano</option>
-              <option value="de">Deutsch</option>
-              <option value="ar">العربية</option>
-              <option value="es">Español</option>
-              <option value="pt">Português</option>
-              <option value="sv">Svenska</option>
-            </select>
-          </label>
-          <p class="preferences-note">Updates document language metadata; interface labels remain in English.</p>
-          <label>Arrow-key policy
-            <select v-model="preferencesDraft.other.arrowKeyPolicy">
-              <option value="VISUAL">Visual direction</option>
-              <option value="LOGICAL_FIXED">Logical direction (fixed)</option>
-              <option value="LOGICAL_SWITCHABLE">Logical direction (switchable)</option>
-            </select>
-          </label>
-          <label>Initial logical direction
-            <select v-model="preferencesDraft.other.arrowKeyDirection">
-              <option value="LEFT_TO_RIGHT">Left to right</option>
-              <option value="RIGHT_TO_LEFT">Right to left</option>
-            </select>
-          </label>
-        </div>
-
-        <p v-if="preferencesError" class="preferences-error" role="alert">{{ preferencesError }}</p>
-        <div class="preferences-actions">
-          <button class="tb" @click="showPreferences = false">Cancel</button>
-          <button class="tb primary" @click="savePreferences">Save</button>
-        </div>
-      </section>
-    </div>
+    <PreferencesDialog
+      v-if="showPreferences"
+      :initial-preferences="appPreferences"
+      :in-tauri="inTauri"
+      @close="showPreferences = false"
+      @save="savePreferences"
+    />
 
     <!-- Glossary -->
-    <div v-if="showGlossaryEditor" class="about-backdrop" @click.self="showGlossaryEditor = false">
-      <section
-        class="preferences-dialog glossary-dialog"
-        role="dialog"
-        aria-modal="true"
-        aria-labelledby="glossary-title"
-        @keydown.esc="showGlossaryEditor = false"
-      >
-        <button class="about-close" aria-label="Close glossary" @click="showGlossaryEditor = false">×</button>
-        <h2 id="glossary-title">Glossary</h2>
-        <form class="glossary-entry-form" @submit.prevent="addGlossaryEntry">
-          <label>Key<input v-model="glossaryDraftKey" type="text" autocomplete="off" /></label>
-          <label>MdC text<textarea v-model="glossaryDraftMdc" class="mdc-textarea" rows="3"></textarea></label>
-          <button class="tb primary" type="submit">Add</button>
-        </form>
-        <p v-if="glossaryError" class="preferences-error" role="alert">{{ glossaryError }}</p>
-        <div class="glossary-entry-list">
-          <div v-for="(entry, index) in glossaryEntries" :key="`${entry.key}-${index}`" class="glossary-entry">
-            <strong>{{ entry.key }}</strong>
-            <code>{{ entry.mdc }}</code>
-            <button class="tb" @click="removeGlossaryEntry(entry)">Remove</button>
-          </div>
-          <p v-if="glossaryEntries.length === 0" class="preferences-note">The glossary is empty.</p>
-        </div>
-        <div class="preferences-actions">
-          <button class="tb" @click="showGlossaryEditor = false">Close</button>
-        </div>
-      </section>
-    </div>
+    <GlossaryDialog
+      v-if="showGlossaryEditor"
+      :entries="glossaryEntries"
+      :initial-mdc="glossaryInitialMdc"
+      :initial-error="glossaryInitialError"
+      @close="showGlossaryEditor = false"
+      @update:entries="glossaryEntries = $event"
+    />
 
     <!-- Phase 5 Dialogs -->
     <CommandFinderDialog
@@ -922,309 +258,36 @@
       @close="showSignInfoEditor = false"
     />
 
-    <!-- 1. Rotation Modal -->
-    <div v-if="rotationModal.visible" class="about-backdrop" @click.self="closeModal('rotation')">
-      <section class="preferences-dialog compact-modal" role="dialog" aria-modal="true" aria-labelledby="rotation-modal-title" @keydown.esc.stop="closeModal('rotation')">
-        <button class="about-close" aria-label="Close Rotation" @click="closeModal('rotation')">×</button>
-        <h2 id="rotation-modal-title">Sign Rotation</h2>
-        <div class="modal-grid-4">
-          <button
-            v-for="angle in rotationAngles"
-            :key="angle"
-            type="button"
-            class="grid-cell-btn"
-            :class="{ active: Number(rotationModal.angle) === angle }"
-            @click="submitRotationModal(angle)"
-          >{{ angle }}°</button>
-        </div>
-        <form class="preferences-content" @submit.prevent="submitRotationModal(rotationModal.angle)">
-          <label>Custom angle (0–359°)
-            <input ref="rotationInputRef" v-model.number="rotationModal.angle" type="number" min="0" max="359" step="1" />
-          </label>
-          <div class="preferences-actions">
-            <button type="button" class="tb" @click="closeModal('rotation')">Cancel</button>
-            <button type="submit" class="tb primary">Apply</button>
-          </div>
-        </form>
-      </section>
-    </div>
+    <EditGroupModal
+      v-if="editGroupModal.visible"
+      :initial-mdc="editGroupModal.mdc"
+      :embedded-header="embeddedHeaderOnly()"
+      :in-tauri="inTauri"
+      :submit-error="editGroupModal.error"
+      :render-mdc-to-svg="renderMdcToSvg"
+      @close="closeModal('editGroup')"
+      @apply="submitEditGroupModal"
+    />
 
-    <!-- 2. Shading Modal -->
-    <div v-if="shadingModal.visible" class="about-backdrop" @click.self="closeModal('shading')">
-      <section class="preferences-dialog compact-modal" role="dialog" aria-modal="true" aria-labelledby="shading-modal-title" @keydown.esc.stop="closeModal('shading')">
-        <button class="about-close" aria-label="Close Shading" @click="closeModal('shading')">×</button>
-        <h2 id="shading-modal-title">Sign Shading</h2>
-        <div class="modal-grid-4">
-          <button
-            v-for="choice in shadingChoices"
-            :key="choice.mask"
-            type="button"
-            class="shading-cell-btn"
-            :title="choice.label"
-            @click="submitShadingModal(choice.mask)"
-          >
-            <svg viewBox="0 0 24 24" class="shading-mini-svg" aria-hidden="true">
-              <rect x="1" y="1" width="10" height="10" :fill="(choice.mask & 1) ? 'currentColor' : 'none'" stroke="currentColor" stroke-width="1" />
-              <rect x="13" y="1" width="10" height="10" :fill="(choice.mask & 2) ? 'currentColor' : 'none'" stroke="currentColor" stroke-width="1" />
-              <rect x="1" y="13" width="10" height="10" :fill="(choice.mask & 4) ? 'currentColor' : 'none'" stroke="currentColor" stroke-width="1" />
-              <rect x="13" y="13" width="10" height="10" :fill="(choice.mask & 8) ? 'currentColor' : 'none'" stroke="currentColor" stroke-width="1" />
-            </svg>
-            <span>{{ choice.digits ? '#' + choice.digits : 'Clear' }}</span>
-          </button>
-        </div>
-        <div class="preferences-actions">
-          <button type="button" class="tb" @click="closeModal('shading')">Cancel</button>
-        </div>
-      </section>
-    </div>
-
-    <!-- 3. Edit Group Visual & MdC Modal -->
-    <div v-if="editGroupModal.visible" class="about-backdrop" @click.self="closeModal('editGroup')">
-      <section class="preferences-dialog group-editor-modal" role="dialog" aria-modal="true" aria-labelledby="edit-group-modal-title" @keydown.esc.stop="closeModal('editGroup')">
-        <button class="about-close" aria-label="Close Edit Group" @click="closeModal('editGroup')">×</button>
-        <h2 id="edit-group-modal-title">Edit Group</h2>
-        <form class="preferences-content" @submit.prevent="submitEditGroupModal">
-          <div class="visual-group-layout">
-            <div class="visual-canvas-col">
-              <div class="visual-toolbar">
-                <button type="button" class="tb" @click="addSignToVisualGroup">+ Add Sign</button>
-                <button type="button" class="tb" @click="loadVisualGroupFromMdc(editGroupModal.mdc)">Sync from MdC</button>
-                <span class="muted">Drag signs on the 0–1000 quadrat grid</span>
-              </div>
-              <svg
-                ref="visualGroupSvgRef"
-                class="visual-group-svg"
-                viewBox="-120 -120 1240 1240"
-                @pointermove="onVisualCanvasPointerMove"
-                @pointerup="stopVisualSignDrag"
-                @pointercancel="stopVisualSignDrag"
-              >
-                <rect x="0" y="0" width="1000" height="1000" class="visual-quadrat-bg" />
-                <line x1="250" y1="0" x2="250" y2="1000" class="visual-grid-line" />
-                <line x1="500" y1="0" x2="500" y2="1000" class="visual-grid-line" />
-                <line x1="750" y1="0" x2="750" y2="1000" class="visual-grid-line" />
-                <line x1="0" y1="250" x2="1000" y2="250" class="visual-grid-line" />
-                <line x1="0" y1="500" x2="1000" y2="500" class="visual-grid-line" />
-                <line x1="0" y1="750" x2="1000" y2="750" class="visual-grid-line" />
-                <g
-                  v-for="(sign, idx) in editGroupModal.signs"
-                  :key="idx"
-                  class="visual-sign-item"
-                  :class="{ selected: idx === editGroupModal.selectedIndex }"
-                  @pointerdown.stop="startVisualSignDrag($event, idx)"
-                >
-                  <g :transform="visualSignTransform(sign)">
-                    <template v-if="visualGlyphShapes[sign.code]?.paths?.length">
-                      <path
-                        v-for="(p, pIdx) in visualGlyphShapes[sign.code].paths"
-                        :key="pIdx"
-                        :d="p.d"
-                        :fill-rule="p.fillRule"
-                        class="visual-sign-path"
-                      />
-                    </template>
-                    <rect
-                      v-else
-                      x="0"
-                      y="0"
-                      width="10"
-                      height="16"
-                      fill="rgba(49, 106, 197, 0.18)"
-                      stroke="#316ac5"
-                      stroke-width="0.6"
-                    />
-                  </g>
-                  <rect
-                    :x="sign.x - 16"
-                    :y="sign.y - 16"
-                    :width="visualSignBoxSize(sign).w + 32"
-                    :height="visualSignBoxSize(sign).h + 32"
-                    class="visual-sign-hitbox"
-                  />
-                </g>
-              </svg>
-            </div>
-
-            <div class="visual-inspector-col">
-              <div v-if="selectedVisualSign" class="visual-inspector">
-                <div class="pane-subtitle">Sign #{{ editGroupModal.selectedIndex + 1 }} Properties</div>
-                <div class="preferences-grid">
-                  <label>Code
-                    <input v-model="selectedVisualSign.code" type="text" @input="onVisualSignEdited(true)" />
-                  </label>
-                  <label>Scale (%)
-                    <input v-model.number="selectedVisualSign.scale_percent" type="number" min="10" max="500" step="5" @input="onVisualSignEdited(false)" />
-                  </label>
-                  <label>X (0–1000)
-                    <input v-model.number="selectedVisualSign.x" type="number" min="-500" max="1500" step="10" @input="onVisualSignEdited(false)" />
-                  </label>
-                  <label>Y (0–1000)
-                    <input v-model.number="selectedVisualSign.y" type="number" min="-500" max="1500" step="10" @input="onVisualSignEdited(false)" />
-                  </label>
-                  <label>Angle (°)
-                    <input v-model.number="selectedVisualSign.angle" type="number" min="0" max="359" step="15" @input="onVisualSignEdited(false)" />
-                  </label>
-                  <label class="preferences-check visual-rev-check">
-                    <input v-model="selectedVisualSign.reversed" type="checkbox" @change="onVisualSignEdited(false)" />
-                    Reversed
-                  </label>
-                </div>
-                <div class="visual-sign-actions">
-                  <button type="button" class="tb" :disabled="editGroupModal.selectedIndex <= 0" @click="moveVisualSign(-1)">Send Back</button>
-                  <button type="button" class="tb" :disabled="editGroupModal.selectedIndex >= editGroupModal.signs.length - 1" @click="moveVisualSign(1)">Bring Forward</button>
-                  <button type="button" class="tb" @click="removeSelectedVisualSign">Remove</button>
-                </div>
-              </div>
-              <div v-else class="preferences-note">
-                Click a sign on the canvas or add a sign to adjust coordinates.
-              </div>
-
-              <label>Group MdC
-                <textarea
-                  ref="editGroupInputRef"
-                  v-model="editGroupModal.mdc"
-                  class="mdc-textarea modal-mdc-input"
-                  rows="3"
-                  @keydown.ctrl.enter.prevent="submitEditGroupModal"
-                  @keydown.meta.enter.prevent="submitEditGroupModal"
-                ></textarea>
-              </label>
-              <div class="modal-preview-box">
-                <div v-if="editGroupModal.previewSvg" class="svg-preview" v-html="editGroupModal.previewSvg"></div>
-                <span v-else class="preferences-note">Preview updates as you type…</span>
-              </div>
-            </div>
-          </div>
-
-          <p v-if="editGroupModal.error" class="preferences-error" role="alert">{{ editGroupModal.error }}</p>
-          <div class="preferences-actions">
-            <button type="button" class="tb" @click="closeModal('editGroup')">Cancel</button>
-            <button type="submit" class="tb primary">Apply</button>
-          </div>
-        </form>
-      </section>
-    </div>
-
-    <!-- 4. Insert / Edit Zone Modal -->
-    <div v-if="zoneModal.visible" class="about-backdrop" @click.self="closeModal('zone')">
-      <section class="preferences-dialog compact-modal-wide" role="dialog" aria-modal="true" aria-labelledby="zone-modal-title" @keydown.esc.stop="closeModal('zone')">
-        <button class="about-close" :aria-label="zoneModal.mode === 'edit' ? 'Close Edit Zone' : 'Close Insert Zone'" @click="closeModal('zone')">×</button>
-        <h2 id="zone-modal-title">{{ zoneModal.mode === 'edit' ? 'Edit Zone' : 'Insert Zone' }}</h2>
-        <form class="preferences-content" @submit.prevent="submitZoneModal">
-          <label v-if="zoneModal.mode !== 'edit'">Zone MdC content
-            <textarea ref="zoneInputRef" v-model="zoneModal.content" class="mdc-textarea modal-mdc-input" rows="3"></textarea>
-          </label>
-          <div class="preferences-grid">
-            <label>Layout
-              <select v-model="zoneModal.layout">
-                <option value="lines">Horizontal (lines)</option>
-                <option value="columns">Vertical (columns)</option>
-              </select>
-            </label>
-            <label>Direction
-              <select v-model="zoneModal.dir">
-                <option value="lr">Left to Right (lr)</option>
-                <option value="rl">Right to Left (rl)</option>
-              </select>
-            </label>
-          </div>
-          <label>Scale (%)
-            <input v-model.number="zoneModal.scale" type="number" min="10" max="500" step="5" />
-          </label>
-          <div class="preferences-grid">
-            <label class="preferences-check"><input v-model="zoneModal.frame" type="checkbox" /> Draw frame</label>
-            <label class="preferences-check"><input v-model="zoneModal.fill" type="checkbox" /> Fill tab cell</label>
-          </div>
-          <div class="preferences-actions">
-            <button type="button" class="tb" @click="closeModal('zone')">Cancel</button>
-            <button type="submit" class="tb primary">{{ zoneModal.mode === 'edit' ? 'Apply' : 'Insert Zone' }}</button>
-          </div>
-        </form>
-      </section>
-    </div>
-
-    <!-- 5. Insert Haplography / Lacuna Modal -->
-    <div v-if="annotationModal.visible" class="about-backdrop" @click.self="closeModal('annotation')">
-      <section class="preferences-dialog compact-modal" role="dialog" aria-modal="true" aria-labelledby="annotation-modal-title" @keydown.esc.stop="closeModal('annotation')">
-        <button class="about-close" aria-label="Close Annotation" @click="closeModal('annotation')">×</button>
-        <h2 id="annotation-modal-title">{{ annotationModal.kind === 'lacuna' ? 'Insert Lacuna' : 'Insert Haplography' }}</h2>
-        <form class="preferences-content" @submit.prevent="submitAnnotationModal">
-          <label class="preferences-check">
-            <input v-model="annotationModal.fill" type="checkbox" />
-            Fill available space (<code>size=fill</code>)
-          </label>
-          <label>Size (% of quadrat)
-            <input ref="annotationInputRef" v-model.number="annotationModal.size" type="number" min="10" max="1000" step="10" :disabled="annotationModal.fill" />
-          </label>
-          <div class="preferences-actions">
-            <button type="button" class="tb" @click="closeModal('annotation')">Cancel</button>
-            <button type="submit" class="tb primary">Insert</button>
-          </div>
-        </form>
-      </section>
-    </div>
-
-    <!-- 6. Insert Short Text Modal -->
-    <div v-if="shortTextModal.visible" class="about-backdrop" @click.self="closeModal('shortText')">
-      <section class="preferences-dialog compact-modal" role="dialog" aria-modal="true" aria-labelledby="short-text-modal-title" @keydown.esc.stop="closeModal('shortText')">
-        <button class="about-close" aria-label="Close Short Text" @click="closeModal('shortText')">×</button>
-        <h2 id="short-text-modal-title">Insert Short Alphabetic Text</h2>
-        <form class="preferences-content" @submit.prevent="submitShortTextModal">
-          <label>Script style
-            <select v-model="shortTextModal.script">
-              <option value="l">Latin (+l)</option>
-              <option value="i">Italic (+i)</option>
-              <option value="b">Bold (+b)</option>
-              <option value="t">Transliteration (+t)</option>
-            </select>
-          </label>
-          <label>Text
-            <input ref="shortTextInputRef" v-model="shortTextModal.text" type="text" placeholder="Enter short text..." />
-          </label>
-          <div class="preferences-actions">
-            <button type="button" class="tb" @click="closeModal('shortText')">Cancel</button>
-            <button type="submit" class="tb primary" :disabled="!shortTextModal.text">Insert</button>
-          </div>
-        </form>
-      </section>
-    </div>
-
-    <!-- 7. Philology Start/End Markers & Arrows Modal -->
-    <div v-if="philologyModal.visible" class="about-backdrop" @click.self="closeModal('philology')">
-      <section class="preferences-dialog compact-modal-wide" role="dialog" aria-modal="true" aria-labelledby="philology-modal-title" @keydown.esc.stop="closeModal('philology')">
-        <button class="about-close" aria-label="Close Philology Markers" @click="closeModal('philology')">×</button>
-        <h2 id="philology-modal-title">Philological Markers &amp; Arrows</h2>
-        <div class="preferences-content">
-          <h3>Start / End Markers</h3>
-          <div class="philology-pairs-list">
-            <div v-for="pair in philologyMarkerPairs" :key="pair.label" class="philology-pair-row">
-              <span>{{ pair.label }}</span>
-              <div class="philology-pair-btns">
-                <button type="button" class="tb" @click="insertPhilologyMarker(pair.start)">{{ pair.start }}</button>
-                <button type="button" class="tb" @click="insertPhilologyMarker(pair.end)">{{ pair.end }}</button>
-              </div>
-            </div>
-          </div>
-          <h3>Arrows (PF1–PF5)</h3>
-          <div class="philology-arrows-row">
-            <button
-              v-for="arrow in philologyModal.arrows"
-              :key="arrow.code"
-              type="button"
-              class="sign-btn arrow-btn"
-              @click="insertPhilologyArrow(arrow.code)"
-            >
-              <span v-if="arrow.svg" class="arrow-svg" v-html="arrow.svg"></span>
-              <span v-else class="sign-glyph">{{ arrow.code }}</span>
-              <span class="sign-code">{{ arrow.code }}</span>
-            </button>
-          </div>
-        </div>
-        <div class="preferences-actions">
-          <button type="button" class="tb" @click="closeModal('philology')">Close</button>
-        </div>
-      </section>
-    </div>
+    <InsertFormatModals
+      :rotation-modal="rotationModal"
+      :shading-modal="shadingModal"
+      :zone-modal="zoneModal"
+      :annotation-modal="annotationModal"
+      :short-text-modal="shortTextModal"
+      :philology-modal="philologyModal"
+      :philology-marker-pairs="philologyMarkerPairs"
+      :in-tauri="inTauri"
+      :render-mdc-to-svg="renderMdcToSvg"
+      @close="closeModal"
+      @submit-rotation="submitRotationModal"
+      @submit-shading="submitShadingModal"
+      @submit-zone="submitZoneModal"
+      @submit-annotation="submitAnnotationModal"
+      @submit-short-text="submitShortTextModal"
+      @insert-philology-marker="insertPhilologyMarker"
+      @insert-philology-arrow="insertPhilologyArrow"
+    />
 
     <!-- JSesh inline current-line MdC bar -->
     <div class="mdc-line-bar">
@@ -1277,7 +340,15 @@ import { getVersion } from '@tauri-apps/api/app'
 import { listen } from '@tauri-apps/api/event'
 import { getCurrentWindow } from '@tauri-apps/api/window'
 import JSeshEditor from './JSeshEditor.vue'
-import JSeshToolbarIcon from './JSeshToolbarIcon.vue'
+import FallbackMenuBar from './FallbackMenuBar.vue'
+import EditorToolbar from './EditorToolbar.vue'
+import SignPalettePane from './SignPalettePane.vue'
+import EditorContextMenu from './EditorContextMenu.vue'
+import AboutDialog from './AboutDialog.vue'
+import PreferencesDialog from './PreferencesDialog.vue'
+import GlossaryDialog from './GlossaryDialog.vue'
+import EditGroupModal from './EditGroupModal.vue'
+import InsertFormatModals from './InsertFormatModals.vue'
 import SignInfoEditor from './SignInfoEditor.vue'
 import CommandFinderDialog from './CommandFinderDialog.vue'
 import ExportDialog from './ExportDialog.vue'
@@ -1285,26 +356,21 @@ import DocumentSettingsDialog from './DocumentSettingsDialog.vue'
 import DocumentResourcesDialog from './DocumentResourcesDialog.vue'
 import ImportSignDialog from './ImportSignDialog.vue'
 import LibrarySearchDialog from './LibrarySearchDialog.vue'
-import { ROTATION_ANGLES, SHADING_GRID_CHOICES } from './commands.js'
 import {
   applyLiveUiPreferences,
-  defaultApplicationPreferences,
   preferencesStorageKey,
-  uiScaleOptions,
 } from './application-preferences.js'
+import {
+  decodeTextFile,
+  rasterizeSvg,
+  splitJSeshHeaderFallback,
+} from './text-file-utils.js'
 
 const recentFilesStorageKey = 'jsesh_recent_files'
 const workingDirectoryStorageKey = 'jsesh_working_directory'
 const exportPreferencesStorageKey = 'jsesh_export_preferences'
 const defaultDocSettingsStorageKey = 'jsesh_default_document_settings'
 const maxRecentFiles = 10
-
-const preferenceTabs = [
-  { id: 'export', label: 'Export' },
-  { id: 'clipboard', label: 'Clipboard' },
-  { id: 'fonts', label: 'Fonts' },
-  { id: 'other', label: 'Other' },
-]
 
 const isTauri = () => !!window.__TAURI_INTERNALS__
 const inTauri = ref(isTauri())
@@ -1419,7 +485,6 @@ const fontPreferencesPayload = computed(() => {
     yodChoice: fonts.yodChoice || 'UA7BD',
   }
 })
-const preferencesDraft = ref(defaultApplicationPreferences())
 const appVersion = ref('0.1.0')
 
 const showAbout = ref(false)
@@ -1458,28 +523,12 @@ const setCopySize = (size) => {
   try { localStorage.setItem(copySizeStorageKey, size) } catch {}
 }
 
-const hoveredPaletteSign = ref(null)
-const shadingChoices = SHADING_GRID_CHOICES
-const rotationAngles = ROTATION_ANGLES
-
 const rotationModal = ref({ visible: false, angle: 90 })
 const shadingModal = ref({ visible: false })
 const editGroupModal = ref({
   visible: false,
   mdc: '',
-  previewSvg: '',
   error: '',
-  signs: [],
-  selectedIndex: -1,
-})
-const visualGroupSvgRef = ref(null)
-const visualGlyphShapes = ref({})
-let visualDragState = null
-let skipNextVisualParse = false
-const selectedVisualSign = computed(() => {
-  const idx = editGroupModal.value.selectedIndex
-  const list = editGroupModal.value.signs
-  return idx >= 0 && idx < list.length ? list[idx] : null
 })
 const zoneModal = ref({
   visible: false,
@@ -1497,10 +546,7 @@ const zoneModal = ref({
 })
 const annotationModal = ref({ visible: false, kind: 'haplography', size: 100, fill: false })
 const shortTextModal = ref({ visible: false, script: 'l', text: '' })
-const philologyModal = ref({
-  visible: false,
-  arrows: ['PF1', 'PF2', 'PF3', 'PF4', 'PF5'].map(code => ({ code, svg: '' })),
-})
+const philologyModal = ref({ visible: false })
 const philologyMarkerPairs = [
   { key: 'erased', label: 'Erased Signs', start: '[[', end: ']]' },
   { key: 'editor', label: 'Editor Addition', start: '[&', end: '&]' },
@@ -1511,12 +557,6 @@ const philologyMarkerPairs = [
   { key: 'dubious', label: 'Dubious', start: '[?', end: '?]' },
 ]
 
-const rotationInputRef = ref(null)
-const editGroupInputRef = ref(null)
-const zoneInputRef = ref(null)
-const annotationInputRef = ref(null)
-const shortTextInputRef = ref(null)
-
 const showFindBar = ref(false)
 const findQuery = ref('')
 const findMode = ref('auto')
@@ -1524,9 +564,6 @@ const findBarInput = ref(null)
 const lastFoundIndex = ref(-1)
 
 const contextMenu = ref({ visible: false, x: 0, y: 0 })
-
-const preferencesTab = ref('export')
-const preferencesError = ref('')
 
 const exportPreferences = ref(loadExportPreferences(props.startupPreferences))
 const isExporting = ref(false)
@@ -1544,9 +581,8 @@ const folderSearchHits = ref([])
 const isSearchingFolder = ref(false)
 
 const glossaryEntries = ref([])
-const glossaryDraftKey = ref('')
-const glossaryDraftMdc = ref('')
-const glossaryError = ref('')
+const glossaryInitialMdc = ref('')
+const glossaryInitialError = ref('')
 
 const wysiwygEditor = ref(null)
 const wysiwygState = ref({
@@ -1592,13 +628,8 @@ const isRendering = ref(false)
 const zoom = ref(1.0)
 const glyFileInput = ref(null)
 const importDocInput = ref(null)
-const paletteSearchInput = ref(null)
+const signPalettePaneRef = ref(null)
 
-const searchPattern = ref('')
-const searchCount = ref(0)
-const searchResults = ref([])
-const paletteGlyphSvgs = ref({})
-const selectedFamily = ref('A')
 const allSignCodes = ref([])
 const allSigns = ref([])
 const families = ref([
@@ -1612,7 +643,6 @@ const families = ref([
 
 let suppressNextDirty = false
 let allowWindowClose = false
-let editGroupPreviewTimer = null
 let unlistenWindowClose = null
 let unlistenMenuCommand = null
 let unlistenOpenRecent = null
@@ -1653,20 +683,7 @@ const splitJSeshHeader = async (rawText) => {
   if (isTauri()) {
     return await invoke('strip_jsesh_header_command', { text: source })
   }
-  const normalized = source.startsWith('\uFEFF') ? source.slice(1) : source
-  let idx = 0
-  while (idx < normalized.length) {
-    const nl = normalized.indexOf('\n', idx)
-    const lineEnd = nl === -1 ? normalized.length : nl + 1
-    const line = normalized.slice(idx, lineEnd)
-    if (!line.startsWith('++')) break
-    idx = lineEnd
-  }
-  return {
-    header: normalized.slice(0, idx),
-    body: normalized.slice(idx),
-    properties: [],
-  }
+  return splitJSeshHeaderFallback(source)
 }
 
 const onWysiwygChange = (event) => {
@@ -1802,10 +819,10 @@ const loadGlossary = async () => {
     const entries = await invoke('get_glossary_entries')
     if (!Array.isArray(entries)) throw new Error('Glossary response must be an array')
     glossaryEntries.value = entries
-    glossaryError.value = ''
+    glossaryInitialError.value = ''
   } catch (error) {
     console.error('Unable to load glossary:', error)
-    glossaryError.value = 'The glossary could not be loaded: ' + (error.message || error)
+    glossaryInitialError.value = 'The glossary could not be loaded: ' + (error.message || error)
   }
 }
 
@@ -1816,9 +833,8 @@ const selectedMdc = async () => {
 }
 
 const openGlossaryEditor = () => {
-  glossaryDraftKey.value = ''
-  glossaryDraftMdc.value = ''
-  glossaryError.value = ''
+  glossaryInitialMdc.value = ''
+  glossaryInitialError.value = ''
   showGlossaryEditor.value = true
   loadGlossary()
 }
@@ -1827,44 +843,14 @@ const prepareToAddGlossaryEntry = async () => {
   try {
     const mdc = await selectedMdc()
     if (!mdc) return
-    glossaryDraftKey.value = ''
-    glossaryDraftMdc.value = mdc
-    glossaryError.value = ''
+    glossaryInitialMdc.value = mdc
+    glossaryInitialError.value = ''
     showGlossaryEditor.value = true
   } catch (error) {
     console.error('Unable to convert selected text to MdC:', error)
-    glossaryError.value = 'The selected text could not be converted to MdC.'
+    glossaryInitialMdc.value = ''
+    glossaryInitialError.value = 'The selected text could not be converted to MdC.'
     showGlossaryEditor.value = true
-  }
-}
-
-const addGlossaryEntry = async () => {
-  const key = glossaryDraftKey.value.replace(/[^a-zA-Z0-9]/g, '')
-  const mdc = glossaryDraftMdc.value
-  if (!key || !mdc.trim()) {
-    glossaryError.value = 'Enter a key containing letters or digits and an MdC text.'
-    return
-  }
-  try {
-    glossaryEntries.value = await invoke('add_glossary_entry', { key, mdc })
-    glossaryDraftKey.value = ''
-    glossaryDraftMdc.value = ''
-    glossaryError.value = ''
-  } catch (error) {
-    console.error('Unable to add glossary entry:', error)
-    glossaryError.value = 'The glossary entry could not be added: ' + (error.message || error)
-  }
-}
-
-const removeGlossaryEntry = async entry => {
-  try {
-    glossaryEntries.value = await invoke('remove_glossary_entry', {
-      key: entry.key,
-      mdc: entry.mdc,
-    })
-  } catch (error) {
-    console.error('Unable to remove glossary entry:', error)
-    glossaryError.value = 'The glossary entry could not be removed: ' + (error.message || error)
   }
 }
 
@@ -1873,40 +859,20 @@ const removeGlossaryEntry = async entry => {
 // ============================================================
 
 const openPreferences = () => {
-  preferencesDraft.value = JSON.parse(JSON.stringify(appPreferences.value))
-  preferencesTab.value = 'export'
-  preferencesError.value = ''
   showPreferences.value = true
 }
 
-const savePreferences = () => {
-  const numericValues = [
-    preferencesDraft.value.export.quadratHeightSmall,
-    preferencesDraft.value.export.quadratHeightLarge,
-    preferencesDraft.value.export.quadratHeightFile,
-    preferencesDraft.value.export.quadratHeightWysiwyg,
-    preferencesDraft.value.fonts.baseFontSize,
-    preferencesDraft.value.fonts.transliterationFontSize,
-  ]
-  if (numericValues.some(value => !Number.isFinite(value) || value <= 0)) {
-    preferencesError.value = 'Font sizes and export heights must be positive numbers.'
-    return
-  }
-  if (![0, ...uiScaleOptions].includes(preferencesDraft.value.other.uiScale)) {
-    preferencesError.value = 'Choose a supported interface scale.'
-    return
-  }
+const savePreferences = (updated) => {
   try {
-    const serialized = JSON.stringify(preferencesDraft.value)
+    const serialized = JSON.stringify(updated)
     localStorage.setItem(preferencesStorageKey, serialized)
     appPreferences.value = JSON.parse(serialized)
   } catch (error) {
     console.error('Unable to save application preferences:', error)
-    preferencesError.value = 'Preferences could not be saved in this app storage.'
+    parseResult.value = 'Preferences could not be saved in this app storage.'
     return
   }
   applyLiveUiPreferences(appPreferences.value)
-  preferencesError.value = ''
   showPreferences.value = false
   editorArrowDirection.value = appPreferences.value.other.arrowKeyDirection
   applyEditorArrowPolicy()
@@ -1936,36 +902,6 @@ const toggleEditorArrowDirection = () => {
   appPreferences.value.other.arrowKeyDirection = editorArrowDirection.value
   persistArrowPreferences()
   applyEditorArrowPolicy()
-}
-
-const browseGlyphFolder = async () => {
-  if (!isTauri()) {
-    preferencesError.value = 'Choose a glyph folder from the desktop app.'
-    return
-  }
-  try {
-    const { open } = await import('@tauri-apps/plugin-dialog')
-    const selected = await open({ directory: true, multiple: false })
-    if (typeof selected === 'string') preferencesDraft.value.fonts.glyphFolder = selected
-  } catch (error) {
-    console.error('Unable to choose glyph folder:', error)
-    preferencesError.value = 'The glyph folder could not be selected.'
-  }
-}
-
-const browseQuickPdfFolder = async () => {
-  if (!isTauri()) {
-    preferencesError.value = 'Choose a Quick PDF folder from the desktop app.'
-    return
-  }
-  try {
-    const { open } = await import('@tauri-apps/plugin-dialog')
-    const selected = await open({ directory: true, multiple: false })
-    if (typeof selected === 'string') preferencesDraft.value.export.quickPdfFolder = selected
-  } catch (error) {
-    console.error('Unable to choose Quick PDF folder:', error)
-    preferencesError.value = 'The Quick PDF folder could not be selected.'
-  }
 }
 
 // ============================================================
@@ -2057,13 +993,8 @@ const anyInlineModalOpen = () => (
 const closeModal = (name) => {
   if (name === 'rotation') rotationModal.value.visible = false
   else if (name === 'shading') shadingModal.value.visible = false
-  else if (name === 'editGroup') {
-    editGroupModal.value.visible = false
-    if (editGroupPreviewTimer) {
-      clearTimeout(editGroupPreviewTimer)
-      editGroupPreviewTimer = null
-    }
-  } else if (name === 'zone') zoneModal.value.visible = false
+  else if (name === 'editGroup') editGroupModal.value.visible = false
+  else if (name === 'zone') zoneModal.value.visible = false
   else if (name === 'annotation') annotationModal.value.visible = false
   else if (name === 'shortText') shortTextModal.value.visible = false
   else if (name === 'philology') philologyModal.value.visible = false
@@ -2078,19 +1009,11 @@ const closeAllInlineModals = () => {
   annotationModal.value.visible = false
   shortTextModal.value.visible = false
   philologyModal.value.visible = false
-  if (editGroupPreviewTimer) {
-    clearTimeout(editGroupPreviewTimer)
-    editGroupPreviewTimer = null
-  }
   nextTick(() => wysiwygEditor.value?.focus())
 }
 
 const openRotationModal = () => {
   rotationModal.value = { visible: true, angle: 90 }
-  nextTick(() => {
-    rotationInputRef.value?.focus()
-    rotationInputRef.value?.select?.()
-  })
 }
 
 const submitRotationModal = async (angle) => {
@@ -2114,227 +1037,6 @@ const embeddedHeaderOnly = () => (documentHeader.value || '')
   .map(l => `${l}\n`)
   .join('')
 
-const refreshEditGroupPreview = async (mdcText) => {
-  const clean = (mdcText || '').trim()
-  if (!clean) {
-    editGroupModal.value.previewSvg = ''
-    editGroupModal.value.error = ''
-    return
-  }
-  try {
-    editGroupModal.value.previewSvg = await renderMdcToSvg(embeddedHeaderOnly() + clean, 36)
-    editGroupModal.value.error = ''
-  } catch (error) {
-    editGroupModal.value.previewSvg = ''
-    editGroupModal.value.error = String(error?.message || error)
-  }
-}
-
-const fetchVisualGlyphShape = async (code) => {
-  const clean = (code || '').trim()
-  if (!clean || !isTauri()) return
-  try {
-    const svgText = await renderMdcToSvg(embeddedHeaderOnly() + clean, 18)
-    const doc = new DOMParser().parseFromString(svgText, 'image/svg+xml')
-    const svgEl = doc.querySelector('svg')
-    if (!svgEl) return
-    const vb = (svgEl.getAttribute('viewBox') || '0 0 20 20').trim().split(/[\s,]+/).map(Number)
-    const w = Math.max(1, (vb[2] || 20) - 2)
-    const h = Math.max(1, (vb[3] || 20) - 2)
-    const paths = Array.from(svgEl.querySelectorAll('path')).map(p => ({
-      d: p.getAttribute('d') || '',
-      fillRule: p.getAttribute('fill-rule') || 'nonzero',
-    })).filter(p => p.d)
-    visualGlyphShapes.value = {
-      ...visualGlyphShapes.value,
-      [clean]: { w, h, paths },
-    }
-  } catch {}
-}
-
-const ensureVisualGlyphShapes = async (signs) => {
-  const codes = [...new Set((signs || []).map(s => (s.code || '').trim()).filter(Boolean))]
-  await Promise.all(codes.filter(c => !visualGlyphShapes.value[c]).map(fetchVisualGlyphShape))
-}
-
-const visualSignBoxSize = (sign) => {
-  const shape = visualGlyphShapes.value[(sign?.code || '').trim()]
-  const baseW = shape?.w || 12
-  const baseH = shape?.h || 18
-  const scale = ((Number(sign?.scale_percent) || 100) / 100) * (1000 / 18)
-  return {
-    w: Math.max(60, baseW * scale),
-    h: Math.max(60, baseH * scale),
-  }
-}
-
-const visualSignTransform = (sign) => {
-  const clean = (sign?.code || '').trim()
-  const shape = visualGlyphShapes.value[clean]
-  const baseW = shape?.w || 12
-  const baseH = shape?.h || 18
-  const factor = ((Number(sign?.scale_percent) || 100) / 100) * (1000 / 18)
-  const wCanvas = baseW * factor
-  const hCanvas = baseH * factor
-  const cx = wCanvas / 2
-  const cy = hCanvas / 2
-  const angle = (((Number(sign?.angle) || 0) % 360) + 360) % 360
-  const ops = [`translate(${Number(sign?.x) || 0} ${Number(sign?.y) || 0})`]
-  if (angle !== 0) ops.push(`rotate(${angle} ${cx} ${cy})`)
-  if (sign?.reversed) ops.push(`translate(${wCanvas} 0) scale(-1 1)`)
-  ops.push(`scale(${factor})`)
-  return ops.join(' ')
-}
-
-const loadVisualGroupFromMdc = async (mdcText) => {
-  const clean = (mdcText || '').trim()
-  if (!clean || !isTauri()) {
-    editGroupModal.value.signs = []
-    editGroupModal.value.selectedIndex = -1
-    return
-  }
-  try {
-    const parsed = await invoke('parse_group_for_visual_editor_command', { mdc: clean })
-    const signs = Array.isArray(parsed) ? parsed.map(s => ({ ...s })) : []
-    editGroupModal.value.signs = signs
-    editGroupModal.value.selectedIndex = signs.length > 0 ? 0 : -1
-    await ensureVisualGlyphShapes(signs)
-  } catch (error) {
-    editGroupModal.value.error = String(error?.message || error)
-  }
-}
-
-const syncMdcFromVisualSigns = async () => {
-  if (!isTauri()) return
-  const signs = editGroupModal.value.signs
-    .filter(s => (s.code || '').trim())
-    .map(s => ({
-      code: s.code.trim(),
-      x: Math.round(Number(s.x) || 0),
-      y: Math.round(Number(s.y) || 0),
-      scale_percent: Math.max(10, Math.min(500, Math.round(Number(s.scale_percent) || 100))),
-      angle: (((Math.round(Number(s.angle) || 0)) % 360) + 360) % 360,
-      reversed: !!s.reversed,
-    }))
-  if (signs.length === 0) return
-  try {
-    const serialized = await invoke('serialize_group_from_visual_editor_command', { signs })
-    skipNextVisualParse = true
-    editGroupModal.value.mdc = serialized
-    refreshEditGroupPreview(serialized)
-  } catch (error) {
-    editGroupModal.value.error = String(error?.message || error)
-  }
-}
-
-const clientPointToQuadratCoords = (event) => {
-  const svg = visualGroupSvgRef.value
-  if (!svg) return { x: 0, y: 0 }
-  const ctm = svg.getScreenCTM?.()
-  if (ctm) {
-    const pt = svg.createSVGPoint()
-    pt.x = event.clientX
-    pt.y = event.clientY
-    const local = pt.matrixTransform(ctm.inverse())
-    return { x: local.x, y: local.y }
-  }
-  const rect = svg.getBoundingClientRect()
-  const scale = rect.width > 0 ? 1240 / rect.width : 1
-  return {
-    x: (event.clientX - rect.left) * scale - 120,
-    y: (event.clientY - rect.top) * scale - 120,
-  }
-}
-
-const startVisualSignDrag = (event, idx) => {
-  editGroupModal.value.selectedIndex = idx
-  const sign = editGroupModal.value.signs[idx]
-  if (!sign) return
-  const pt = clientPointToQuadratCoords(event)
-  visualDragState = {
-    idx,
-    startPtX: pt.x,
-    startPtY: pt.y,
-    origX: Number(sign.x) || 0,
-    origY: Number(sign.y) || 0,
-  }
-  event.currentTarget?.setPointerCapture?.(event.pointerId)
-}
-
-const onVisualCanvasPointerMove = (event) => {
-  if (!visualDragState) return
-  const sign = editGroupModal.value.signs[visualDragState.idx]
-  if (!sign) return
-  const pt = clientPointToQuadratCoords(event)
-  sign.x = Math.round(visualDragState.origX + (pt.x - visualDragState.startPtX))
-  sign.y = Math.round(visualDragState.origY + (pt.y - visualDragState.startPtY))
-  syncMdcFromVisualSigns()
-}
-
-const stopVisualSignDrag = () => {
-  if (!visualDragState) return
-  visualDragState = null
-  syncMdcFromVisualSigns()
-}
-
-const onVisualSignEdited = async (codeChanged) => {
-  const sign = selectedVisualSign.value
-  if (codeChanged && sign?.code?.trim()) {
-    await fetchVisualGlyphShape(sign.code.trim())
-  }
-  await syncMdcFromVisualSigns()
-}
-
-const addSignToVisualGroup = async () => {
-  const newSign = {
-    code: 'A1',
-    x: 350,
-    y: 250,
-    scale_percent: 100,
-    angle: 0,
-    reversed: false,
-  }
-  editGroupModal.value.signs.push(newSign)
-  editGroupModal.value.selectedIndex = editGroupModal.value.signs.length - 1
-  await fetchVisualGlyphShape(newSign.code)
-  await syncMdcFromVisualSigns()
-}
-
-const moveVisualSign = async (delta) => {
-  const idx = editGroupModal.value.selectedIndex
-  const list = editGroupModal.value.signs
-  const target = idx + delta
-  if (idx < 0 || target < 0 || target >= list.length) return
-  const [item] = list.splice(idx, 1)
-  list.splice(target, 0, item)
-  editGroupModal.value.selectedIndex = target
-  await syncMdcFromVisualSigns()
-}
-
-const removeSelectedVisualSign = async () => {
-  const idx = editGroupModal.value.selectedIndex
-  const list = editGroupModal.value.signs
-  if (idx < 0 || idx >= list.length) return
-  list.splice(idx, 1)
-  editGroupModal.value.selectedIndex = list.length > 0 ? Math.min(idx, list.length - 1) : -1
-  await syncMdcFromVisualSigns()
-}
-
-watch(
-  () => editGroupModal.value.mdc,
-  (val) => {
-    if (!editGroupModal.value.visible) return
-    if (skipNextVisualParse) {
-      skipNextVisualParse = false
-      return
-    }
-    if (editGroupPreviewTimer) clearTimeout(editGroupPreviewTimer)
-    editGroupPreviewTimer = setTimeout(() => {
-      refreshEditGroupPreview(val)
-    }, 150)
-  },
-)
-
 const editTargetGroupMdc = async () => {
   const editor = wysiwygEditor.value
   if (!editor) return
@@ -2346,25 +1048,12 @@ const editTargetGroupMdc = async () => {
   editGroupModal.value = {
     visible: true,
     mdc: current,
-    previewSvg: '',
     error: '',
-    signs: [],
-    selectedIndex: -1,
   }
-  refreshEditGroupPreview(current)
-  loadVisualGroupFromMdc(current)
-  nextTick(() => {
-    editGroupInputRef.value?.focus()
-    editGroupInputRef.value?.select?.()
-  })
 }
 
-const submitEditGroupModal = async () => {
-  const edited = (editGroupModal.value.mdc || '').trim()
-  if (!edited) {
-    editGroupModal.value.error = 'Enter MdC text for the group.'
-    return
-  }
+const submitEditGroupModal = async (edited) => {
+  editGroupModal.value.error = ''
   const applied = await runEditorMutation('editTargetGroupMdc', edited)
   if (!applied) {
     editGroupModal.value.error = parseResult.value || 'Unable to update group MdC.'
@@ -2393,10 +1082,6 @@ const openZoneModal = async () => {
     frame: false,
     fill: false,
   }
-  nextTick(() => {
-    zoneInputRef.value?.focus()
-    zoneInputRef.value?.select?.()
-  })
 }
 
 const openEditZoneModal = async () => {
@@ -2423,80 +1108,68 @@ const openEditZoneModal = async () => {
   }
 }
 
-const submitZoneModal = async () => {
-  if (zoneModal.value.mode === 'edit') {
-    const scaleNum = Number(zoneModal.value.scale)
+const submitZoneModal = async (data) => {
+  if (data.mode === 'edit') {
+    const scaleNum = Number(data.scale)
     const scale = Number.isFinite(scaleNum) && scaleNum > 0 ? Math.round(scaleNum) : 100
     const applied = await runEditorMutation('editCurrentZone', {
-      layout: zoneModal.value.layout || 'lines',
-      dir: zoneModal.value.dir || 'lr',
+      layout: data.layout || 'lines',
+      dir: data.dir || 'lr',
       scale,
-      width: zoneModal.value.width,
-      height: zoneModal.value.height,
-      tabGap: zoneModal.value.tabGap,
-      separator: zoneModal.value.separator,
-      frame: !!zoneModal.value.frame,
-      fill: !!zoneModal.value.fill,
+      width: data.width,
+      height: data.height,
+      tabGap: data.tabGap,
+      separator: data.separator,
+      frame: !!data.frame,
+      fill: !!data.fill,
     })
     if (applied) closeModal('zone')
     return
   }
-  const content = (zoneModal.value.content || '').trim()
+  const content = (data.content || '').trim()
   if (!content) return
   const opts = [
-    `layout=${zoneModal.value.layout || 'lines'}`,
-    `dir=${zoneModal.value.dir || 'lr'}`,
+    `layout=${data.layout || 'lines'}`,
+    `dir=${data.dir || 'lr'}`,
   ]
-  const scale = Number(zoneModal.value.scale)
+  const scale = Number(data.scale)
   if (Number.isFinite(scale) && scale > 0 && scale !== 100) {
     opts.push(`scale=${Math.round(scale)}`)
   }
-  if (zoneModal.value.frame) opts.push('frame')
-  if (zoneModal.value.fill) opts.push('fill=yes')
+  if (data.frame) opts.push('frame')
+  if (data.fill) opts.push('fill=yes')
   await insertMdcIntoEditor(`%zone[${opts.join(',')}](${content})`, 'Inserted zone')
   closeModal('zone')
 }
 
 const openAnnotationModal = (kind) => {
   annotationModal.value = { visible: true, kind, size: 100, fill: false }
-  nextTick(() => {
-    annotationInputRef.value?.focus()
-    annotationInputRef.value?.select?.()
-  })
 }
 
-const submitAnnotationModal = async () => {
-  const sizeArg = annotationModal.value.fill
+const submitAnnotationModal = async (data) => {
+  const sizeArg = data.fill
     ? 'fill'
-    : String(Math.max(10, Math.round(Number(annotationModal.value.size) || 100)))
-  const kind = annotationModal.value.kind === 'lacuna' ? 'lacuna' : 'haplography'
+    : String(Math.max(10, Math.round(Number(data.size) || 100)))
+  const kind = data.kind === 'lacuna' ? 'lacuna' : 'haplography'
   await insertMdcIntoEditor(`%${kind}[size=${sizeArg}]`, `Inserted ${kind}`)
   closeModal('annotation')
 }
 
 const openShortTextModal = () => {
   shortTextModal.value = { visible: true, script: 'l', text: '' }
-  nextTick(() => shortTextInputRef.value?.focus())
 }
 
-const submitShortTextModal = async () => {
-  const text = shortTextModal.value.text || ''
+const submitShortTextModal = async (data) => {
+  const text = data.text || ''
   if (!text.length) return
-  const script = ['l', 'i', 'b', 't'].includes(shortTextModal.value.script) ? shortTextModal.value.script : 'l'
+  const script = ['l', 'i', 'b', 't'].includes(data.script) ? data.script : 'l'
   const escaped = text.replaceAll('\\', '\\\\').replaceAll('+', '\\+')
   await insertMdcIntoEditor(`+${script}${escaped}+s`, 'Inserted short text')
   closeModal('shortText')
 }
 
-const openPhilologyModal = async () => {
+const openPhilologyModal = () => {
   philologyModal.value.visible = true
-  if (!isTauri()) return
-  for (const arrow of philologyModal.value.arrows) {
-    if (arrow.svg) continue
-    try {
-      arrow.svg = await renderMdcToSvg(arrow.code, 28)
-    } catch {}
-  }
 }
 
 const insertPhilologyMarker = async (marker) => {
@@ -2820,35 +1493,6 @@ const openGlyFile = async () => {
   if (glyFileInput.value) glyFileInput.value.click()
 }
 
-function decodeMacRoman(bytes) {
-  const hi = [
-    0x00C4,0x00C5,0x00C7,0x00C9,0x00D1,0x00D6,0x00DC,0x00E1,0x00E0,0x00E2,0x00E4,0x00E3,0x00E5,0x00E7,0x00E9,0x00E8,
-    0x00EA,0x00EB,0x00ED,0x00EC,0x00EE,0x00EF,0x00F1,0x00F3,0x00F2,0x00F4,0x00F6,0x00F5,0x00FA,0x00F9,0x00FB,0x00FC,
-    0x2020,0x00B0,0x00A2,0x00A3,0x00A7,0x2022,0x00B6,0x00DF,0x00AE,0x00A9,0x2122,0x00B4,0x00A8,0x2260,0x00C6,0x00D8,
-    0x221E,0x00B1,0x2264,0x2265,0x00A5,0x00B5,0x2202,0x2211,0x220F,0x03C0,0x222B,0x00AA,0x00BA,0x03A9,0x00E6,0x00F8,
-    0x00BF,0x00A1,0x00AC,0x221A,0x0192,0x2248,0x2206,0x00AB,0x00BB,0x2026,0x00A0,0x00C0,0x00C3,0x00D5,0x0152,0x0153,
-    0x2013,0x2014,0x201C,0x201D,0x2018,0x2019,0x00F7,0x25CA,0x00FF,0x0178,0x2044,0x20AC,0x2039,0x203A,0xFB01,0xFB02,
-    0x2021,0x00B7,0x201A,0x201E,0x2030,0x00C2,0x00CA,0x00C1,0x00CB,0x00C8,0x00CD,0x00CE,0x00CF,0x00CC,0x00D3,0x00D4,
-    0xF8FF,0x00D2,0x00DA,0x00DB,0x00D9,0x0131,0x02C6,0x02DC,0x00AF,0x02D8,0x02D9,0x02DA,0x00B8,0x02DD,0x02DB,0x02C7,
-  ]
-  let out = ''
-  for (let i = 0; i < bytes.length; i++) {
-    const b = bytes[i]
-    out += b < 0x80 ? String.fromCharCode(b) : String.fromCharCode(hi[b - 0x80])
-  }
-  return out
-}
-
-function decodeTextFile(buffer) {
-  try {
-    return new TextDecoder('utf-8', { fatal: true }).decode(buffer)
-  } catch {}
-  try {
-    return decodeMacRoman(new Uint8Array(buffer))
-  } catch {}
-  return new TextDecoder('utf-8').decode(buffer)
-}
-
 const importPdfRtfFile = async () => {
   if (isTauri()) {
     try {
@@ -3022,44 +1666,6 @@ const openExportDialog = () => {
   exportDialogError.value = ''
   showExportDialog.value = true
 }
-
-const rasterizeSvg = (svg, format, transparent) => new Promise((resolve, reject) => {
-  const svgUrl = URL.createObjectURL(new Blob([svg], { type: 'image/svg+xml;charset=utf-8' }))
-  const image = new Image()
-  let settled = false
-  const finish = (error, blob) => {
-    if (settled) return
-    settled = true
-    URL.revokeObjectURL(svgUrl)
-    if (error) reject(error)
-    else resolve(blob)
-  }
-  image.onerror = () => finish(new Error('The rendered SVG could not be loaded for bitmap export.'))
-  image.onload = () => {
-    try {
-      const width = image.naturalWidth
-      const height = image.naturalHeight
-      if (!width || !height) throw new Error('The rendered SVG has no bitmap dimensions.')
-      const canvas = document.createElement('canvas')
-      canvas.width = width
-      canvas.height = height
-      const context = canvas.getContext('2d')
-      if (!context) throw new Error('A 2D canvas context is unavailable.')
-      if (format === 'jpg' || !transparent) {
-        context.fillStyle = '#ffffff'
-        context.fillRect(0, 0, width, height)
-      }
-      context.drawImage(image, 0, 0, width, height)
-      canvas.toBlob(blob => {
-        if (!blob) finish(new Error('The browser could not encode the bitmap.'))
-        else finish(null, blob)
-      }, format === 'jpg' ? 'image/jpeg' : 'image/png')
-    } catch (error) {
-      finish(error)
-    }
-  }
-  image.src = svgUrl
-})
 
 const saveExportPreferencesLocal = (opts) => {
   exportPreferences.value = { ...opts }
@@ -3643,28 +2249,13 @@ const copyJSON = async () => {
 }
 
 // ============================================================
-// Sign Palette
+// Sign Palette Catalog
 // ============================================================
 
 const normalizeSignEntry = (sign) => ({
   ...sign,
   code: typeof sign?.code === 'string' ? sign.code : (sign?.code?.code || ''),
 })
-
-const signFamilyOf = (sign) => {
-  if (sign?.family) return String(sign.family).toUpperCase()
-  const match = String(sign?.code || '').match(/^(?:US[0-9]+)?(Aa|Ff|NL|NU|[A-Z])[0-9]/i)
-  return match ? match[1].toUpperCase() : ''
-}
-
-const signTooltip = (sign) => {
-  const parts = [sign.code]
-  if (sign.unicode) parts.push(sign.unicode)
-  const label = sign.name_en || sign.name_fr
-  if (label && label !== sign.code) parts.push(`- ${label}`)
-  if (Array.isArray(sign.values) && sign.values.length) parts.push(`[${sign.values.join(', ')}]`)
-  return parts.join(' ')
-}
 
 const loadSignPalette = async () => {
   try {
@@ -3679,7 +2270,6 @@ const loadSignPalette = async () => {
     const signs = rawSigns.map(normalizeSignEntry).filter(s => s.code)
     allSigns.value = signs
     allSignCodes.value = signs.map(s => s.code).sort((a, b) => a.localeCompare(b, undefined, { numeric: true, sensitivity: 'base' }))
-    selectCategory(selectedFamily.value)
     return
   } catch {}
   try {
@@ -3690,99 +2280,10 @@ const loadSignPalette = async () => {
     const codes = Object.keys(data.glyphs || {}).sort((a, b) => a.localeCompare(b, undefined, { numeric: true, sensitivity: 'base' }))
     allSignCodes.value = codes
     allSigns.value = codes.map(code => ({ code }))
-    selectCategory(selectedFamily.value)
   } catch {
     allSignCodes.value = ['A1', 'A2', 'D4', 'D21', 'F35', 'G17', 'N35', 'R8', 'X1', 'Z1']
     allSigns.value = allSignCodes.value.map(code => ({ code }))
-    selectCategory('A')
   }
-}
-
-const signsForFamily = (family) => {
-  const f = (family || '').toUpperCase()
-  const source = allSigns.value.length ? allSigns.value : allSignCodes.value.map(code => ({ code }))
-  if (!f) return source
-  return source.filter(s => signFamilyOf(s) === f)
-}
-
-const ensurePaletteGlyphSvgs = async (items) => {
-  if (!isTauri() || !Array.isArray(items) || items.length === 0) return
-  const missing = []
-  const seen = new Set()
-  for (const item of items) {
-    const code = (item?.code || '').trim()
-    if (!code || seen.has(code)) continue
-    if (Object.prototype.hasOwnProperty.call(paletteGlyphSvgs.value, code)) continue
-    seen.add(code)
-    missing.push(code)
-  }
-  if (missing.length === 0) return
-  try {
-    const rendered = await invoke('render_sign_glyphs_batch', {
-      codes: missing,
-      userDir: appPreferences.value.fonts.glyphFolder || null,
-    })
-    const updates = {}
-    for (const code of missing) {
-      updates[code] = rendered?.[code] || ''
-    }
-    paletteGlyphSvgs.value = { ...paletteGlyphSvgs.value, ...updates }
-  } catch (error) {
-    console.error('Unable to render palette glyph previews:', error)
-  }
-}
-
-watch(showPalette, (open) => {
-  if (open) ensurePaletteGlyphSvgs(searchResults.value)
-})
-
-watch(
-  () => appPreferences.value.fonts.glyphFolder,
-  () => {
-    paletteGlyphSvgs.value = {}
-    if (searchResults.value.length) ensurePaletteGlyphSvgs(searchResults.value)
-  },
-)
-
-const selectCategory = (cat) => {
-  selectedFamily.value = cat
-  searchPattern.value = ''
-  const list = signsForFamily(cat)
-  searchResults.value = list.slice(0, 120)
-  searchCount.value = list.length
-  ensurePaletteGlyphSvgs(searchResults.value)
-}
-
-const startSignDrag = (event, code) => {
-  if (!event.dataTransfer) return
-  event.dataTransfer.setData('application/x-jsesh-sign-code', code)
-  event.dataTransfer.setData('text/plain', code)
-  event.dataTransfer.effectAllowed = 'copy'
-}
-
-const searchSigns = async () => {
-  const rawPattern = (searchPattern.value || '').trim()
-  const ptn = rawPattern.toLowerCase()
-  if (!ptn) { selectCategory(selectedFamily.value); return }
-  try {
-    const r = await invoke('search_signs', { pattern: rawPattern })
-    const results = JSON.parse(r).map(normalizeSignEntry)
-    searchCount.value = results.length
-    searchResults.value = results.slice(0, 120)
-    ensurePaletteGlyphSvgs(searchResults.value)
-    return
-  } catch {}
-  const source = allSigns.value.length ? allSigns.value : allSignCodes.value.map(code => ({ code }))
-  const filtered = source.filter(s =>
-    (s.code || '').toLowerCase().includes(ptn) ||
-    (s.name_en || '').toLowerCase().includes(ptn) ||
-    (s.name_fr || '').toLowerCase().includes(ptn) ||
-    (Array.isArray(s.values) && s.values.some(v => v.toLowerCase().includes(ptn))) ||
-    (Array.isArray(s.tags) && s.tags.some(t => t.toLowerCase().includes(ptn))) ||
-    (s.description || '').toLowerCase().includes(ptn))
-  searchCount.value = filtered.length
-  searchResults.value = filtered.slice(0, 120)
-  ensurePaletteGlyphSvgs(searchResults.value)
 }
 
 // ============================================================
@@ -3901,8 +2402,7 @@ const executeCommand = async (id) => {
     case 'insert.choose_sign':
       showPalette.value = true
       nextTick(() => {
-        paletteSearchInput.value?.focus()
-        paletteSearchInput.value?.select()
+        signPalettePaneRef.value?.focusSearch()
       })
       break
     case 'insert.mode.hieroglyphs': await setEditorInputMode('HIEROGLYPHS'); break
