@@ -4,10 +4,7 @@
 
 ## Project Overview
 
-JSesh is a Java hieroglyphic editor for Egyptian texts, using the Manuel de Codage (MDC) encoding standard.
-
-- it can be used as a standalone application (in `jseshAppli`),
-- but it's also a library which can be embbeded in other applications.
+JSesh is an Egyptian hieroglyphic editor using the Manuel de Codage (MDC) encoding standard. The standalone desktop application is in `jsesh-rust/` (Rust + Tauri 2 + Vue 3), while the Java modules (`jsesh`, `jseshGlyphs`, `jseshLabels`, `mdwlexer`, `qenherkhopeshefUtils`, `jseshJsExport`) remain as the reference core library and fixture/glyph exporter.
 
 Developer reflections and a daily log are written in `00_Documents/journal/DevelopperJournal.md`; open todos live under `00_Documents/tracking/TODO/` (`01_easy`, `02_important`, `03_longterm`).
 
@@ -37,7 +34,7 @@ of `jsesh.parser.lexer.MdcLexer`/`MdcLexicon`.
 
 ## Module Structure
 
-Modules are listed in `settings.gradle.kts`. Entry points: `jsesh.jhotdraw.Main` (`jseshAppli`), `jsesh.utilitysoftwares.signinfoeditor.Main` (`signInfoAppli`). `mdwlexer` is the generic scanner framework `jsesh.parser.lexer` is built on. `jseshTests` holds demo programs, not unit tests. `jseshJsExport` exports fixtures for `jsesh-js/` (`./gradlew :jseshJsExport:exportAll`). `jseshUnicodeCatalogue` writes a PDF comparing JSesh signs with their Unicode equivalents, to check the MdC → Unicode table (`./gradlew :jseshUnicodeCatalogue:unicodeCatalogue`, option `-Pfont=`).
+Java modules are listed in `settings.gradle.kts` (`jsesh`, `jseshGlyphs`, `jseshLabels`, `mdwlexer`, `qenherkhopeshefUtils`, `jseshJsExport`). `mdwlexer` is the generic scanner framework `jsesh.parser.lexer` is built on. `jseshJsExport` exports fixtures for `jsesh-js/` and `jsesh-rust/` (`./gradlew :jseshJsExport:exportAll`). The ported standalone desktop application, search, sign-info editor, Unicode catalogue CLI, `.gly` corpus (`assets/jsesh-texts/`), and labels (`resources/jsesh/labels/`) live in `jsesh-rust/`.
 
 ## JavaScript port (`jsesh-js/`)
 

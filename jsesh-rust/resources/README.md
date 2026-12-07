@@ -10,6 +10,7 @@ longer reads the Java source tree at compile time (`include_str!`).
 | `jsesh/model/unicode/namemdc-status.csv` | `jsesh/src/main/resources/jsesh/model/unicode/namemdc-status.csv` |
 | `jsesh/model/unicode/rotation-variants.txt` | `jsesh/src/main/resources/jsesh/model/unicode/rotation-variants.txt` |
 | `jsesh/glyphs/resources/signs_description.xml` | `jsesh/src/main/resources/jsesh/glyphs/resources/signs_description.xml` |
+| `jsesh/labels/labels*.properties` | `jseshLabels/src/main/resources/jsesh/resources/labels*.properties` |
 
 To refresh them after a change in the Java sources:
 
@@ -18,4 +19,6 @@ cp jsesh/src/main/resources/jsesh/model/unicode/{mdc2unicode.txt,namemdc.csv,nam
    jsesh-rust/resources/jsesh/model/unicode/
 cp jsesh/src/main/resources/jsesh/glyphs/resources/signs_description.xml \
    jsesh-rust/resources/jsesh/glyphs/resources/
+cp jseshLabels/src/main/resources/jsesh/resources/labels*.properties \
+   jsesh-rust/resources/jsesh/labels/
 ```

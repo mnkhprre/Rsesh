@@ -30,23 +30,15 @@ Licenses for the various libraries used by JSesh can be found in resources/licen
 
 ## Building JSesh
 
-JSesh sources can be loaded in an IDE (Eclipse, Netbeans, IntelliJ, VSCode), or built from the command line using Gradle.
+The standalone desktop application lives in `jsesh-rust/` (Rust + Tauri 2 + Vue 3). The remaining Java reference libraries and fixture exporter can be built with Gradle:
 
 ### Using Gradle
 
-Building the sources
+Building and testing the Java reference modules
 : `./gradlew build`
 
-Running JSesh directly (from the root folder of the project)
-: `./gradlew jseshAppli:run`
-
-Running the sign info editor
-: `./gradlew signInfoAppli:run`
-
-Building the distribution for the current platform
-: `./gradlew jpackage`
-
-You will find the distribution in `jsesh-installer/build/jpackage`.
+Exporting data and test fixtures for `jsesh-js/` and `jsesh-rust/`
+: `./gradlew :jseshJsExport:exportAll`
 
 
 ## Source Content 
@@ -85,18 +77,15 @@ The [00_Documents](00_Documents) folder contains :
 : a structured list of things to do, with a priority system (easy, important, long term).
 
 
-#### Libraries
+#### Libraries and Ports
 
-* jhotdrawfw: the "application framework" part of JHOTDRAW 7, adapted from [JHotDraw 7 by Walter Randelshofer](https://www.randelshofer.ch/oop/jhotdraw/);
-* jsesh: the main jsesh library;
-* jsesh-installer: the system for building JSesh distribution;
-* jseshGlyphs: the main hieroglyphic font;
-* jseshLabels: the labels for menus, buttons, etc. in Jsesh all in one place to ease translation of the software;
-* jseshSearch: the search module;
-* jsesh-templates: the document templates proposed by *File > New from Template…*;
-* jseshTests: various small softwares used to check JSesh runs correctly. Only interesting if you develop JSesh;
-* qenherkhopeshefUtils: sundry utilities to help writing JSesh and Swing softwares. Some are outdated (the guiFramework has been replaced by jHotdraw);
-* signInfoAppli: the editor for sign information.
+* jsesh-rust: the Rust + Tauri 2 + Vue 3 desktop application, core engine, search, sign-info editor, and `.gly` corpus;
+* jsesh: the reference Java core jsesh library;
+* jseshGlyphs: the main hieroglyphic font SVG sources;
+* jseshJsExport: exports glyph data, sign metadata, and golden test fixtures;
+* jseshLabels: the labels for menus, buttons, etc. in JSesh (mirrored in `jsesh-rust/resources/jsesh/labels/`);
+* mdwlexer: generic lexical scanner framework used by `jsesh`;
+* qenherkhopeshefUtils: sundry utilities used by `jsesh`.
 
 
 ## Things removed from JSesh
