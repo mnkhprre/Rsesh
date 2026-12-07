@@ -38,6 +38,7 @@ pub mod signs;
 pub mod tab_line;
 pub mod undo;
 pub mod unicode;
+pub mod unicode_catalogue;
 pub mod writer;
 
 pub use api::*;
@@ -65,4 +66,5 @@ pub use signs::*;
 pub use tab_line::*;
 pub use undo::*;
 pub use unicode::*;
+pub use unicode_catalogue::*;
 pub use writer::*;

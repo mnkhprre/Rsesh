@@ -2390,7 +2390,7 @@ fn build_pdf_page_stream(
     (s.into_bytes(), gs_entries)
 }
 
-fn write_pdf_path<F>(out: &mut String, segments: &[PathSegment], map_xy: &F)
+pub(crate) fn write_pdf_path<F>(out: &mut String, segments: &[PathSegment], map_xy: &F)
 where
     F: Fn(f64, f64) -> (f64, f64),
 {
@@ -2570,7 +2570,7 @@ fn assemble_pdf(
     pdf
 }
 
-fn pdf_num(n: f64) -> String {
+pub(crate) fn pdf_num(n: f64) -> String {
     let r = (n * 1000.0).round() / 1000.0;
     if r == 0.0 {
         "0".to_string()
@@ -2600,7 +2600,7 @@ fn pdf_escape_text(text: &str) -> String {
     out
 }
 
-fn pdf_encode_info_string(text: &str) -> String {
+pub(crate) fn pdf_encode_info_string(text: &str) -> String {
     let is_printable_ascii = text.chars().all(|ch| {
         matches!(ch, '\n' | '\r' | '\t') || (ch.is_ascii() && (ch as u32) >= 0x20 && (ch as u32) <= 0x7E)
     });
