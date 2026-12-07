@@ -2,7 +2,10 @@ use jsesh_rust::document_preferences::DocumentPreferences;
 use jsesh_rust::layout_settings::{LayoutDirection, LayoutOrientation, SettingValue};
 use jsesh_rust::model::{TextDirection, TextOrientation};
 use jsesh_rust::render::path::{parse_path, path_bounds, rotation, transform_path, PathSegment};
-use jsesh_rust::render::style::{apply_document_preferences, JSeshStyle, ShadingMode};
+use jsesh_rust::render::style::{
+    apply_document_preferences, apply_font_preferences, FontPreferences, JSeshStyle,
+    PageDecoration, PageTextPosition, ShadingMode, YodChoice,
+};
 
 #[test]
 fn cubic_and_quadratic_bezier_bounds_compute_exact_extrema() {
@@ -70,4 +73,82 @@ fn apply_document_preferences_updates_geometry_painting_and_layout_options() {
     assert!(styled.options.retrograde);
     assert_eq!(styled.options.quadrat_direction(), TextDirection::LeftToRight);
     assert!((styled.geometry.max_cadrat_height - 30.0).abs() < 1e-6);
+}
+
+#[test]
+fn page_decoration_combines_title_and_number_and_alternates_even_pages() {
+    let same_pos = PageDecoration {
+        number_position: PageTextPosition::TopRight,
+        title_position: PageTextPosition::TopRight,
+        title: "Stela".to_string(),
+        alternate: true,
+    };
+    assert!(same_pos.is_defined());
+    assert_eq!(
+        same_pos.text_at(PageTextPosition::TopRight, 1).as_deref(),
+        Some("Stela \u{2014} 1")
+    );
+    assert_eq!(same_pos.text_at(PageTextPosition::TopLeft, 1), None);
+    assert_eq!(same_pos.text_at(PageTextPosition::TopRight, 2), None);
+    assert_eq!(
+        same_pos.text_at(PageTextPosition::TopLeft, 2).as_deref(),
+        Some("Stela \u{2014} 2")
+    );
+
+    let split_pos = PageDecoration {
+        number_position: PageTextPosition::BottomCenter,
+        title_position: PageTextPosition::TopLeft,
+        title: "Book".to_string(),
+        alternate: true,
+    };
+    assert_eq!(
+        split_pos.text_at(PageTextPosition::TopRight, 2).as_deref(),
+        Some("Book")
+    );
+    assert_eq!(
+        split_pos.text_at(PageTextPosition::BottomCenter, 2).as_deref(),
+        Some("2")
+    );
+}
+
+#[test]
+fn apply_font_preferences_updates_fonts_unicode_embedded_and_yod() {
+    let mut style = JSeshStyle::default();
+    let prefs = FontPreferences {
+        base_font: Some("Palatino".to_string()),
+        base_font_size: Some(24.0),
+        transliteration_font: Some("Georgia".to_string()),
+        transliteration_font_size: Some(15.0),
+        use_unicode: Some(false),
+        use_embedded_font: Some(false),
+        yod_choice: Some("PLAIN_J".to_string()),
+    };
+    apply_font_preferences(&prefs, &mut style);
+
+    assert!(style.fonts.plain_font.family.contains("Palatino"));
+    assert_eq!(style.fonts.plain_font.size, 24.0);
+    assert_eq!(style.fonts.super_script_font.size, 10.0);
+    assert!(!style.fonts.transliteration_font.family.contains("CharisSIL"));
+    assert!(style.fonts.transliteration_font.family.contains("Georgia"));
+    assert_eq!(style.fonts.transliteration_font.size, 15.0);
+    assert!(!style.fonts.translit_unicode);
+    assert_eq!(style.fonts.yod_choice, YodChoice::PlainJ);
+
+    let mut reembedded = style.clone();
+    apply_font_preferences(
+        &FontPreferences {
+            use_embedded_font: Some(true),
+            use_unicode: Some(true),
+            yod_choice: Some("U0486".to_string()),
+            ..Default::default()
+        },
+        &mut reembedded,
+    );
+    assert!(reembedded
+        .fonts
+        .transliteration_font
+        .family
+        .starts_with("CharisSIL, "));
+    assert!(reembedded.fonts.translit_unicode);
+    assert_eq!(reembedded.fonts.yod_choice, YodChoice::U0486);
 }

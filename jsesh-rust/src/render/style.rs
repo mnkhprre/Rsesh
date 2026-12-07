@@ -119,6 +119,14 @@ impl PageSpecification {
         self.page_height + PAGE_GAP
     }
 
+    pub fn page_count(&self, view_height: f64) -> usize {
+        if !self.is_paginated() {
+            1
+        } else {
+            ((view_height / self.page_stride()).ceil() as usize).max(1)
+        }
+    }
+
     pub fn usable_width(&self) -> f64 {
         self.page_width - self.margin_left - self.margin_right
     }
@@ -129,6 +137,111 @@ impl PageSpecification {
         } else {
             0.0
         }
+    }
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub enum PageTextPosition {
+    #[default]
+    None,
+    TopLeft,
+    TopCenter,
+    TopRight,
+    BottomLeft,
+    BottomCenter,
+    BottomRight,
+}
+
+impl PageTextPosition {
+    pub const ALL: [Self; 6] = [
+        Self::TopLeft,
+        Self::TopCenter,
+        Self::TopRight,
+        Self::BottomLeft,
+        Self::BottomCenter,
+        Self::BottomRight,
+    ];
+
+    pub fn parse(value: &str) -> Self {
+        match value.trim().to_ascii_uppercase().as_str() {
+            "TOP_LEFT" => Self::TopLeft,
+            "TOP_CENTER" => Self::TopCenter,
+            "TOP_RIGHT" => Self::TopRight,
+            "BOTTOM_LEFT" => Self::BottomLeft,
+            "BOTTOM_CENTER" => Self::BottomCenter,
+            "BOTTOM_RIGHT" => Self::BottomRight,
+            _ => Self::None,
+        }
+    }
+
+    pub fn mirrored(self) -> Self {
+        match self {
+            Self::TopLeft => Self::TopRight,
+            Self::TopRight => Self::TopLeft,
+            Self::BottomLeft => Self::BottomRight,
+            Self::BottomRight => Self::BottomLeft,
+            _ => self,
+        }
+    }
+
+    pub fn is_top(self) -> bool {
+        matches!(self, Self::TopLeft | Self::TopCenter | Self::TopRight)
+    }
+
+    pub fn is_bottom(self) -> bool {
+        matches!(self, Self::BottomLeft | Self::BottomCenter | Self::BottomRight)
+    }
+
+    pub fn is_left(self) -> bool {
+        matches!(self, Self::TopLeft | Self::BottomLeft)
+    }
+
+    pub fn is_right(self) -> bool {
+        matches!(self, Self::TopRight | Self::BottomRight)
+    }
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Default)]
+pub struct PageDecoration {
+    pub number_position: PageTextPosition,
+    pub title_position: PageTextPosition,
+    pub title: String,
+    pub alternate: bool,
+}
+
+impl PageDecoration {
+    pub const SEPARATOR: &'static str = " \u{2014} ";
+
+    pub fn is_defined(&self) -> bool {
+        self.number_position != PageTextPosition::None
+            || (self.title_position != PageTextPosition::None && !self.title.is_empty())
+    }
+
+    fn position_on(&self, position: PageTextPosition, page_number: usize) -> PageTextPosition {
+        if self.alternate && page_number % 2 == 0 {
+            position.mirrored()
+        } else {
+            position
+        }
+    }
+
+    pub fn text_at(&self, position: PageTextPosition, page_number: usize) -> Option<String> {
+        if position == PageTextPosition::None {
+            return None;
+        }
+        let mut result: Option<String> = None;
+        if self.position_on(self.title_position, page_number) == position && !self.title.is_empty()
+        {
+            result = Some(self.title.clone());
+        }
+        if self.position_on(self.number_position, page_number) == position {
+            let number = page_number.to_string();
+            result = Some(match result {
+                Some(title) => format!("{title}{}{number}", Self::SEPARATOR),
+                None => number,
+            });
+        }
+        result
     }
 }
 
@@ -165,6 +278,7 @@ pub struct GeometrySpecification {
     pub column_quadrat_skip: f64,
     pub unit: f64,
     pub page: PageSpecification,
+    pub page_decoration: PageDecoration,
 }
 
 impl Default for GeometrySpecification {
@@ -201,6 +315,7 @@ impl Default for GeometrySpecification {
             column_quadrat_skip: 2.0,
             unit: 18.0,
             page: NO_PAGE,
+            page_decoration: PageDecoration::default(),
         }
     }
 }
@@ -426,6 +541,110 @@ impl JSeshStyle {
     }
 }
 
+#[derive(Debug, Clone, Default, PartialEq, serde::Serialize, serde::Deserialize)]
+#[serde(default, rename_all = "camelCase")]
+pub struct FontPreferences {
+    pub base_font: Option<String>,
+    pub base_font_size: Option<f64>,
+    pub transliteration_font: Option<String>,
+    pub transliteration_font_size: Option<f64>,
+    pub use_unicode: Option<bool>,
+    pub use_embedded_font: Option<bool>,
+    pub yod_choice: Option<String>,
+}
+
+fn resolve_font_family(raw: &str) -> String {
+    let trimmed = raw.trim();
+    if trimmed.is_empty() || trimmed.eq_ignore_ascii_case("serif") {
+        return SERIF.to_string();
+    }
+    if trimmed.contains(',')
+        || matches!(
+            trimmed.to_ascii_lowercase().as_str(),
+            "sans-serif" | "monospace" | "cursive" | "fantasy" | "system-ui"
+        )
+    {
+        return trimmed.to_string();
+    }
+    if trimmed.contains(char::is_whitespace)
+        && !trimmed.starts_with('\'')
+        && !trimmed.starts_with('"')
+    {
+        format!("'{trimmed}', {SERIF}")
+    } else {
+        format!("{trimmed}, {SERIF}")
+    }
+}
+
+pub fn apply_font_preferences(prefs: &FontPreferences, style: &mut JSeshStyle) {
+    if let Some(base_font) = prefs.base_font.as_deref() {
+        let family = resolve_font_family(base_font);
+        style.fonts.plain_font.family = family.clone();
+        style.fonts.bold_font.family = family.clone();
+        style.fonts.italic_font.family = family.clone();
+        style.fonts.super_script_font.family = family;
+    }
+    if let Some(size) = prefs.base_font_size.filter(|s| s.is_finite() && *s > 0.0) {
+        style.fonts.plain_font.size = size;
+        style.fonts.bold_font.size = size;
+        style.fonts.italic_font.size = size;
+        style.fonts.super_script_font.size = (size * 5.0 / 12.0).max(1.0);
+    }
+
+    let current_has_embedded = style
+        .fonts
+        .transliteration_font
+        .family
+        .split(',')
+        .next()
+        .is_some_and(|first| first.trim().eq_ignore_ascii_case("CharisSIL"));
+    let use_embedded = prefs.use_embedded_font.unwrap_or(current_has_embedded);
+
+    if prefs.transliteration_font.is_some() || prefs.use_embedded_font.is_some() {
+        let base_family = match prefs.transliteration_font.as_deref() {
+            Some(raw) => resolve_font_family(raw),
+            None => {
+                let existing = style.fonts.transliteration_font.family.trim();
+                if let Some(rest) = existing.strip_prefix("CharisSIL,") {
+                    rest.trim().to_string()
+                } else if existing.eq_ignore_ascii_case("CharisSIL") {
+                    SERIF.to_string()
+                } else {
+                    existing.to_string()
+                }
+            }
+        };
+        let starts_with_charis = base_family
+            .split(',')
+            .next()
+            .is_some_and(|first| first.trim().eq_ignore_ascii_case("CharisSIL"));
+        style.fonts.transliteration_font.family = if use_embedded && !starts_with_charis {
+            format!("CharisSIL, {base_family}")
+        } else {
+            base_family
+        };
+    }
+
+    if let Some(size) = prefs
+        .transliteration_font_size
+        .filter(|s| s.is_finite() && *s > 0.0)
+    {
+        style.fonts.transliteration_font.size = size;
+    }
+    if let Some(use_unicode) = prefs.use_unicode {
+        style.fonts.translit_unicode = use_unicode;
+    }
+    if let Some(yod) = prefs.yod_choice.as_deref() {
+        match yod.trim().to_ascii_uppercase().as_str() {
+            "U0313" | "U+0313" => style.fonts.yod_choice = YodChoice::U0313,
+            "U0486" | "U+0486" => style.fonts.yod_choice = YodChoice::U0486,
+            "UA7BD" | "U+A7BD" => style.fonts.yod_choice = YodChoice::Ua7bd,
+            "PLAIN_J" | "PLAINJ" | "J" => style.fonts.yod_choice = YodChoice::PlainJ,
+            _ => {}
+        }
+    }
+}
+
 pub fn setting_points(unit: f64, percent: f64) -> f64 {
     (unit * percent * 100.0).round() / 1e4
 }
@@ -514,6 +733,12 @@ pub fn apply_document_preferences(prefs: &DocumentPreferences, original: &JSeshS
         }
     } else {
         NO_PAGE
+    };
+    s.geometry.page_decoration = PageDecoration {
+        number_position: PageTextPosition::parse(&prefs.page_number_position),
+        title_position: PageTextPosition::parse(&prefs.page_title_position),
+        title: prefs.page_title.clone(),
+        alternate: prefs.page_texts_alternate,
     };
     if prefs.page_width > 0.0 {
         s.geometry.left_margin = prefs.margin_left;

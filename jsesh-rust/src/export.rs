@@ -25,13 +25,14 @@ use crate::render::path::{
 };
 use crate::render::sign_annotations::SvgSignAnnotationOptions;
 use crate::render::style::{
-    apply_document_preferences, philology_width, shading_code, symbol_codes, FontDescription,
-    FontSpecification, JSeshStyle, ShadingMode,
+    apply_document_preferences, apply_font_preferences, philology_width, shading_code,
+    symbol_codes, FontDescription, FontPreferences, JSeshStyle, ShadingMode,
 };
 use crate::render::svg::SignAnnotations;
 use crate::render::symbols::special_symbol_strokes;
 use crate::render::text::{
-    alphabetic_chars_from_mdc, display_string, ApproximateTextMeasurer, TextMeasurer,
+    alphabetic_chars_from_mdc, display_string, layout_page_decorations, ApproximateTextMeasurer,
+    TextMeasurer,
 };
 use crate::render::view::{MDCView, Rect, ViewModel};
 use crate::render::{default_glyph_provider, lay_out_model, LaidOutText, RenderOptions};
@@ -111,6 +112,7 @@ pub struct SvgExportOptions {
     pub mdc_metadata: Option<String>,
     pub annotate_signs: bool,
     pub style: Option<JSeshStyle>,
+    pub font_preferences: Option<FontPreferences>,
 }
 
 impl Default for SvgExportOptions {
@@ -129,6 +131,7 @@ impl Default for SvgExportOptions {
             mdc_metadata: None,
             annotate_signs: false,
             style: None,
+            font_preferences: None,
         }
     }
 }
@@ -140,6 +143,7 @@ pub struct PngExportOptions {
     pub background: Option<String>,
     pub padding: f64,
     pub style: Option<JSeshStyle>,
+    pub font_preferences: Option<FontPreferences>,
 }
 
 impl Default for PngExportOptions {
@@ -150,6 +154,7 @@ impl Default for PngExportOptions {
             background: Some("#ffffff".to_string()),
             padding: 2.0,
             style: None,
+            font_preferences: None,
         }
     }
 }
@@ -163,6 +168,7 @@ pub struct PdfExportOptions {
     pub background: bool,
     pub padding: f64,
     pub style: Option<JSeshStyle>,
+    pub font_preferences: Option<FontPreferences>,
     /// Embed original MdC source in the PDF `/Subject` metadata (`Content-type: application/jsesh2007\n\n...`).
     pub embed_mdc: bool,
     /// Optional explicit MdC override for `/Subject` metadata (falls back to input MdC when `None`).
@@ -179,6 +185,7 @@ impl Default for PdfExportOptions {
             background: false,
             padding: 2.0,
             style: None,
+            font_preferences: None,
             embed_mdc: true,
             mdc_source: None,
         }
@@ -193,6 +200,7 @@ pub struct EpsExportOptions {
     pub background: bool,
     pub padding: f64,
     pub style: Option<JSeshStyle>,
+    pub font_preferences: Option<FontPreferences>,
 }
 
 impl Default for EpsExportOptions {
@@ -204,6 +212,7 @@ impl Default for EpsExportOptions {
             background: false,
             padding: 2.0,
             style: None,
+            font_preferences: None,
         }
     }
 }
@@ -221,6 +230,7 @@ pub struct RtfExportOptions {
     pub cadrat_height: f64,
     pub png_scale: f64,
     pub style: Option<JSeshStyle>,
+    pub font_preferences: Option<FontPreferences>,
 }
 
 impl Default for RtfExportOptions {
@@ -230,6 +240,7 @@ impl Default for RtfExportOptions {
             cadrat_height: 18.0,
             png_scale: 2.0,
             style: None,
+            font_preferences: None,
         }
     }
 }
@@ -260,6 +271,7 @@ pub fn export_to_svg_with_glyphs(
     let mut render_opts = RenderOptions {
         glyphs,
         style: options.style.clone(),
+        font_preferences: options.font_preferences.clone(),
         scale: options.scale,
         cadrat_height: options.cadrat_height,
         title: options.title.clone(),
@@ -297,6 +309,7 @@ pub fn export_model_to_svg_with_glyphs(
     let render_opts = RenderOptions {
         glyphs,
         style: options.style.clone(),
+        font_preferences: options.font_preferences.clone(),
         scale: options.scale,
         cadrat_height: options.cadrat_height,
         title: options.title.clone(),
@@ -327,9 +340,14 @@ pub fn export_to_png_with_glyphs(
 ) -> Result<Vec<u8>, String> {
     let (properties, _) = parse_jsesh_header(mdc);
     let text = parse_mdc_structural(mdc).map_err(|e| format!("{e:?}"))?;
-    with_laid_out_text_with_glyphs(&text, &properties, options.style.as_ref(), glyphs, |laid_out| {
-        render_laid_out_to_png(laid_out, options)
-    })
+    with_laid_out_text_with_glyphs(
+        &text,
+        &properties,
+        options.style.as_ref(),
+        options.font_preferences.as_ref(),
+        glyphs,
+        |laid_out| render_laid_out_to_png(laid_out, options),
+    )
 }
 
 pub fn export_model_to_png(
@@ -348,6 +366,7 @@ pub fn export_model_to_png_with_glyphs(
         text,
         &text.metadata.header_properties,
         options.style.as_ref(),
+        options.font_preferences.as_ref(),
         glyphs,
         |laid_out| render_laid_out_to_png(laid_out, options),
     )
@@ -377,9 +396,14 @@ pub fn export_to_pdf_with_glyphs(
 ) -> Result<Vec<u8>, String> {
     let (properties, _) = parse_jsesh_header(mdc);
     let text = parse_mdc_structural(mdc).map_err(|e| format!("{e:?}"))?;
-    with_laid_out_text_with_glyphs(&text, &properties, options.style.as_ref(), glyphs, |laid_out| {
-        Ok(render_laid_out_to_pdf(laid_out, options, Some(mdc)))
-    })
+    with_laid_out_text_with_glyphs(
+        &text,
+        &properties,
+        options.style.as_ref(),
+        options.font_preferences.as_ref(),
+        glyphs,
+        |laid_out| Ok(render_laid_out_to_pdf(laid_out, options, Some(mdc))),
+    )
 }
 
 pub fn export_model_to_pdf(
@@ -412,6 +436,7 @@ pub fn export_model_to_pdf_with_glyphs(
         text,
         &text.metadata.header_properties,
         options.style.as_ref(),
+        options.font_preferences.as_ref(),
         glyphs,
         |laid_out| Ok(render_laid_out_to_pdf(laid_out, options, default_mdc.as_deref())),
     )
@@ -428,9 +453,14 @@ pub fn export_to_eps_with_glyphs(
 ) -> Result<String, String> {
     let (properties, _) = parse_jsesh_header(mdc);
     let text = parse_mdc_structural(mdc).map_err(|e| format!("{e:?}"))?;
-    with_laid_out_text_with_glyphs(&text, &properties, options.style.as_ref(), glyphs, |laid_out| {
-        Ok(render_laid_out_to_eps(laid_out, options))
-    })
+    with_laid_out_text_with_glyphs(
+        &text,
+        &properties,
+        options.style.as_ref(),
+        options.font_preferences.as_ref(),
+        glyphs,
+        |laid_out| Ok(render_laid_out_to_eps(laid_out, options)),
+    )
 }
 
 pub fn export_model_to_eps(
@@ -449,6 +479,7 @@ pub fn export_model_to_eps_with_glyphs(
         text,
         &text.metadata.header_properties,
         options.style.as_ref(),
+        options.font_preferences.as_ref(),
         glyphs,
         |laid_out| Ok(render_laid_out_to_eps(laid_out, options)),
     )
@@ -591,13 +622,14 @@ fn with_laid_out_text<F, R>(
 where
     F: FnOnce(&LaidOutText<'_>) -> Result<R, String>,
 {
-    with_laid_out_text_with_glyphs(text, properties, custom_style, None, f)
+    with_laid_out_text_with_glyphs(text, properties, custom_style, None, None, f)
 }
 
 fn with_laid_out_text_with_glyphs<F, R>(
     text: &HieroglyphicText,
     properties: &[(String, String)],
     custom_style: Option<&JSeshStyle>,
+    font_preferences: Option<&FontPreferences>,
     glyphs: Option<&dyn GlyphProvider>,
     f: F,
 ) -> Result<R, String>
@@ -617,6 +649,9 @@ where
     };
     if let Some(custom) = custom_style {
         style = custom.clone();
+    }
+    if let Some(fp) = font_preferences {
+        apply_font_preferences(fp, &mut style);
     }
     let measurer = ApproximateTextMeasurer;
     let laid_out = lay_out_model(text, style, &overlay, &measurer)?;
@@ -760,8 +795,38 @@ struct SceneCollector<'a> {
     commands: Vec<DrawCmd>,
 }
 
+fn page_decoration_commands(
+    laid_out: &LaidOutText<'_>,
+    page_number: usize,
+    page_top: f64,
+) -> Vec<DrawCmd> {
+    let font = &laid_out.style.fonts.plain_font;
+    let color = Rgba::parse(&laid_out.style.painting.black_color);
+    let bold = font.weight.eq_ignore_ascii_case("bold");
+    let italic = font.style.eq_ignore_ascii_case("italic");
+    layout_page_decorations(&laid_out.style, laid_out.measurer, page_number, page_top)
+        .into_iter()
+        .map(|dec| DrawCmd::Text {
+            text: dec.text,
+            x: dec.x,
+            y: dec.y,
+            size: font.size,
+            bold,
+            italic,
+            color,
+        })
+        .collect()
+}
+
 impl<'a> SceneCollector<'a> {
     fn collect(laid_out: &'a LaidOutText<'a>) -> Scene {
+        Self::collect_with_decorations(laid_out, true)
+    }
+
+    fn collect_with_decorations(
+        laid_out: &'a LaidOutText<'a>,
+        include_page_decorations: bool,
+    ) -> Scene {
         let mut collector = Self {
             style: laid_out.style.clone(),
             drawer: &laid_out.drawer,
@@ -787,6 +852,20 @@ impl<'a> SceneCollector<'a> {
                     cap_square: false,
                     dashed: None,
                 });
+            }
+        }
+        if include_page_decorations
+            && laid_out.style.geometry.page.is_paginated()
+            && laid_out.style.geometry.page_decoration.is_defined()
+        {
+            let page = laid_out.style.geometry.page;
+            let page_count = page.page_count(laid_out.view.height);
+            for page_idx in 0..page_count {
+                let page_number = page_idx + 1;
+                let page_top = page_idx as f64 * page.page_stride();
+                collector
+                    .commands
+                    .extend(page_decoration_commands(laid_out, page_number, page_top));
             }
         }
         Scene {
@@ -2056,7 +2135,9 @@ fn render_laid_out_to_pdf(
     options: &PdfExportOptions,
     default_mdc: Option<&str>,
 ) -> Vec<u8> {
-    let scene = SceneCollector::collect(laid_out);
+    let page_spec = laid_out.style.geometry.page;
+    let paginated = (options.paginated || page_spec.is_paginated()) && page_spec.is_paginated();
+    let scene = SceneCollector::collect_with_decorations(laid_out, !paginated);
     let scale = match options.cadrat_height {
         Some(h) if laid_out.style.geometry.standard_sign_height > 0.0 => {
             h / laid_out.style.geometry.standard_sign_height
@@ -2065,25 +2146,26 @@ fn render_laid_out_to_pdf(
     }
     .max(0.05);
 
-    let page_spec = laid_out.style.geometry.page;
-    let paginated = (options.paginated || page_spec.is_paginated()) && page_spec.is_paginated();
     let pad = (options.padding - 1.0).max(0.0) * scale;
 
     let (page_w, page_h, page_streams) = if paginated {
         let pw = page_spec.page_width * scale;
         let ph = page_spec.page_height * scale;
         let stride = page_spec.page_stride();
-        let total_pages = ((scene.height / stride).ceil() as usize).max(1);
+        let total_pages = page_spec.page_count(laid_out.view.height);
         let mut streams = Vec::with_capacity(total_pages);
         for page_idx in 0..total_pages {
             let y_offset = page_idx as f64 * stride;
+            let decs = page_decoration_commands(laid_out, page_idx + 1, y_offset);
             streams.push(build_pdf_page_stream(
                 &scene,
+                &decs,
                 pw,
                 ph,
                 scale,
                 0.0,
                 -y_offset * scale,
+                true,
                 options.background.then(|| Rgba::parse(&laid_out.style.painting.background_color)),
             ));
         }
@@ -2093,11 +2175,13 @@ fn render_laid_out_to_pdf(
         let ph = (scene.height * scale).max(1.0);
         let stream = build_pdf_page_stream(
             &scene,
+            &[],
             pw,
             ph,
             scale,
             pad,
             pad,
+            false,
             options.background.then(|| Rgba::parse(&laid_out.style.painting.background_color)),
         );
         (pw, ph, vec![stream])
@@ -2255,13 +2339,16 @@ fn render_laid_out_to_eps(laid_out: &LaidOutText<'_>, options: &EpsExportOptions
     eps
 }
 
+#[allow(clippy::too_many_arguments)]
 fn build_pdf_page_stream(
     scene: &Scene,
+    extra_commands: &[DrawCmd],
     page_w: f64,
     page_h: f64,
     scale: f64,
     tx: f64,
     ty: f64,
+    clip_to_page: bool,
     background: Option<Rgba>,
 ) -> (Vec<u8>, Vec<(String, f64)>) {
     let mut s = String::new();
@@ -2294,13 +2381,21 @@ fn build_pdf_page_stream(
         }
     }
 
+    if clip_to_page {
+        s.push_str(&format!(
+            "0 0 {} {} re W n\n",
+            pdf_num(page_w),
+            pdf_num(page_h)
+        ));
+    }
+
     let to_pdf_xy = |x: f64, y: f64| -> (f64, f64) {
         let px = tx + x * scale;
         let py = page_h - (ty + y * scale);
         (px, py)
     };
 
-    for cmd in &scene.commands {
+    for cmd in scene.commands.iter().chain(extra_commands.iter()) {
         match cmd {
             DrawCmd::FillPath {
                 segments,
@@ -2634,15 +2729,39 @@ pub(crate) fn pdf_encode_info_string(text: &str) -> String {
 // Pure-Rust RTF Writer (PNG \pict + Formatted Text)
 // ============================================================
 
+fn rtf_primary_font_name(family: &str, fallback: &str) -> String {
+    let first = family
+        .split(',')
+        .next()
+        .map(|s| s.trim().trim_matches(|c| c == '\'' || c == '"').trim())
+        .filter(|s| !s.is_empty());
+    match first {
+        Some(name) => name
+            .chars()
+            .filter(|c| !matches!(c, '{' | '}' | '\\' | ';'))
+            .collect(),
+        None => fallback.to_string(),
+    }
+}
+
 fn render_model_to_rtf(
     text: &HieroglyphicText,
     options: &RtfExportOptions,
     glyphs: Option<&dyn GlyphProvider>,
 ) -> Result<String, String> {
-    let mut rtf = String::from(
-        "{\\rtf1\\ansi\\ansicpg1252\\deff0\\nouicompat\
-         {\\fonttbl{\\f0\\froman Times New Roman;}{\\f1\\fswiss Helvetica;}}\
-         \\pard\\plain\\f0\\fs24 ",
+    let mut rtf_style = options.style.clone().unwrap_or_default();
+    if let Some(fp) = options.font_preferences.as_ref() {
+        apply_font_preferences(fp, &mut rtf_style);
+    }
+    let base_font_name = rtf_primary_font_name(&rtf_style.fonts.plain_font.family, "Times New Roman");
+    let translit_font_name =
+        rtf_primary_font_name(&rtf_style.fonts.transliteration_font.family, "Helvetica");
+    let base_fs = ((rtf_style.fonts.plain_font.size * 2.0).round() as u32).max(2);
+
+    let mut rtf = format!(
+        "{{\\rtf1\\ansi\\ansicpg1252\\deff0\\nouicompat\
+         {{\\fonttbl{{\\f0\\froman {base_font_name};}}{{\\f1\\fnil {translit_font_name};}}}}\
+         \\pard\\plain\\f0\\fs{base_fs} "
     );
 
     match options.mode {
@@ -2653,6 +2772,7 @@ fn render_model_to_rtf(
                 background: Some("#ffffff".to_string()),
                 padding: 2.0,
                 style: options.style.clone(),
+                font_preferences: options.font_preferences.clone(),
             };
             let png = export_model_to_png_with_glyphs(text, &png_opts, glyphs)?;
             append_rtf_png(&mut rtf, &png, options.png_scale);
@@ -2691,7 +2811,13 @@ fn render_model_to_rtf(
                             glyphs,
                         )?;
                         let script_code = alpha.script.as_deref().unwrap_or("l");
-                        append_rtf_alphabetic(&mut rtf, script_code, &alpha.text);
+                        append_rtf_alphabetic(
+                            &mut rtf,
+                            script_code,
+                            &alpha.text,
+                            options.style.as_ref(),
+                            options.font_preferences.as_ref(),
+                        );
                     }
                     other => {
                         buffer.push(other.clone());
@@ -2756,6 +2882,7 @@ fn flush_rtf_items(
         background: Some("#ffffff".to_string()),
         padding: 2.0,
         style: options.style.clone(),
+        font_preferences: options.font_preferences.clone(),
     };
     let png = export_model_to_png_with_glyphs(&chunk_model, &png_opts, glyphs)?;
     append_rtf_png(rtf, &png, options.png_scale);
@@ -2788,16 +2915,29 @@ fn read_png_dimensions(png: &[u8]) -> Option<(u32, u32)> {
     Some((w, h))
 }
 
-fn append_rtf_alphabetic(rtf: &mut String, script_code: &str, text: &str) {
-    let fonts = FontSpecification::default();
+fn append_rtf_alphabetic(
+    rtf: &mut String,
+    script_code: &str,
+    text: &str,
+    custom_style: Option<&JSeshStyle>,
+    font_preferences: Option<&FontPreferences>,
+) {
+    let mut style = custom_style.cloned().unwrap_or_default();
+    if let Some(fp) = font_preferences {
+        apply_font_preferences(fp, &mut style);
+    }
+    let fonts = &style.fonts;
     let chars = alphabetic_chars_from_mdc(script_code, text, TopItemState::default());
     let rendered: String = chars
         .iter()
-        .map(|c| display_string(c, &fonts))
+        .map(|c| display_string(c, fonts))
         .collect();
+    let translit_fs = ((fonts.transliteration_font.size * 2.0).round() as u32).max(2);
+    let translit_prefix = format!("{{\\f1\\fs{translit_fs}\\i ");
     let (prefix, suffix) = match script_code {
         "b" => ("{\\b ", "}"),
-        "i" | "t" => ("{\\i ", "}"),
+        "i" => ("{\\i ", "}"),
+        "t" => (translit_prefix.as_str(), "}"),
         _ => ("", ""),
     };
     rtf.push_str(prefix);
@@ -2826,6 +2966,7 @@ fn ascii_fallback(ch: char) -> u8 {
         return ch as u8;
     }
     match ch {
+        '\u{2014}' | '\u{2013}' => b'-',
         '\u{A722}' | '\u{A723}' => b'A',
         '\u{A724}' | '\u{A725}' => b'a',
         '\u{A7BC}' => b'I',

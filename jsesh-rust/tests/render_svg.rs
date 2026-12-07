@@ -39,3 +39,40 @@ fn render_mdc_to_svg_draws_show_marks_when_enabled() {
     assert!(with_marks.contains("#1e64e6"));
     assert!(with_marks.len() > base.len());
 }
+
+#[test]
+fn render_mdc_to_svg_draws_paginated_decorations_and_applies_font_preferences() {
+    let mdc = "++JSesh_page_width 120 +s\n\
+        ++JSesh_page_height 40 +s\n\
+        ++JSesh_margin_left 5 +s\n\
+        ++JSesh_margin_right 5 +s\n\
+        ++JSesh_margin_top 5 +s\n\
+        ++JSesh_margin_bottom 5 +s\n\
+        ++JSesh_page_number_position TOP_RIGHT +s\n\
+        ++JSesh_page_title_position TOP_RIGHT +s\n\
+        ++JSesh_page_title Stela +s\n\
+        ++JSesh_page_texts_alternate true +s\n\
+        +tanj+s-!-A1-!-A1";
+    let svg = jsesh_rust::render::render_mdc_to_svg(
+        mdc,
+        &jsesh_rust::RenderOptions {
+            font_preferences: Some(jsesh_rust::render::style::FontPreferences {
+                base_font: Some("Palatino".to_string()),
+                transliteration_font: Some("Georgia".to_string()),
+                use_unicode: Some(false),
+                use_embedded_font: Some(false),
+                ..Default::default()
+            }),
+            ..jsesh_rust::RenderOptions::default()
+        },
+    )
+    .expect("render paginated svg");
+
+    assert!(svg.contains("Stela \u{2014} 1"));
+    assert!(svg.contains("Stela \u{2014} 2"));
+    assert!(svg.contains("Palatino"));
+    assert!(svg.contains("Georgia"));
+    assert!(!svg.contains("CharisSIL"));
+    assert!(svg.contains(">a</text>") && svg.contains(">n</text>") && svg.contains(">j</text>"));
+    assert!(!svg.contains('\u{A725}'));
+}

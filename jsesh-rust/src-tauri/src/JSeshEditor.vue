@@ -54,6 +54,7 @@ const props = defineProps({
   arrowPolicy: { type: String, default: 'LOGICAL_FIXED' },
   arrowDirection: { type: String, default: 'LEFT_TO_RIGHT' },
   glyphFolder: { type: String, default: '' },
+  fontPreferences: { type: Object, default: null },
 })
 
 const emit = defineEmits(['jsesh-change'])
@@ -401,10 +402,11 @@ watch(
 )
 
 watch(
-  () => [props.arrowPolicy, props.arrowDirection, props.glyphFolder],
-  ([arrowPolicy, arrowDirection, glyphFolder]) => {
-    setOptions({ arrowPolicy, arrowDirection, glyphFolder })
+  () => [props.arrowPolicy, props.arrowDirection, props.glyphFolder, props.fontPreferences],
+  ([arrowPolicy, arrowDirection, glyphFolder, fontPreferences]) => {
+    setOptions({ arrowPolicy, arrowDirection, glyphFolder, fontPreferences })
   },
+  { deep: true },
 )
 
 onMounted(() => {
@@ -422,6 +424,7 @@ onMounted(() => {
     arrowPolicy: props.arrowPolicy,
     arrowDirection: props.arrowDirection,
     glyphFolder: props.glyphFolder,
+    fontPreferences: props.fontPreferences,
   })
   renderNow()
 })

@@ -555,6 +555,21 @@ fn resolve_user_glyph_dir(
         .and_then(|guard| guard.get(window_label).and_then(|w| w.user_glyph_dir.clone()))
 }
 
+fn resolve_font_preferences(
+    font_preferences: Option<jsesh_rust::render::style::FontPreferences>,
+    editor_mgr: &EditorManagerState,
+    window_label: &str,
+) -> Option<jsesh_rust::render::style::FontPreferences> {
+    if font_preferences.is_some() {
+        return font_preferences;
+    }
+    editor_mgr
+        .0
+        .lock()
+        .ok()
+        .and_then(|guard| guard.get(window_label).and_then(|w| w.font_preferences.clone()))
+}
+
 /// Render an MdC document string directly to SVG using the cached Rust glyph provider.
 #[tauri::command]
 #[allow(clippy::too_many_arguments)]
@@ -569,10 +584,12 @@ fn render_mdc_to_svg(
     background: Option<bool>,
     data_dir: Option<String>,
     user_dir: Option<String>,
+    font_preferences: Option<jsesh_rust::render::style::FontPreferences>,
 ) -> Result<String, String> {
     let data_path = normalize_optional_dir(data_dir)
         .unwrap_or_else(|| default_glyph_data_dir(Some(&app)));
     let user_path = resolve_user_glyph_dir(user_dir, &editor_mgr, window.label());
+    let font_prefs = resolve_font_preferences(font_preferences, &editor_mgr, window.label());
     let provider = {
         let mut guard = state
             .0
@@ -586,6 +603,7 @@ fn render_mdc_to_svg(
         cadrat_height,
         background: background.unwrap_or(false),
         mdc_metadata: Some(mdc.clone()),
+        font_preferences: font_prefs,
         ..jsesh_rust::RenderOptions::default()
     };
     jsesh_rust::render_mdc_to_svg(&mdc, &options)
@@ -619,6 +637,7 @@ fn export_to_png_base64_helper(
     scale: Option<f64>,
     cadrat_height: Option<f64>,
     background: Option<String>,
+    font_preferences: Option<jsesh_rust::render::style::FontPreferences>,
 ) -> Result<String, String> {
     let options = jsesh_rust::PngExportOptions {
         scale: scale.unwrap_or(2.0),
@@ -628,6 +647,7 @@ fn export_to_png_base64_helper(
             Some(s) => Some(s),
             None => Some("#ffffff".to_string()),
         },
+        font_preferences,
         ..jsesh_rust::PngExportOptions::default()
     };
     jsesh_rust::export_to_png_base64_with_glyphs(mdc, &options, Some(glyphs))
@@ -647,10 +667,12 @@ fn export_to_png_base64(
     background: Option<String>,
     data_dir: Option<String>,
     user_dir: Option<String>,
+    font_preferences: Option<jsesh_rust::render::style::FontPreferences>,
 ) -> Result<String, String> {
     let data_path = normalize_optional_dir(data_dir)
         .unwrap_or_else(|| default_glyph_data_dir(Some(&app)));
     let user_path = resolve_user_glyph_dir(user_dir, &editor_mgr, window.label());
+    let font_prefs = resolve_font_preferences(font_preferences, &editor_mgr, window.label());
     let provider = {
         let mut guard = state
             .0
@@ -658,7 +680,7 @@ fn export_to_png_base64(
             .map_err(|e| format!("Glyph provider lock error: {e}"))?;
         guard.get_or_load(data_path, user_path)?
     };
-    export_to_png_base64_helper(&*provider, &mdc, scale, cadrat_height, background)
+    export_to_png_base64_helper(&*provider, &mdc, scale, cadrat_height, background, font_prefs)
 }
 
 #[allow(clippy::too_many_arguments)]
@@ -673,6 +695,7 @@ fn export_document_file_helper(
     rtf_mode: Option<String>,
     background: Option<bool>,
     transparent: Option<bool>,
+    font_preferences: Option<jsesh_rust::render::style::FontPreferences>,
 ) -> Result<(), String> {
     let fmt = match format.as_deref().map(str::trim).filter(|s| !s.is_empty()) {
         Some(f) => Some(f.parse::<jsesh_rust::ExportFormat>()?),
@@ -710,6 +733,13 @@ fn export_document_file_helper(
             _ => jsesh_rust::RtfExportMode::OneLargePicture,
         };
     }
+    if let Some(fp) = font_preferences {
+        options.svg.font_preferences = Some(fp.clone());
+        options.png.font_preferences = Some(fp.clone());
+        options.pdf.font_preferences = Some(fp.clone());
+        options.eps.font_preferences = Some(fp.clone());
+        options.rtf.font_preferences = Some(fp);
+    }
     jsesh_rust::export_to_file_with_glyphs(mdc, path, fmt, &options, Some(glyphs))
 }
 
@@ -732,10 +762,12 @@ fn export_document_file(
     transparent: Option<bool>,
     data_dir: Option<String>,
     user_dir: Option<String>,
+    font_preferences: Option<jsesh_rust::render::style::FontPreferences>,
 ) -> Result<(), String> {
     let data_path = normalize_optional_dir(data_dir)
         .unwrap_or_else(|| default_glyph_data_dir(Some(&app)));
     let user_path = resolve_user_glyph_dir(user_dir, &editor_mgr, window.label());
+    let font_prefs = resolve_font_preferences(font_preferences, &editor_mgr, window.label());
     let provider = {
         let mut guard = state
             .0
@@ -754,6 +786,7 @@ fn export_document_file(
         rtf_mode,
         background,
         transparent,
+        font_prefs,
     )
 }
 
@@ -789,12 +822,14 @@ fn quick_pdf_export_helper(
     folder: &Path,
     mdc: &str,
     cadrat_height: Option<f64>,
+    font_preferences: Option<jsesh_rust::render::style::FontPreferences>,
 ) -> Result<String, String> {
     let target = next_quick_pdf_filename(folder)?;
     let mut options = jsesh_rust::ExportOptions::default();
     options.pdf.paginated = false;
     options.pdf.cadrat_height = Some(cadrat_height.unwrap_or(18.0));
     options.pdf.background = false;
+    options.pdf.font_preferences = font_preferences;
     jsesh_rust::export_to_file_with_glyphs(
         mdc,
         &target,
@@ -817,6 +852,7 @@ fn quick_pdf_export_command(
     selection_mdc: Option<String>,
     cadrat_height: Option<f64>,
     user_dir: Option<String>,
+    font_preferences: Option<jsesh_rust::render::style::FontPreferences>,
 ) -> Result<String, String> {
     let trimmed_folder = folder.trim();
     if trimmed_folder.is_empty() {
@@ -824,6 +860,7 @@ fn quick_pdf_export_command(
     }
     let data_path = default_glyph_data_dir(Some(&app));
     let user_path = resolve_user_glyph_dir(user_dir, &editor_mgr, window.label());
+    let font_prefs = resolve_font_preferences(font_preferences, &editor_mgr, window.label());
     let provider = {
         let mut guard = state
             .0
@@ -847,6 +884,7 @@ fn quick_pdf_export_command(
         Path::new(trimmed_folder),
         &effective_mdc,
         cadrat_height,
+        font_prefs,
     )
 }
 
@@ -1596,6 +1634,7 @@ struct EditorSetOptionsPayload {
     arrow_policy: Option<String>,
     arrow_direction: Option<String>,
     glyph_folder: Option<String>,
+    font_preferences: Option<jsesh_rust::render::style::FontPreferences>,
 }
 
 struct EditorWindowState {
@@ -1615,6 +1654,7 @@ struct EditorWindowState {
     wrap_lines: bool,
     client_width: f64,
     user_glyph_dir: Option<PathBuf>,
+    font_preferences: Option<jsesh_rust::render::style::FontPreferences>,
     last_found_index: Option<usize>,
 }
 
@@ -1736,6 +1776,7 @@ fn ensure_editor_window<'a>(
             wrap_lines: true,
             client_width: 0.0,
             user_glyph_dir: None,
+            font_preferences: None,
             last_found_index: None,
         }
     })
@@ -1772,6 +1813,9 @@ fn build_editor_snapshot(
                 &jsesh_rust::render::style::JSeshStyle::default(),
             )
         };
+        if let Some(fp) = &win_state.font_preferences {
+            jsesh_rust::render::style::apply_font_preferences(fp, &mut style);
+        }
         if !style.geometry.page.is_defined() {
             style.geometry.left_margin = EDITOR_MARGIN;
             style.geometry.top_margin = EDITOR_MARGIN;
@@ -2013,6 +2057,13 @@ fn editor_set_options(
         let next = normalize_optional_dir(Some(folder));
         if next != win_state.user_glyph_dir {
             win_state.user_glyph_dir = next;
+            layout_needed = true;
+        }
+    }
+    if let Some(fp) = options.font_preferences {
+        let next = Some(fp);
+        if next != win_state.font_preferences {
+            win_state.font_preferences = next;
             layout_needed = true;
         }
     }
@@ -2647,6 +2698,7 @@ fn render_clipboard_bytes(
     format: &str,
     mdc: &str,
     cadrat_height: Option<f64>,
+    font_preferences: Option<jsesh_rust::render::style::FontPreferences>,
 ) -> Result<(&'static str, Vec<u8>), String> {
     let h = cadrat_height.filter(|v| *v > 0.0 && v.is_finite()).unwrap_or(18.0);
     match format.trim().to_ascii_lowercase().as_str() {
@@ -2655,12 +2707,14 @@ fn render_clipboard_bytes(
             opts.paginated = false;
             opts.cadrat_height = Some(h);
             opts.background = false;
+            opts.font_preferences = font_preferences;
             let bytes = jsesh_rust::export_to_pdf_with_glyphs(mdc, &opts, Some(provider))?;
             Ok(("pdf", bytes))
         }
         "rtf" => {
             let mut opts = jsesh_rust::RtfExportOptions::default();
             opts.cadrat_height = h;
+            opts.font_preferences = font_preferences;
             let rtf = jsesh_rust::export_to_rtf_with_glyphs(mdc, &opts, Some(provider))?;
             Ok(("rtf", rtf.into_bytes()))
         }
@@ -2789,9 +2843,11 @@ fn copy_formatted_to_clipboard_command(
     selection_mdc: Option<String>,
     cadrat_height: Option<f64>,
     user_dir: Option<String>,
+    font_preferences: Option<jsesh_rust::render::style::FontPreferences>,
 ) -> Result<(), String> {
     let data_path = default_glyph_data_dir(Some(&app));
     let user_path = resolve_user_glyph_dir(user_dir, &editor_mgr, window.label());
+    let font_prefs = resolve_font_preferences(font_preferences, &editor_mgr, window.label());
     let provider = {
         let mut guard = state
             .0
@@ -2810,7 +2866,8 @@ fn copy_formatted_to_clipboard_command(
         }
         None => mdc,
     };
-    let (kind, bytes) = render_clipboard_bytes(&*provider, &format, &effective_mdc, cadrat_height)?;
+    let (kind, bytes) =
+        render_clipboard_bytes(&*provider, &format, &effective_mdc, cadrat_height, font_prefs)?;
     write_formatted_bytes_to_clipboard(kind, &bytes)
 }
 
@@ -3169,7 +3226,7 @@ mod tests {
         assert!(unicode.contains('\u{13000}'));
         assert!(unicode.contains('\u{13430}'));
 
-        let png_b64 = export_to_png_base64_helper(&*provider, "A1-G17", Some(1.0), None, None)
+        let png_b64 = export_to_png_base64_helper(&*provider, "A1-G17", Some(1.0), None, None, None)
             .expect("png");
         assert!(png_b64.starts_with("iVBORw0KGgo"));
 
@@ -3389,13 +3446,14 @@ mod tests {
             None,
             Some(true),
             None,
+            None,
         )
         .expect("export html");
         let html = std::fs::read_to_string(&html_out).expect("read html");
         assert!(html.contains("<!DOCTYPE html>"));
         assert!(html.contains("M 1 1 L 19 1 L 10 19 Z"));
 
-        let b64 = export_to_png_base64_helper(&*provider, "A1", Some(1.0), None, None)
+        let b64 = export_to_png_base64_helper(&*provider, "A1", Some(1.0), None, None, None)
             .expect("png with custom glyph");
         assert!(b64.starts_with("iVBORw0KGgo"));
 
@@ -3520,6 +3578,7 @@ mod tests {
             None,
             None,
             None,
+            None,
         )
         .expect("export pdf");
 
@@ -3576,14 +3635,15 @@ mod tests {
             None,
             Some(true),
             None,
+            None,
         )
         .expect("export eps");
         let eps_content = std::fs::read_to_string(&eps_path).expect("read eps");
         assert!(eps_content.starts_with("%!PS-Adobe-3.0 EPSF-3.0"));
 
         // Quick PDF sequential naming
-        let q1 = quick_pdf_export_helper(&*provider, &temp_dir, "A1", Some(18.0)).expect("q1");
-        let q2 = quick_pdf_export_helper(&*provider, &temp_dir, "G17", Some(18.0)).expect("q2");
+        let q1 = quick_pdf_export_helper(&*provider, &temp_dir, "A1", Some(18.0), None).expect("q1");
+        let q2 = quick_pdf_export_helper(&*provider, &temp_dir, "G17", Some(18.0), None).expect("q2");
         assert!(q1.ends_with("jsesh000001.pdf"));
         assert!(q2.ends_with("jsesh000002.pdf"));
         assert!(Path::new(&q1).exists());
@@ -3645,15 +3705,17 @@ mod tests {
             guard.get_or_load(data_dir, None).expect("load provider")
         };
         let (pdf_kind, pdf_bytes) =
-            render_clipboard_bytes(&*provider, "pdf", "A1-G17", Some(18.0)).expect("pdf clip");
+            render_clipboard_bytes(&*provider, "pdf", "A1-G17", Some(18.0), None)
+                .expect("pdf clip");
         assert_eq!(pdf_kind, "pdf");
         assert!(pdf_bytes.starts_with(b"%PDF-"));
 
         let (rtf_kind, rtf_bytes) =
-            render_clipboard_bytes(&*provider, "rtf", "A1-G17", Some(18.0)).expect("rtf clip");
+            render_clipboard_bytes(&*provider, "rtf", "A1-G17", Some(18.0), None)
+                .expect("rtf clip");
         assert_eq!(rtf_kind, "rtf");
         assert!(rtf_bytes.starts_with(b"{\\rtf"));
-        assert!(render_clipboard_bytes(&*provider, "exe", "A1", None).is_err());
+        assert!(render_clipboard_bytes(&*provider, "exe", "A1", None, None).is_err());
 
         assert_eq!(
             validate_external_url("https://jsesh.qenherkhopeshef.org/tutorials").unwrap(),
@@ -3695,5 +3757,75 @@ mod tests {
             .fold(0.0_f64, f64::max);
 
         assert!(wrapped_max_y > unwrapped_max_y);
+    }
+
+    #[test]
+    fn editor_snapshot_and_exports_apply_font_preferences() {
+        let sign_db = shared_sign_database().expect("sign database");
+        let cache = Mutex::new(GlyphProviderCache::default());
+        let data_dir = default_glyph_data_dir(None);
+        let mut windows = HashMap::new();
+        let win = ensure_editor_window(&mut windows, "main", sign_db, None);
+        assert!(win.session.set_mdc("+tani+s", false));
+
+        win.font_preferences = Some(jsesh_rust::render::style::FontPreferences {
+            base_font: Some("Monospace".to_string()),
+            base_font_size: Some(16.0),
+            transliteration_font: Some("Georgia".to_string()),
+            transliteration_font_size: Some(14.0),
+            use_unicode: Some(true),
+            use_embedded_font: Some(false),
+            yod_choice: Some("PLAIN_J".to_string()),
+        });
+        let snap = build_editor_snapshot(win, true, &cache, data_dir.clone()).expect("snap");
+        let svg = snap.svg.expect("svg");
+        assert!(svg.contains("Georgia"));
+        assert!(!svg.contains("CharisSIL"));
+        assert!(svg.contains(">j</text>"));
+        assert!(!svg.contains('\u{A7BD}'));
+
+        let provider = {
+            let mut guard = cache.lock().unwrap();
+            guard.get_or_load(data_dir, None).expect("load provider")
+        };
+        let temp_dir =
+            std::env::temp_dir().join(format!("jsesh-font-prefs-ipc-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&temp_dir);
+        std::fs::create_dir_all(&temp_dir).expect("mkdir");
+        let svg_path = temp_dir.join("fonts.svg");
+        export_document_file_helper(
+            &*provider,
+            "+tani+s",
+            &svg_path,
+            Some("svg".to_string()),
+            None,
+            None,
+            None,
+            None,
+            None,
+            None,
+            win.font_preferences.clone(),
+        )
+        .expect("export svg");
+        let exported_svg = std::fs::read_to_string(&svg_path).expect("read svg");
+        assert!(exported_svg.contains("Georgia"));
+        assert!(!exported_svg.contains("CharisSIL"));
+        assert!(exported_svg.contains(">j</text>"));
+
+        let (_, rtf_bytes) = render_clipboard_bytes(
+            &*provider,
+            "rtf",
+            "+lanj+s",
+            Some(18.0),
+            Some(jsesh_rust::render::style::FontPreferences {
+                base_font: Some("Courier".to_string()),
+                ..Default::default()
+            }),
+        )
+        .expect("rtf");
+        let rtf_str = String::from_utf8_lossy(&rtf_bytes);
+        assert!(rtf_str.contains("Courier"));
+
+        let _ = std::fs::remove_dir_all(&temp_dir);
     }
 }

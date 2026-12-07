@@ -2,7 +2,9 @@
 //! Port of `jsesh-js/packages/core/src/render/text.ts` and `measurers.ts`.
 
 use crate::model::TopItemState;
-use crate::render::style::{FontDescription, FontSpecification, ScriptCode, YodChoice};
+use crate::render::style::{
+    FontDescription, FontSpecification, JSeshStyle, PageTextPosition, ScriptCode, YodChoice,
+};
 use crate::render::view::{AlphabeticChar, MDCView, ViewModel};
 
 #[derive(Debug, Clone, PartialEq)]
@@ -433,6 +435,57 @@ impl TextRun {
         }
         runs
     }
+}
+
+#[derive(Debug, Clone, PartialEq)]
+pub struct PageDecorationText {
+    pub text: String,
+    pub x: f64,
+    pub y: f64,
+}
+
+pub fn layout_page_decorations(
+    style: &JSeshStyle,
+    measurer: &dyn TextMeasurer,
+    page_number: usize,
+    page_top: f64,
+) -> Vec<PageDecorationText> {
+    let page = &style.geometry.page;
+    let decoration = &style.geometry.page_decoration;
+    if !page.is_paginated() || !decoration.is_defined() {
+        return Vec::new();
+    }
+    let metrics = measurer.character_metrics(&style.fonts, ScriptCode::Latin, "Ag");
+    let ascent = metrics.ascent;
+    let descent = metrics.descent;
+    let mut out = Vec::new();
+    for position in PageTextPosition::ALL {
+        let Some(text) = decoration.text_at(position, page_number) else {
+            continue;
+        };
+        let width = measurer
+            .character_metrics(&style.fonts, ScriptCode::Latin, &text)
+            .advance;
+        let x = if position.is_left() {
+            page.margin_left
+        } else if position.is_right() {
+            page.page_width - page.margin_right - width
+        } else {
+            page.margin_left + (page.usable_width() - width) / 2.0
+        };
+        let y = if position.is_top() {
+            (page.margin_top / 2.0 + (ascent - descent) / 2.0).max(ascent)
+        } else {
+            (page.page_height - page.margin_bottom / 2.0 + (ascent - descent) / 2.0)
+                .min(page.page_height - descent)
+        };
+        out.push(PageDecorationText {
+            text,
+            x,
+            y: page_top + y,
+        });
+    }
+    out
 }
 
 #[cfg(test)]

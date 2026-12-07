@@ -26,7 +26,9 @@ use crate::model::{HieroglyphicText, ModelError, ModelResult};
 use crate::render::glyph_drawer::{EmbeddedGlyphOverlay, HieroglyphDrawer};
 use crate::render::layout::{build_view, LayoutContext};
 use crate::render::sign_annotations::{SignAnnotator, SvgSignAnnotationOptions};
-use crate::render::style::{apply_document_preferences, JSeshStyle};
+use crate::render::style::{
+    apply_document_preferences, apply_font_preferences, FontPreferences, JSeshStyle,
+};
 use crate::render::svg::{draw_svg, DrawContext, SignAnnotations, SvgOptions};
 use crate::render::text::{ApproximateTextMeasurer, TextMeasurer};
 use crate::render::view::MDCView;
@@ -48,6 +50,7 @@ pub struct RenderOptions<'a> {
     pub show_page_limits: bool,
     pub sign_annotations: Option<SignAnnotations<'a>>,
     pub mdc_metadata: Option<String>,
+    pub font_preferences: Option<FontPreferences>,
 }
 
 impl<'a> Default for RenderOptions<'a> {
@@ -69,6 +72,7 @@ impl<'a> Default for RenderOptions<'a> {
             show_page_limits: false,
             sign_annotations: None,
             mdc_metadata: None,
+            font_preferences: None,
         }
     }
 }
@@ -236,6 +240,9 @@ pub fn render_hieroglyphic_text_to_svg(
     if let Some(custom) = &options.style {
         style = custom.clone();
     }
+    if let Some(fp) = &options.font_preferences {
+        apply_font_preferences(fp, &mut style);
+    }
     let default_measurer = ApproximateTextMeasurer;
     let measurer = options.measurer.unwrap_or(&default_measurer);
     let laid_out = lay_out_model(text, style, &overlay, measurer)?;
@@ -267,6 +274,7 @@ pub fn render_mdc_to_svg(source: &str, options: &RenderOptions<'_>) -> Result<St
             SignAnnotations::Custom(c) => SignAnnotations::Custom(*c),
         }),
         mdc_metadata: options.mdc_metadata.clone(),
+        font_preferences: options.font_preferences.clone(),
     };
     let base_glyphs: &dyn GlyphProvider = match options.glyphs {
         Some(g) => g,
@@ -282,6 +290,9 @@ pub fn render_mdc_to_svg(source: &str, options: &RenderOptions<'_>) -> Result<St
     };
     if let Some(custom) = &opts_with_defaults.style {
         style = custom.clone();
+    }
+    if let Some(fp) = &opts_with_defaults.font_preferences {
+        apply_font_preferences(fp, &mut style);
     }
     let default_measurer = ApproximateTextMeasurer;
     let measurer = opts_with_defaults.measurer.unwrap_or(&default_measurer);

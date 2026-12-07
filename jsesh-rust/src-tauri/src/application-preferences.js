@@ -27,9 +27,9 @@ export const defaultApplicationPreferences = () => ({
     baseFontSize: 12,
     transliterationFont: 'Serif',
     transliterationFontSize: 12,
-    useUnicode: false,
+    useUnicode: true,
     useEmbeddedFont: true,
-    yodChoice: 'U0313',
+    yodChoice: 'UA7BD',
   },
   other: {
     uiScale: 0,
@@ -77,13 +77,12 @@ export const loadApplicationPreferences = () => {
 }
 
 export const applyStartupPreferences = preferences => {
-  const root = document.documentElement
-  root.lang = preferences.other.locale || navigator.language || 'en'
   applyLiveUiPreferences(preferences)
 }
 
 export const applyLiveUiPreferences = preferences => {
   const root = document.documentElement
+  root.lang = preferences.other.locale || navigator.language || 'en'
   root.classList.toggle('theme-dark', preferences.other.theme === 'DARK')
   root.style.zoom = String(preferences.other.uiScale || 1)
 }

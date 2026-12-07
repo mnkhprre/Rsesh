@@ -225,3 +225,63 @@ fn export_variants_honor_custom_glyph_provider_and_html_format() {
     .expect("html enum");
     assert!(String::from_utf8_lossy(&via_enum).contains("<!DOCTYPE html>"));
 }
+
+#[test]
+fn pdf_export_draws_per_page_decorations_and_exports_apply_font_preferences() {
+    let paginated_mdc = "++JSesh_page_width 120 +s\n\
+        ++JSesh_page_height 40 +s\n\
+        ++JSesh_margin_left 5 +s\n\
+        ++JSesh_margin_right 5 +s\n\
+        ++JSesh_margin_top 5 +s\n\
+        ++JSesh_margin_bottom 5 +s\n\
+        ++JSesh_page_number_position TOP_RIGHT +s\n\
+        ++JSesh_page_title_position TOP_RIGHT +s\n\
+        ++JSesh_page_title Stela +s\n\
+        ++JSesh_page_texts_alternate true +s\n\
+        A1-!-A1-!-A1";
+    let pdf = export_to_pdf(
+        paginated_mdc,
+        &PdfExportOptions {
+            paginated: true,
+            ..PdfExportOptions::default()
+        },
+    )
+    .expect("paginated decorated pdf");
+    let pdf_text = String::from_utf8_lossy(&pdf);
+    assert!(pdf_text.contains("(Stela - 1) Tj"));
+    assert!(pdf_text.contains("(Stela - 2) Tj"));
+
+    let prefs = jsesh_rust::render::style::FontPreferences {
+        base_font: Some("Courier".to_string()),
+        base_font_size: Some(15.0),
+        transliteration_font: Some("Georgia".to_string()),
+        use_unicode: Some(true),
+        use_embedded_font: Some(false),
+        yod_choice: Some("PLAIN_J".to_string()),
+        ..Default::default()
+    };
+
+    let svg = export_to_svg(
+        "+tani+s",
+        &SvgExportOptions {
+            font_preferences: Some(prefs.clone()),
+            ..SvgExportOptions::default()
+        },
+    )
+    .expect("svg with font prefs");
+    assert!(svg.contains("Georgia"));
+    assert!(!svg.contains("CharisSIL"));
+    assert!(svg.contains(">j</text>"));
+    assert!(!svg.contains('\u{A7BD}'));
+
+    let rtf = export_to_rtf(
+        "+lanj+s",
+        &RtfExportOptions {
+            mode: RtfExportMode::GroupedCadrats,
+            font_preferences: Some(prefs),
+            ..RtfExportOptions::default()
+        },
+    )
+    .expect("rtf with font prefs");
+    assert!(rtf.contains("Courier"));
+}

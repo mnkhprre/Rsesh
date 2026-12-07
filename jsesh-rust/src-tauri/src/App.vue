@@ -545,6 +545,7 @@
             :arrow-policy="appPreferences.other.arrowKeyPolicy"
             :arrow-direction="editorArrowDirection"
             :glyph-folder="appPreferences.fonts.glyphFolder"
+            :font-preferences="fontPreferencesPayload"
             @jsesh-change="onWysiwygChange"
           />
         </div>
@@ -702,14 +703,16 @@
             </select>
           </label>
           <label>RTF graphic format
-            <select v-model="preferencesDraft.export.graphicFormat">
+            <select v-model="preferencesDraft.export.graphicFormat" disabled>
               <option value="DEFAULT">Platform default</option>
               <option value="MACPICT">Mac PICT</option>
               <option value="WMF">WMF</option>
               <option value="EMF">EMF</option>
             </select>
           </label>
-          <label class="preferences-check"><input v-model="preferencesDraft.export.respectTextLayout" type="checkbox" /> Respect text layout</label>
+          <p class="preferences-note">RTF export currently embeds PNG images only.</p>
+          <label class="preferences-check"><input v-model="preferencesDraft.export.respectTextLayout" type="checkbox" disabled /> Respect text layout</label>
+          <p class="preferences-note">Document layout header settings are always applied on export.</p>
           <div class="preferences-grid">
             <label>Small quadrat height (pt)<input v-model.number="preferencesDraft.export.quadratHeightSmall" type="number" min="1" step="1" /></label>
             <label>Large quadrat height (pt)<input v-model.number="preferencesDraft.export.quadratHeightLarge" type="number" min="1" step="1" /></label>
@@ -729,7 +732,7 @@
           <p class="preferences-note">Choose default plain-text format for Copy and Export.</p>
           <label class="preferences-check"><input v-model="preferencesDraft.clipboard.rtf" type="checkbox" /> RTF</label>
           <label class="preferences-check"><input v-model="preferencesDraft.clipboard.pdf" type="checkbox" /> PDF</label>
-          <label class="preferences-check"><input v-model="preferencesDraft.clipboard.emf" type="checkbox" /> EMF</label>
+          <label class="preferences-check"><input v-model="preferencesDraft.clipboard.emf" type="checkbox" disabled /> EMF <span class="preferences-note">(not supported yet)</span></label>
           <label class="preferences-check"><input v-model="preferencesDraft.clipboard.image" type="checkbox" /> Bitmap image</label>
           <label class="preferences-check"><input v-model="preferencesDraft.clipboard.text" type="checkbox" /> Plain text</label>
           <fieldset :disabled="!preferencesDraft.clipboard.text">
@@ -792,6 +795,7 @@
               <option value="sv">Svenska</option>
             </select>
           </label>
+          <p class="preferences-note">Updates document language metadata; interface labels remain in English.</p>
           <label>Arrow-key policy
             <select v-model="preferencesDraft.other.arrowKeyPolicy">
               <option value="VISUAL">Visual direction</option>
@@ -1403,6 +1407,18 @@ const props = defineProps({
 })
 
 const appPreferences = ref(props.startupPreferences)
+const fontPreferencesPayload = computed(() => {
+  const fonts = appPreferences.value?.fonts || {}
+  return {
+    baseFont: fonts.baseFont || 'Serif',
+    baseFontSize: Number(fonts.baseFontSize) || 12,
+    transliterationFont: fonts.transliterationFont || 'Serif',
+    transliterationFontSize: Number(fonts.transliterationFontSize) || 12,
+    useUnicode: fonts.useUnicode !== false,
+    useEmbeddedFont: fonts.useEmbeddedFont !== false,
+    yodChoice: fonts.yodChoice || 'UA7BD',
+  }
+})
 const preferencesDraft = ref(defaultApplicationPreferences())
 const appVersion = ref('0.1.0')
 
@@ -2561,6 +2577,7 @@ const copyAsFormat = async (format) => {
         selectionMdc: selectedItemCount.value > 0 ? source : null,
         cadratHeight: targetHeight,
         userDir: appPreferences.value.fonts.glyphFolder || null,
+        fontPreferences: fontPreferencesPayload.value,
       })
       parseResult.value = `Copied ${format.toUpperCase()} to clipboard`
       return
@@ -2574,6 +2591,7 @@ const copyAsFormat = async (format) => {
           cadratHeight: targetHeight,
           background: 'transparent',
           userDir: appPreferences.value.fonts.glyphFolder || null,
+          fontPreferences: fontPreferencesPayload.value,
         })
         const raw = atob(b64)
         const bytes = new Uint8Array(raw.length)
@@ -3108,6 +3126,7 @@ const executeMergedExport = async (opts, explicitPath = '') => {
       }
     } else if (isTauri()) {
       const userDir = appPreferences.value.fonts.glyphFolder || null
+      const fontPreferences = fontPreferencesPayload.value
       if (opts.format === 'svg' && opts.background) {
         const svg = await invoke('render_mdc_to_svg', {
           mdc: source,
@@ -3115,6 +3134,7 @@ const executeMergedExport = async (opts, explicitPath = '') => {
           cadratHeight: opts.cadratHeight,
           background: true,
           userDir,
+          fontPreferences,
         })
         const { writeTextFile } = await import('@tauri-apps/plugin-fs')
         await writeTextFile(targetPath, svg)
@@ -3125,6 +3145,7 @@ const executeMergedExport = async (opts, explicitPath = '') => {
           cadratHeight: opts.cadratHeight,
           background: 'transparent',
           userDir,
+          fontPreferences,
         })
         const raw = atob(b64)
         const bytes = new Uint8Array(raw.length)
@@ -3143,6 +3164,7 @@ const executeMergedExport = async (opts, explicitPath = '') => {
           background: !!opts.background,
           transparent: !!opts.transparent,
           userDir,
+          fontPreferences,
         })
       }
     } else if (opts.format === 'svg') {
@@ -3223,6 +3245,7 @@ const runQuickPdfExport = async () => {
       selectionMdc: selection && selection.trim() ? selection : null,
       cadratHeight: appPreferences.value.export.quadratHeightFile || 18,
       userDir: appPreferences.value.fonts.glyphFolder || null,
+      fontPreferences: fontPreferencesPayload.value,
     })
     parseResult.value = `Quick PDF exported: ${recentFileLabel(savedPath)}`
   } catch (error) {
@@ -3571,6 +3594,7 @@ const renderMdcToSvg = async (source, cadratHeight) => {
     mdc: source,
     cadratHeight: cadratHeight || 45,
     userDir: appPreferences.value.fonts.glyphFolder || null,
+    fontPreferences: fontPreferencesPayload.value,
   })
 }
 

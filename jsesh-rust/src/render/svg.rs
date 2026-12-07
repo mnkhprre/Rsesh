@@ -19,7 +19,7 @@ use crate::render::style::{
 };
 use crate::render::svg_writer::{escape_xml, filled_path, num, stroked_path, PathBuilder};
 use crate::render::symbols::draw_special_symbol;
-use crate::render::text::TextMeasurer;
+use crate::render::text::{layout_page_decorations, TextMeasurer};
 use crate::render::view::{MDCView, Rect, ViewModel};
 use crate::shared_vocabulary::KerningAxis;
 
@@ -174,7 +174,7 @@ struct SvgViewDrawer<'a> {
 
 impl<'a> SvgViewDrawer<'a> {
     fn draw(&mut self, view: &MDCView) -> String {
-        self.draw_view(
+        let mut out = self.draw_view(
             view,
             0,
             PageTransform {
@@ -187,7 +187,23 @@ impl<'a> SvgViewDrawer<'a> {
             None,
             None,
             0,
-        )
+        );
+        let page = self.style.geometry.page;
+        if page.is_paginated() && self.style.geometry.page_decoration.is_defined() {
+            let page_count = page.page_count(view.height);
+            let font = &self.style.fonts.plain_font;
+            let color = &self.style.painting.black_color;
+            for page_idx in 0..page_count {
+                let page_number = page_idx + 1;
+                let page_top = page_idx as f64 * page.page_stride();
+                for dec in
+                    layout_page_decorations(&self.style, self.measurer, page_number, page_top)
+                {
+                    out.push_str(&text_element(&dec.text, dec.x, dec.y, font, color));
+                }
+            }
+        }
+        out
     }
 
     fn use_shape(&mut self, code: &str, shape: &CachedShape, color: &str) -> String {
