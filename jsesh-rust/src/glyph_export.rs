@@ -6,8 +6,8 @@
 //! (SVG path + fill rule).
 
 use crate::glyphs::{HorizontalGravity, LigatureZone, VerticalGravity};
-use crate::render::path::{path_bounds, PathSegment};
-use serde::{Deserialize, Serialize};
+use crate::render::path::{path_bounds, scaling, transform_path, PathSegment};
+use serde::Deserialize;
 use std::collections::{BTreeMap, HashMap};
 use std::path::{Path, PathBuf};
 
@@ -124,6 +124,15 @@ pub fn parse_jsesh_svg_glyph(svg: &str) -> Result<SourceGlyph, String> {
     if bounds.is_empty() {
         return Err("SVG contains no drawable geometry".to_string());
     }
+    // Mirror SVGSignSource: large glyphs (height > 60) are scaled to height/100.
+    let segments = if bounds.height > 60.0 {
+        let new_height = bounds.height / 100.0;
+        let scale = new_height / bounds.height;
+        transform_path(&segments, scaling(scale, scale))
+    } else {
+        segments
+    };
+    let bounds = path_bounds(&segments);
     let width = bounds.width;
     let height = bounds.height;
     let path_d = svg_path_string(&segments);
@@ -182,7 +191,7 @@ pub fn compute_ligature_zone(
     index: usize,
     even_odd: bool,
 ) -> Option<LigatureZone> {
-    let poly = flatten_segments(segments, 0.25);
+    let poly = flatten_segments(segments, 0.05);
     match index {
         0 => compute_first_area(&poly, bbox_w, bbox_h, even_odd),
         1 => compute_second_area(&poly, bbox_w, bbox_h, even_odd),
@@ -210,7 +219,7 @@ fn compute_third_area(
             y: p.y,
             width: p.x,
             height: MAXHEIGHT - p.y + 1.0,
-            horizontal_gravity: HorizontalGravity::Start,
+            horizontal_gravity: HorizontalGravity::Center,
             vertical_gravity: VerticalGravity::Bottom,
         });
     } else {
@@ -225,7 +234,7 @@ fn compute_third_area(
                 y: p.y,
                 width: p.x,
                 height: MAXHEIGHT - p.y + 1.0,
-                horizontal_gravity: HorizontalGravity::Start,
+                horizontal_gravity: HorizontalGravity::Center,
                 vertical_gravity: VerticalGravity::Bottom,
             };
         }
@@ -258,8 +267,8 @@ fn compute_first_area(
                 y: p.y,
                 width,
                 height,
-                horizontal_gravity: HorizontalGravity::Start,
-                vertical_gravity: VerticalGravity::Top,
+                horizontal_gravity: HorizontalGravity::Center,
+                vertical_gravity: VerticalGravity::Center,
             })
         }
     } else {
@@ -269,8 +278,8 @@ fn compute_first_area(
             y: p.y,
             width,
             height,
-            horizontal_gravity: HorizontalGravity::Start,
-            vertical_gravity: VerticalGravity::Top,
+            horizontal_gravity: HorizontalGravity::Center,
+            vertical_gravity: VerticalGravity::Center,
         })
     };
     if let Some(z) = zone.as_mut() {
@@ -684,15 +693,6 @@ struct GnutraceMappingEntry {
     char: u8,
 }
 
-#[derive(Serialize)]
-struct GlyphIndexFile {
-    format: i32,
-    a1: Option<serde_json::Value>,
-    canonical: serde_json::Value,
-    ligatures: serde_json::Value,
-    glyphs: serde_json::Map<String, serde_json::Value>,
-}
-
 pub fn export_glyph_data(
     config: &GlyphExportConfig,
 ) -> Result<GlyphExportResult, GlyphExportError> {
@@ -733,20 +733,27 @@ pub fn export_glyph_data(
     // Sort glyphs by ManuelDeCodage.getCodeComparator() (Gardiner order).
     let mut glyph_entries: Vec<(String, serde_json::Value)> = glyphs.into_iter().collect();
     glyph_entries.sort_by(|(a, _), (b, _)| crate::signs::compare_mdc_codes(a, b));
-    let mut glyphs_map = serde_json::Map::new();
-    for (k, v) in &glyph_entries {
-        glyphs_map.insert(k.clone(), v.clone());
-    }
 
-    let index = GlyphIndexFile {
-        format: 1,
-        a1,
-        canonical,
-        ligatures,
-        glyphs: glyphs_map,
-    };
-    let index_json = serde_json::to_string(&index)?;
-    std::fs::write(config.output_dir.join("glyph-index.json"), index_json)?;
+    // Build JSON manually to preserve glyph key order (serde_json::Map is BTreeMap by default).
+    let mut out = String::new();
+    out.push_str("{\"format\":1,");
+    out.push_str("\"a1\":");
+    out.push_str(&serde_json::to_string(&a1)?);
+    out.push_str(",\"canonical\":");
+    out.push_str(&serde_json::to_string(&canonical)?);
+    out.push_str(",\"ligatures\":");
+    out.push_str(&serde_json::to_string(&ligatures)?);
+    out.push_str(",\"glyphs\":{");
+    for (i, (k, v)) in glyph_entries.iter().enumerate() {
+        if i > 0 {
+            out.push(',');
+        }
+        out.push_str(&serde_json::to_string(k)?);
+        out.push(':');
+        out.push_str(&serde_json::to_string(v)?);
+    }
+    out.push_str("}}");
+    std::fs::write(config.output_dir.join("glyph-index.json"), out)?;
 
     // Copy font
     let fonts_dir = config.output_dir.join("fonts");
@@ -907,12 +914,66 @@ fn gravity_v(g: VerticalGravity) -> char {
 }
 
 fn svg_file_name_to_code(name: &str) -> String {
-    // Mirror GardinerCode.getCodeForFileName behavior used by ResourcesHieroglyphicShapeRepository.
-    // The list.txt stores the SVG file name; fileNameToCode strips ".svg" and uses GardinerCode.getCodeForFileName.
-    // For simple names like "A1" that's identity. For names that GardinerCode maps, we need same mapping.
-    // Most jseshGlyphs names are already the code; the JSesh font uses direct names.
-    // Keep it simple: return the name as-is (it matches for JSesh SVG sources).
-    name.to_owned()
+    gardiner_code_for_file_name(name).unwrap_or_else(|| name.to_owned())
+}
+
+/// Mirrors `GardinerCode.getCodeForFileName` (uppercased match, then normalized code).
+fn gardiner_code_for_file_name(fname: &str) -> Option<String> {
+    let upper = fname.to_ascii_uppercase();
+    let stop = upper.find('.').unwrap_or(upper.len());
+    let code = &upper[..stop];
+    if code.is_empty() {
+        return None;
+    }
+    // Uppercase Gardiner pattern: (US([0-9]+))?([A-Z]|AA|FF|NL|NU)([0-9]+)([A-Z]*)
+    let mut rest = code;
+    let mut user_id: u32 = 0;
+    if let Some(after) = rest.strip_prefix("US") {
+        let digit_count = after.bytes().take_while(|b| b.is_ascii_digit()).count();
+        if digit_count == 0 {
+            return None;
+        }
+        user_id = after[..digit_count].parse().ok()?;
+        rest = &after[digit_count..];
+    }
+    let (family, after_family) = if rest.len() >= 2
+        && rest.as_bytes()[0].is_ascii_uppercase()
+        && rest.as_bytes()[1].is_ascii_digit()
+    {
+        (&rest[..1], &rest[1..])
+    } else if rest.starts_with("AA") && rest.as_bytes().get(2).is_some_and(|b| b.is_ascii_digit()) {
+        ("Aa", &rest[2..])
+    } else if rest.starts_with("FF") && rest.as_bytes().get(2).is_some_and(|b| b.is_ascii_digit()) {
+        ("Ff", &rest[2..])
+    } else if rest.starts_with("NL") && rest.as_bytes().get(2).is_some_and(|b| b.is_ascii_digit()) {
+        ("NL", &rest[2..])
+    } else if rest.starts_with("NU") && rest.as_bytes().get(2).is_some_and(|b| b.is_ascii_digit()) {
+        ("NU", &rest[2..])
+    } else {
+        return None;
+    };
+    let digit_count = after_family
+        .bytes()
+        .take_while(|b| b.is_ascii_digit())
+        .count();
+    if digit_count == 0 {
+        return None;
+    }
+    let number: u32 = after_family[..digit_count].parse().ok()?;
+    let variant = &after_family[digit_count..];
+    if !variant.bytes().all(|b| b.is_ascii_alphabetic()) {
+        return None;
+    }
+    // Recompose using normal GardinerCode toString form.
+    let mut out = String::new();
+    if user_id != 0 {
+        out.push_str("US");
+        out.push_str(&user_id.to_string());
+    }
+    out.push_str(family);
+    out.push_str(&number.to_string());
+    out.push_str(variant);
+    Some(out)
 }
 
 fn canonical_code(code: &str) -> String {
