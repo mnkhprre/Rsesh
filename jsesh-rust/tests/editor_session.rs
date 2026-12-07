@@ -342,7 +342,7 @@ fn geometry_position_at_caret_area_and_alphabetic_item_areas() {
 
     // Multi-character alphabetic run maps 1-to-1 with text.top_items
     let text = parse_mdc_structural("A1-+lhello+s-B1").unwrap();
-    let glyphs_dir = Path::new(env!("CARGO_MANIFEST_DIR")).join("public/glyphs-data");
+    let glyphs_dir = Path::new(env!("CARGO_MANIFEST_DIR")).join("data/glyphs-data");
     let provider = FileGlyphProvider::new(glyphs_dir.to_str().unwrap()).unwrap();
     let overlay = EmbeddedGlyphOverlay::new(&provider, None);
     let laid_out = lay_out_model(

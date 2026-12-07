@@ -19,7 +19,7 @@ fn read_write_gly_round_trip() {
 #[test]
 fn read_real_gly_file() {
     let path = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
-        .join("../jsesh-texts/src/main/assets/jsesh-texts/O. DM 607.gly");
+        .join("assets/jsesh-texts/O. DM 607.gly");
     let doc = read_gly(path.to_str().unwrap()).expect("read real gly");
     assert!(doc
         .top_items

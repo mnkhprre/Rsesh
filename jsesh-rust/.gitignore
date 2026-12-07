@@ -1,6 +1,9 @@
 ﻿# Local JSesh Rust port artifacts
 node_modules/
 dist/
-public/glyphs-data
 src-tauri/target/
 src-tauri/gen/
+
+# Vendored assets must stay tracked despite the root `*.gly` rule.
+!assets/
+!assets/**

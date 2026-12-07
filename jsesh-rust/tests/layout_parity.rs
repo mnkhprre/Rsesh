@@ -265,8 +265,8 @@ fn manifest_dir() -> PathBuf {
 }
 
 fn glyph_provider() -> FileGlyphProvider {
-    let dir = manifest_dir().join("public").join("glyphs-data");
-    FileGlyphProvider::new(dir.to_str().expect("utf8 path")).expect("load public/glyphs-data")
+    let dir = manifest_dir().join("data").join("glyphs-data");
+    FileGlyphProvider::new(dir.to_str().expect("utf8 path")).expect("load data/glyphs-data")
 }
 
 fn fixtures_dir() -> PathBuf {
@@ -275,10 +275,6 @@ fn fixtures_dir() -> PathBuf {
 
 fn corpus_dir() -> PathBuf {
     manifest_dir()
-        .join("..")
-        .join("jsesh-texts")
-        .join("src")
-        .join("main")
         .join("assets")
         .join("jsesh-texts")
 }

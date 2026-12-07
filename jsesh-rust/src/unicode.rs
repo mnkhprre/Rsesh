@@ -104,13 +104,13 @@ pub mod controls {
 }
 
 const MDC2UNICODE_DATA: &str =
-    include_str!("../../jsesh/src/main/resources/jsesh/model/unicode/mdc2unicode.txt");
+    include_str!("../resources/jsesh/model/unicode/mdc2unicode.txt");
 const NAMEMDC_DATA: &str =
-    include_str!("../../jsesh/src/main/resources/jsesh/model/unicode/namemdc.csv");
+    include_str!("../resources/jsesh/model/unicode/namemdc.csv");
 const NAMEMDC_STATUS_DATA: &str =
-    include_str!("../../jsesh/src/main/resources/jsesh/model/unicode/namemdc-status.csv");
+    include_str!("../resources/jsesh/model/unicode/namemdc-status.csv");
 const ROTATION_VARIANTS_DATA: &str =
-    include_str!("../../jsesh/src/main/resources/jsesh/model/unicode/rotation-variants.txt");
+    include_str!("../resources/jsesh/model/unicode/rotation-variants.txt");
 
 /// Standardized rotation variation sequences from Unikemet (UAX #57).
 pub struct UnikemetData {

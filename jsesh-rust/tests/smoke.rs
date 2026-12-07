@@ -35,7 +35,7 @@ fn parse_real_gly_sample_does_not_panic() {
     // Small real JSesh text sample (from jsesh-texts). The Rust parser is still basic,
     // but it should skip headers and extract some sign codes without error.
     let path = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
-        .join("../jsesh-texts/src/main/assets/jsesh-texts/O. DM 607.gly");
+        .join("assets/jsesh-texts/O. DM 607.gly");
     let text = std::fs::read_to_string(&path).expect("read sample gly");
     let doc = parse_mdc(&text).expect("parse sample gly");
     let glyphs = doc

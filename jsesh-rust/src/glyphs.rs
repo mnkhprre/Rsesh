@@ -1,7 +1,7 @@
 /// Glyph/sign infrastructure.
 ///
 /// Loads the glyph index exported by `jseshJsExport`
-/// (`jsesh-js/packages/glyphs/data/glyph-index.json`) and lazily loads
+/// (`jsesh-rust/data/glyphs-data/glyph-index.json`) and lazily loads
 /// `glyphs/*.json` with caching, embedded document signs, and optional user
 /// font directory overrides.
 use crate::model::{ModelError, ModelResult};

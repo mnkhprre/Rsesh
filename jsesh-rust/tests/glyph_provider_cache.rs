@@ -4,7 +4,7 @@ use jsesh_rust::{FileGlyphProvider, GlyphProvider};
 
 fn data_dir() -> String {
     std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
-        .join("../jsesh-js/packages/glyphs/data")
+        .join("data/glyphs-data")
         .to_string_lossy()
         .into_owned()
 }

@@ -651,7 +651,7 @@ impl SignDatabase for InMemorySignDatabase {
 /// Convenience function to create a sign database instance
 pub fn create_sign_database() -> ModelResult<Box<dyn SignDatabase>> {
     let db = InMemorySignDatabase::from_sign_info_json(include_str!(
-        "../public/glyphs-data/sign-info.json"
+        "../data/glyphs-data/sign-info.json"
     ))?;
     Ok(Box::new(db))
 }

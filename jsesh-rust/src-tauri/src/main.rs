@@ -69,7 +69,7 @@ fn default_glyph_data_dir(app: Option<&tauri::AppHandle>) -> PathBuf {
     }
     Path::new(env!("CARGO_MANIFEST_DIR"))
         .join("..")
-        .join("public")
+        .join("data")
         .join("glyphs-data")
 }
 
@@ -1297,10 +1297,6 @@ fn corpus_root_dir(app: Option<&tauri::AppHandle>) -> Option<PathBuf> {
     }
     let dev_candidate = Path::new(env!("CARGO_MANIFEST_DIR"))
         .join("..")
-        .join("..")
-        .join("jsesh-texts")
-        .join("src")
-        .join("main")
         .join("assets")
         .join("jsesh-texts");
     dev_candidate.is_dir().then_some(dev_candidate)
@@ -1398,10 +1394,6 @@ fn list_templates_command(app: tauri::AppHandle) -> Result<Vec<TemplateItemPaylo
     candidates.push(
         Path::new(env!("CARGO_MANIFEST_DIR"))
             .join("..")
-            .join("..")
-            .join("jsesh-templates")
-            .join("src")
-            .join("main")
             .join("assets")
             .join("jsesh-templates"),
     );

@@ -10,7 +10,7 @@ use jsesh_rust::{read_gly, to_mdc, write_gly};
 
 fn corpus_dir() -> std::path::PathBuf {
     std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
-        .join("../jsesh-texts/src/main/assets/jsesh-texts")
+        .join("assets/jsesh-texts")
 }
 
 #[test]

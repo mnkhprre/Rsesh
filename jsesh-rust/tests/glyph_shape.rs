@@ -11,7 +11,7 @@ fn file_name_for_code_matches_jsesh() {
 #[test]
 fn load_real_glyph_shape() {
     let dir = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
-        .join("../jsesh-js/packages/glyphs/data/glyphs");
+        .join("data/glyphs-data/glyphs");
     let shape = load_glyph_shape(dir.to_str().unwrap(), "A1").expect("load shape");
     assert!(!shape.d.is_empty(), "SVG path data should not be empty");
 }

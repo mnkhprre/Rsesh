@@ -7,7 +7,7 @@ use jsesh_rust::{
 #[test]
 fn file_glyph_provider_loads_shape() {
     let data_dir =
-        std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../jsesh-js/packages/glyphs/data");
+        std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("data/glyphs-data");
     let provider = FileGlyphProvider::new(data_dir.to_str().unwrap()).expect("provider");
     assert!(provider.codes().len() > 100);
     let shape = provider.shape("A1").expect("shape A1");
@@ -34,7 +34,7 @@ fn file_glyph_provider_loads_shape() {
 #[test]
 fn file_glyph_provider_serves_embedded_sign_shape_size_and_zone() {
     let data_dir =
-        std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../jsesh-js/packages/glyphs/data");
+        std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("data/glyphs-data");
     let rendering = base64::encode(
         br#"{"w":12.5,"h":18.0,"d":"M 0 0 L 10 10 Z","zones":[[1.0,2.0,3.0,4.0,"ec"],null,null]}"#,
     );

@@ -9,7 +9,7 @@ use std::collections::{BTreeMap, BTreeSet};
 use std::sync::OnceLock;
 
 const SYSTEM_SIGN_DESCRIPTIONS_XML: &str =
-    include_str!("../../jsesh/src/main/resources/jsesh/glyphs/resources/signs_description.xml");
+    include_str!("../resources/jsesh/glyphs/resources/signs_description.xml");
 
 const DOCTYPE_PUBLIC: &str = "-//ORG/QENHERKHOPESHEF//DTD SIGNDESCRIPTION 1.0";
 const DOCTYPE_SYSTEM: &str = "sign_description.dtd";
