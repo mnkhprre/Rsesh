@@ -22,7 +22,7 @@ val exportFixtures = tasks.register<JavaExec>("exportFixtures") {
     systemProperty("java.awt.headless", "true")
     args(
         jsRoot.dir("fixtures/generated").asFile.absolutePath,
-        rootProject.layout.projectDirectory.dir("jsesh-texts/src/main/assets/jsesh-texts").asFile.absolutePath,
+        rootProject.layout.projectDirectory.dir("jsesh-rust/assets/jsesh-texts").asFile.absolutePath,
     )
 }
 
@@ -52,7 +52,7 @@ val exportPictures = tasks.register<JavaExec>("exportPictures") {
     systemProperty("java.awt.headless", "true")
     args(
         jsRoot.dir("fixtures/generated/pictures").asFile.absolutePath,
-        rootProject.layout.projectDirectory.dir("jsesh-texts/src/main/assets/jsesh-texts").asFile.absolutePath,
+        rootProject.layout.projectDirectory.dir("jsesh-rust/assets/jsesh-texts").asFile.absolutePath,
     )
 }
 

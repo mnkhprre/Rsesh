@@ -32,7 +32,7 @@ import jsesh.io.document.MDCDocumentReader;
 public class JseshTextsParsingTest {
 
     private static final Path JSESH_TEXTS_DIR = new File(
-            "../jsesh-texts/src/main/assets/jsesh-texts").toPath();
+            "../jsesh-rust/assets/jsesh-texts").toPath();
 
     @TestFactory
     List<DynamicTest> allJseshTextsParseCorrectly() throws IOException {

@@ -12,7 +12,7 @@ import { fileURLToPath } from "node:url";
 
 const here = dirname(fileURLToPath(import.meta.url));
 export const generatedDir = join(here, "../../../fixtures/generated");
-export const corpusDir = join(here, "../../../../jsesh-texts/src/main/assets/jsesh-texts");
+export const corpusDir = join(here, "../../../../jsesh-rust/assets/jsesh-texts");
 
 export const fixturesAvailable = existsSync(join(generatedDir, "parser-cases.json"));
 

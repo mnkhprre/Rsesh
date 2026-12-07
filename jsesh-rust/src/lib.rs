@@ -30,6 +30,7 @@ pub mod shared_vocabulary;
 pub mod sign_import;
 pub mod sign_info_editor;
 pub mod sign_info_events;
+pub mod sign_info_export;
 pub mod sign_info_xml;
 pub mod signs;
 pub mod tab_line;

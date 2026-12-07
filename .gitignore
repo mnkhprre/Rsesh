@@ -63,6 +63,7 @@ HELP.md
 /*.test
 temp/
 *.nogit.*
+# The `.gly` corpus lives in `jsesh-rust/assets/jsesh-texts` (re-included
+# there). The old `/jsesh-texts` rule hid the whole Java module, which would
+# silently swallow new files in it.
 *.gly
-*.gly
-/jsesh-texts

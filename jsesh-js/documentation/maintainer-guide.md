@@ -219,7 +219,7 @@ npm run build
 | `exportFixtures` | `fixtures/generated/`: `parser-cases.json`, `layout-cases.json`, `corpus/`, `layout/` |
 | `exportPictures` | `fixtures/generated/pictures/`: JSesh's own PNGs of the test texts (for the `compare` example) |
 
-The corpus is the set of `.gly` files in `jsesh-texts/src/main/assets/jsesh-texts` (about 200 real documents), plus the snippets listed in `ParserCases.java`.
+The corpus is the set of `.gly` files in `jsesh-rust/assets/jsesh-texts` (about 200 real documents), plus the snippets listed in `ParserCases.java`.
 
 ### npm scripts
 

@@ -6,8 +6,9 @@ The new system for publishing jsesh versions makes it difficult to include a sep
 
 ## Layout
 
-The raw text files live in `src/main/assets/`. The Gradle build zips that
-folder into `jsesh-texts.zip` and adds it as a resource at
+The raw text files now live in the Rust port, under
+`jsesh-rust/assets/jsesh-texts/` (single source of truth). The Gradle build
+zips that folder into `jsesh-texts.zip` and adds it as a resource at
 `jsesh/jseshtexts/jsesh-texts.zip`, so it ends up packaged inside this
 module's jar alongside `JSeshTextExporter`. No manual step is needed —
 `./gradlew build` regenerates the zip automatically.

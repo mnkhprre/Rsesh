@@ -599,6 +599,10 @@ impl<'a> SignDescriptionHandler<'a> {
                 if let Some(v) = attr_value(attrs, "linguistic") {
                     prop.set_attribute("linguistic", v);
                 }
+                // JSesh's `addVariant` registers the base sign before the sign itself.
+                if let Some(base) = attr_value(attrs, "baseSign") {
+                    self.model.register_code(base);
+                }
                 self.model.add(prop)?;
             }
             "isPartOf" => {
@@ -611,6 +615,8 @@ impl<'a> SignDescriptionHandler<'a> {
                     }
                 })?;
                 let mut prop = SignInfoProperty::named("contains", self.user_defined);
+                // JSesh's `addPartOf` registers the part before the containing sign.
+                self.model.register_code(&part_code);
                 prop.set_attribute(property_names::SIGN, base_sign);
                 prop.set_attribute("partCode", part_code);
                 self.model.add(prop)?;
@@ -625,6 +631,8 @@ impl<'a> SignDescriptionHandler<'a> {
                     }
                 })?;
                 let mut prop = SignInfoProperty::named("contains", self.user_defined);
+                // JSesh's `addPartOf` registers the part before the containing sign.
+                self.model.register_code(part_code);
                 prop.set_attribute(property_names::SIGN, base_sign);
                 prop.set_attribute("partCode", part_code);
                 self.model.add(prop)?;
@@ -669,11 +677,16 @@ impl<'a> SignDescriptionHandler<'a> {
                 self.model
                     .add_tag_label_values(tag, lang, label, self.user_defined)?;
             }
-            "isDeterminative" | "determinativeCategory" | "phantom" => {
-                if qname != "determinativeCategory" {
-                    self.update_current_sign(attrs);
-                }
+            "isDeterminative" => {
+                self.update_current_sign(attrs);
+                let code = self.require_current_sign()?.to_owned();
+                // JSesh's `addDeterminativeValue` registers the sign.
+                self.model.register_code(&code);
             }
+            "phantom" => {
+                self.update_current_sign(attrs);
+            }
+            "determinativeCategory" => {}
             other => return Err(SignDescriptionXmlError::UnhandledElement(other.to_owned())),
         }
 

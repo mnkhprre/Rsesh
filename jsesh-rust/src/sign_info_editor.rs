@@ -285,6 +285,13 @@ struct TagInfo {
 pub struct SignInfoModel {
     codes: Vec<String>,
     signs: HashMap<String, EditableSignInfo>,
+    /// Order in which codes were first requested, mirroring the insertion
+    /// order of JSesh's `signInfoMap` (used to reproduce the `values` order of
+    /// `sign-info.json`).
+    creation_order: Vec<String>,
+    /// Order in which signs received their first property, i.e. document order
+    /// (used for the `keyboard` lists of `sign-info.json`).
+    document_order: Vec<String>,
     tags: BTreeMap<String, TagInfo>,
     dirty: Arc<AtomicBool>,
     event_source: Arc<SignInfoModelEventSource>,
@@ -305,9 +312,12 @@ impl SignInfoModel {
             .iter()
             .map(|code| (code.clone(), EditableSignInfo::new(code.clone())))
             .collect();
+        let creation_order = codes.clone();
         Self {
             codes,
             signs,
+            creation_order,
+            document_order: Vec::new(),
             tags: BTreeMap::new(),
             dirty: Arc::new(AtomicBool::new(false)),
             event_source: Arc::new(SignInfoModelEventSource),
@@ -322,6 +332,14 @@ impl SignInfoModel {
             .filter(|code| !code.is_empty())
             .ok_or(SignInfoEditorError::MissingSignCode)?
             .to_owned();
+        let first_property = self
+            .signs
+            .get(&code)
+            .map(|sign| sign.property_list().is_empty())
+            .unwrap_or(true);
+        if first_property {
+            self.document_order.push(code.clone());
+        }
         self.get_or_create_sign(&code).add(property);
         self.set_dirty_flag();
         Ok(())
@@ -374,6 +392,23 @@ impl SignInfoModel {
 
     pub fn codes(&self) -> &[String] {
         &self.codes
+    }
+
+    /// Sign codes in first-request order (JSesh `signInfoMap` insertion order).
+    pub fn creation_order(&self) -> &[String] {
+        &self.creation_order
+    }
+
+    /// Sign codes in the order they received their first property (document order).
+    pub fn document_order(&self) -> &[String] {
+        &self.document_order
+    }
+
+    /// Records `code` as known, in the order JSesh's `getSignInfo` would first
+    /// create it. Used by the `sign-info.json` exporter to reproduce the
+    /// iteration order of JSesh's `HashMap`.
+    pub fn register_code(&mut self, code: &str) {
+        self.get_or_create_sign(code);
     }
 
     pub fn first_code(&self) -> Option<&str> {
@@ -533,6 +568,9 @@ impl SignInfoModel {
 
     fn get_or_create_sign(&mut self, code: &str) -> &mut EditableSignInfo {
         let parent = self.dirty_listener();
+        if !self.signs.contains_key(code) {
+            self.creation_order.push(code.to_owned());
+        }
         let sign = self
             .signs
             .entry(code.to_owned())

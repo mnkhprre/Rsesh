@@ -46,7 +46,7 @@ export default defineConfig({
   resolve: { conditions: ["source", ...defaultClientConditions] },
   plugins: [
     staticFolder("/glyph-data", resolve(here, "../packages/glyphs/data")),
-    staticFolder("/corpus", resolve(here, "../../jsesh-texts/src/main/assets/jsesh-texts")),
+    staticFolder("/corpus", resolve(here, "../../jsesh-rust/assets/jsesh-texts")),
     staticFolder("/pictures", resolve(here, "../fixtures/generated/pictures")),
   ],
   build: {

@@ -7,3 +7,8 @@ src-tauri/gen/
 # Vendored assets must stay tracked despite the root `*.gly` rule.
 !assets/
 !assets/**
+
+# Cargo binary targets: the root `.gitignore` drops every `bin/` directory
+# (Eclipse output), which would also hide `src/bin/*.rs`.
+!src/bin/
+!src/bin/**

@@ -68,6 +68,108 @@ pub fn is_well_formed_gardiner_code(code: &str) -> bool {
         .all(|b| b.is_ascii_alphabetic())
 }
 
+/// A Gardiner code parsed exactly like `jsesh.signcodes.GardinerCode`.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct GardinerCodeParts {
+    pub user_id: u32,
+    pub family_index: usize,
+    pub number: u32,
+    pub variant: String,
+}
+
+/// Gardiner families in JSesh's sort order.
+pub const GARDINER_FAMILIES: [&str; 29] = [
+    "A", "B", "C", "D", "E", "F", "G", "H", "I", "K", "L", "M", "N", "O", "P", "Q", "R", "S",
+    "T", "U", "V", "W", "X", "Y", "Z", "Aa", "Ff", "NU", "NL",
+];
+
+/// Parses a code exactly like `GardinerCode.createGardinerCode`:
+/// `(US[0-9]+)?([A-Z]|Aa|Ff|NL|NU)[0-9]+[A-Za-z]*`, case-sensitive.
+pub fn parse_gardiner_code_exact(code: &str) -> Option<GardinerCodeParts> {
+    let mut rest = code;
+    let mut user_id = 0;
+    if let Some(after) = rest.strip_prefix("US") {
+        let digit_count = after.bytes().take_while(|b| b.is_ascii_digit()).count();
+        if digit_count == 0 {
+            return None;
+        }
+        user_id = after[..digit_count].parse().ok()?;
+        rest = &after[digit_count..];
+    }
+
+    // The Java alternation tries `[A-Z]` first, then `Aa`, `Ff`, `NL`, `NU`.
+    let family = if rest.len() >= 2
+        && rest.as_bytes()[0].is_ascii_uppercase()
+        && rest.as_bytes()[1].is_ascii_digit()
+    {
+        &rest[..1]
+    } else {
+        ["Aa", "Ff", "NL", "NU"]
+            .into_iter()
+            .find(|family| {
+                rest.starts_with(family)
+                    && rest
+                        .as_bytes()
+                        .get(family.len())
+                        .is_some_and(|b| b.is_ascii_digit())
+            })?
+    };
+    let family_index = GARDINER_FAMILIES
+        .iter()
+        .position(|known| *known == family)?;
+
+    let after_family = &rest[family.len()..];
+    let digit_count = after_family
+        .bytes()
+        .take_while(|b| b.is_ascii_digit())
+        .count();
+    if digit_count == 0 {
+        return None;
+    }
+    let number = after_family[..digit_count].parse().ok()?;
+    let variant = &after_family[digit_count..];
+    if !variant.bytes().all(|b| b.is_ascii_alphabetic()) {
+        return None;
+    }
+    Some(GardinerCodeParts {
+        user_id,
+        family_index,
+        number,
+        variant: variant.to_owned(),
+    })
+}
+
+/// `GardinerCode.isWellFormedGardinerCode`: the code parses as a Gardiner code.
+pub fn is_well_formed_gardiner_code_exact(code: &str) -> bool {
+    parse_gardiner_code_exact(code).is_some()
+}
+
+/// Compares codes like `ManuelDeCodage.compareCodes` / `GardinerCode.compareTo`.
+///
+/// Gardiner codes sort first (family, number, variant, user id); non-Gardiner
+/// codes come after them and are compared as strings.
+pub fn compare_mdc_codes(left: &str, right: &str) -> Ordering {
+    match (
+        parse_gardiner_code_exact(left),
+        parse_gardiner_code_exact(right),
+    ) {
+        (Some(left_code), Some(right_code)) => left_code
+            .family_index
+            .cmp(&right_code.family_index)
+            .then(left_code.number.cmp(&right_code.number))
+            .then_with(|| {
+                left_code
+                    .variant
+                    .to_lowercase()
+                    .cmp(&right_code.variant.to_lowercase())
+            })
+            .then(left_code.user_id.cmp(&right_code.user_id)),
+        (Some(_), None) => Ordering::Less,
+        (None, Some(_)) => Ordering::Greater,
+        (None, None) => left.cmp(right),
+    }
+}
+
 /// Variant types considered during sign searches (`VariantTypeForSearches`).
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum SignVariantSearchType {
