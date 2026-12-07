@@ -494,7 +494,8 @@
             @click="insertPaletteSign(s.code)"
             @dragstart="startSignDrag($event, s.code)"
           >
-            <span class="sign-glyph">{{ s.unicode || s.code }}</span>
+            <span v-if="paletteGlyphSvgs[s.code]" class="sign-glyph-svg" aria-hidden="true" v-html="paletteGlyphSvgs[s.code]"></span>
+            <span v-else class="sign-glyph">{{ s.unicode || s.code }}</span>
             <span class="sign-code">{{ s.code }}</span>
           </button>
         </div>
@@ -1221,6 +1222,31 @@
       </section>
     </div>
 
+    <!-- JSesh inline current-line MdC bar -->
+    <div class="mdc-line-bar">
+      <span class="mdc-line-label" title="Current line Manuel de Codage (press Enter to apply)">MdC</span>
+      <input
+        ref="lineMdcInputRef"
+        v-model="lineMdcInput"
+        type="text"
+        class="mdc-line-input"
+        spellcheck="false"
+        placeholder="Current line MdC (e.g. A1-A2:G17)"
+        @focus="lineMdcFocused = true"
+        @blur="onLineMdcBlur"
+        @keydown.enter.prevent="applyLineMdc"
+        @keydown.esc.prevent="revertLineMdc"
+      />
+      <button
+        v-if="lineMdcDirty"
+        type="button"
+        class="tb tb-apply-line"
+        @mousedown.prevent
+        @click="applyLineMdc"
+        title="Apply current line MdC (Enter)"
+      >Apply</button>
+    </div>
+
     <!-- Status bar -->
     <div class="statusbar">
       <div class="status-left">
@@ -1525,9 +1551,14 @@ const wysiwygState = ref({
   inZone: false,
   inCartouche: false,
   hasSignAtCaret: false,
+  lineMdc: '',
 })
 const selectedItemCount = ref(0)
 const editorArrowDirection = ref('LEFT_TO_RIGHT')
+const lineMdcInputRef = ref(null)
+const lineMdcInput = ref('')
+const lineMdcFocused = ref(false)
+const lineMdcDirty = computed(() => lineMdcInput.value !== (wysiwygState.value.lineMdc ?? ''))
 
 const recentFiles = ref(loadRecentFiles())
 const currentDirectory = ref(loadWorkingDirectory())
@@ -1550,6 +1581,7 @@ const paletteSearchInput = ref(null)
 const searchPattern = ref('')
 const searchCount = ref(0)
 const searchResults = ref([])
+const paletteGlyphSvgs = ref({})
 const selectedFamily = ref('A')
 const allSignCodes = ref([])
 const allSigns = ref([])
@@ -1627,6 +1659,9 @@ const onWysiwygChange = (event) => {
   const prevMdc = wysiwygState.value.mdc
   wysiwygState.value = { ...detail }
   selectedItemCount.value = detail.selection
+  if (!lineMdcFocused.value && typeof detail.lineMdc === 'string') {
+    lineMdcInput.value = detail.lineMdc
+  }
   if (detail.mdc !== prevMdc) {
     mdcInput.value = documentHeader.value + detail.mdc
     if (!suppressNextDirty) isDirty.value = true
@@ -1648,11 +1683,39 @@ const setEditorBodyMdc = async (body, { undoable = false, dirty = false, header 
       wysiwygState.value = { ...editor.state }
       selectedItemCount.value = editor.state.selection
     }
+    if (!lineMdcFocused.value) {
+      lineMdcInput.value = editor?.state?.lineMdc ?? ''
+    }
     mdcInput.value = documentHeader.value + (editor?.state?.mdc ?? body)
     isDirty.value = dirty
   } finally {
     suppressNextDirty = false
   }
+}
+
+const onLineMdcBlur = () => {
+  lineMdcFocused.value = false
+}
+
+const applyLineMdc = async () => {
+  const editor = wysiwygEditor.value
+  if (!editor) return
+  const res = await editor.mutate('setCurrentLineMdc', lineMdcInput.value)
+  if (res?.applied) {
+    lineMdcInput.value = res.snapshot?.state?.lineMdc ?? (wysiwygState.value.lineMdc ?? '')
+    lineMdcFocused.value = false
+    if (res.message) parseResult.value = res.message
+    editor.focus()
+  } else {
+    parseResult.value = res?.message || 'Invalid MdC'
+    nextTick(() => lineMdcInputRef.value?.focus())
+  }
+}
+
+const revertLineMdc = () => {
+  lineMdcInput.value = wysiwygState.value.lineMdc ?? ''
+  lineMdcFocused.value = false
+  wysiwygEditor.value?.focus()
 }
 
 const applyHeaderOptionsToEditor = async (rawHeaderOrDoc) => {
@@ -3618,12 +3681,52 @@ const signsForFamily = (family) => {
   return source.filter(s => signFamilyOf(s) === f)
 }
 
+const ensurePaletteGlyphSvgs = async (items) => {
+  if (!isTauri() || !Array.isArray(items) || items.length === 0) return
+  const missing = []
+  const seen = new Set()
+  for (const item of items) {
+    const code = (item?.code || '').trim()
+    if (!code || seen.has(code)) continue
+    if (Object.prototype.hasOwnProperty.call(paletteGlyphSvgs.value, code)) continue
+    seen.add(code)
+    missing.push(code)
+  }
+  if (missing.length === 0) return
+  try {
+    const rendered = await invoke('render_sign_glyphs_batch', {
+      codes: missing,
+      userDir: appPreferences.value.fonts.glyphFolder || null,
+    })
+    const updates = {}
+    for (const code of missing) {
+      updates[code] = rendered?.[code] || ''
+    }
+    paletteGlyphSvgs.value = { ...paletteGlyphSvgs.value, ...updates }
+  } catch (error) {
+    console.error('Unable to render palette glyph previews:', error)
+  }
+}
+
+watch(showPalette, (open) => {
+  if (open) ensurePaletteGlyphSvgs(searchResults.value)
+})
+
+watch(
+  () => appPreferences.value.fonts.glyphFolder,
+  () => {
+    paletteGlyphSvgs.value = {}
+    if (searchResults.value.length) ensurePaletteGlyphSvgs(searchResults.value)
+  },
+)
+
 const selectCategory = (cat) => {
   selectedFamily.value = cat
   searchPattern.value = ''
   const list = signsForFamily(cat)
   searchResults.value = list.slice(0, 120)
   searchCount.value = list.length
+  ensurePaletteGlyphSvgs(searchResults.value)
 }
 
 const startSignDrag = (event, code) => {
@@ -3642,6 +3745,7 @@ const searchSigns = async () => {
     const results = JSON.parse(r).map(normalizeSignEntry)
     searchCount.value = results.length
     searchResults.value = results.slice(0, 120)
+    ensurePaletteGlyphSvgs(searchResults.value)
     return
   } catch {}
   const source = allSigns.value.length ? allSigns.value : allSignCodes.value.map(code => ({ code }))
@@ -3654,6 +3758,7 @@ const searchSigns = async () => {
     (s.description || '').toLowerCase().includes(ptn))
   searchCount.value = filtered.length
   searchResults.value = filtered.slice(0, 120)
+  ensurePaletteGlyphSvgs(searchResults.value)
 }
 
 // ============================================================
@@ -4328,6 +4433,21 @@ body {
 }
 .sign-btn:hover { background: #f0f6ff; border-color: #93c5fd; }
 .sign-glyph { font-size: 21px; line-height: 1.1; min-height: 23px; color: #111827; }
+.sign-glyph-svg {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  width: 100%;
+  height: 25px;
+  color: #111827;
+}
+.sign-glyph-svg svg {
+  width: 34px;
+  height: 23px;
+  max-width: 90%;
+  max-height: 23px;
+  display: block;
+}
 .sign-code { font-size: 9px; color: #6b7280; }
 .palette-caption {
   padding: 5px 8px;
@@ -4590,6 +4710,45 @@ body {
 .arrow-btn { min-height: 52px; padding: 6px; }
 .arrow-svg svg { max-height: 28px; width: auto; display: block; }
 
+/* JSesh inline current-line MdC bar */
+.mdc-line-bar {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  padding: 3px 10px;
+  background: #f7f8fa;
+  border-top: 1px solid #dfe2e6;
+}
+.mdc-line-label {
+  font-size: 11px;
+  font-weight: 600;
+  color: #5f6672;
+  user-select: none;
+  white-space: nowrap;
+}
+.mdc-line-input {
+  flex: 1;
+  min-width: 0;
+  height: 24px;
+  padding: 2px 8px;
+  border: 1px solid #d2d6dc;
+  border-radius: 4px;
+  background: #ffffff;
+  color: #1f2328;
+  font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+  font-size: 12px;
+}
+.mdc-line-input:focus {
+  outline: none;
+  border-color: #6b9ef2;
+  box-shadow: 0 0 0 2px rgba(107, 158, 242, 0.25);
+}
+.tb-apply-line {
+  min-height: 24px;
+  padding: 2px 8px;
+  font-size: 11px;
+}
+
 /* JSesh-style Status Bar */
 .statusbar {
   display: flex;
@@ -4656,6 +4815,7 @@ body {
 .theme-dark { background: #1e1f22; color: #dfe1e5; }
 .theme-dark .menubar,
 .theme-dark .toolbar,
+.theme-dark .mdc-line-bar,
 .theme-dark .statusbar,
 .theme-dark .family-bar,
 .theme-dark .find-bar,
@@ -4668,6 +4828,7 @@ body {
 }
 .theme-dark .menu-doc,
 .theme-dark .pane-count,
+.theme-dark .mdc-line-label,
 .theme-dark .status-right,
 .theme-dark .status-tag { color: #9da0a8; }
 .theme-dark .menu-dropdown,
@@ -4743,7 +4904,8 @@ body {
   border-color: #3c3f44;
 }
 .theme-dark .sign-btn:hover { background: #323b4e; border-color: #4c82d6; }
-.theme-dark .sign-glyph { color: #dfe1e5; }
+.theme-dark .sign-glyph,
+.theme-dark .sign-glyph-svg { color: #dfe1e5; }
 .theme-dark .sign-code,
 .theme-dark .empty-editor .muted { color: #9da0a8; }
 .theme-dark .status-chip { background: #393b40; color: #dfe1e5; }
@@ -4753,12 +4915,17 @@ body {
 .theme-dark .context-menu button { color: #dfe1e5; }
 .theme-dark .context-menu hr { border-color: #393b40; }
 .theme-dark .mdc-textarea,
+.theme-dark .mdc-line-input,
 .theme-dark .palette-search input,
 .theme-dark .find-bar input,
 .theme-dark .find-bar select {
   background: #1e1f22;
   color: #dfe1e5;
   border-color: #4a4d52;
+}
+.theme-dark .mdc-line-input:focus {
+  border-color: #4c82d6;
+  box-shadow: 0 0 0 2px rgba(76, 130, 214, 0.28);
 }
 .theme-dark .about-dialog,
 .theme-dark .preferences-dialog {

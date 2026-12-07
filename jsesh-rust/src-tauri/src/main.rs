@@ -995,6 +995,70 @@ fn get_glyph_shape(
     get_glyph_shape_json(&state.0, &code, data_path, user_path)
 }
 
+fn render_sign_glyphs_batch_helper(
+    provider: &dyn GlyphProvider,
+    codes: &[String],
+) -> std::collections::BTreeMap<String, String> {
+    let mut out = std::collections::BTreeMap::new();
+    for code in codes {
+        let trimmed = code.trim();
+        if trimmed.is_empty() || out.contains_key(code) {
+            continue;
+        }
+        let Ok(shape) = provider.shape(trimmed) else {
+            continue;
+        };
+        if shape.d.trim().is_empty() {
+            continue;
+        }
+        let bounds = jsesh_rust::render::path::path_bounds(
+            &jsesh_rust::render::path::parse_path(&shape.d),
+        );
+        if bounds.is_empty() {
+            continue;
+        }
+        let pad = (bounds.width.max(bounds.height) * 0.06).max(0.2);
+        let vx = bounds.x - pad;
+        let vy = bounds.y - pad;
+        let vw = bounds.width + 2.0 * pad;
+        let vh = bounds.height + 2.0 * pad;
+        let rule = if shape.even_odd {
+            r#" fill-rule="evenodd""#
+        } else {
+            ""
+        };
+        let svg = format!(
+            r#"<svg xmlns="http://www.w3.org/2000/svg" viewBox="{vx:.3} {vy:.3} {vw:.3} {vh:.3}" aria-hidden="true"><path d="{}"{rule} fill="currentColor"/></svg>"#,
+            shape.d
+        );
+        out.insert(code.clone(), svg);
+    }
+    out
+}
+
+#[tauri::command]
+fn render_sign_glyphs_batch(
+    app: tauri::AppHandle,
+    window: tauri::Window,
+    state: tauri::State<GlyphProviderState>,
+    editor_mgr: tauri::State<EditorManagerState>,
+    codes: Vec<String>,
+    data_dir: Option<String>,
+    user_dir: Option<String>,
+) -> Result<std::collections::BTreeMap<String, String>, String> {
+    let data_path = normalize_optional_dir(data_dir)
+        .unwrap_or_else(|| default_glyph_data_dir(Some(&app)));
+    let user_path = resolve_user_glyph_dir(user_dir, &editor_mgr, window.label());
+    let provider = {
+        let mut guard = state
+            .0
+            .lock()
+            .map_err(|e| format!("Glyph provider lock error: {e}"))?;
+        guard.get_or_load(data_path, user_path)?
+    };
+    Ok(render_sign_glyphs_batch_helper(&*provider, &codes))
+}
+
 // ============================================================
 // Phase 5: Desktop UI, Multi-Window, Document Settings, Corpus, Templates & Folder Search
 // ============================================================
@@ -2015,6 +2079,7 @@ fn editor_render(
         }
     }
     menu::sync_inner_cursor_menu(&app, win_state.session.inner_cursor());
+    menu::sync_wrap_lines_menu(&app, win_state.wrap_lines);
     build_editor_snapshot(win_state, true, &glyphs_state.0, data_dir)
 }
 
@@ -2323,6 +2388,10 @@ fn editor_mutate(
         "editTargetGroupMdc" => {
             let edited = arg.as_ref().and_then(|v| v.as_str()).unwrap_or("");
             jsesh_rust::editor::edit_target_group_mdc(s, edited)
+        }
+        "setCurrentLineMdc" => {
+            let edited = arg.as_ref().and_then(|v| v.as_str()).unwrap_or("");
+            jsesh_rust::editor::set_current_line_mdc(s, edited)
         }
         "numberSignIds" => jsesh_rust::editor::number_sign_ids(s),
         "stripSignIds" => jsesh_rust::editor::strip_sign_ids(s),
@@ -2853,14 +2922,28 @@ fn main() {
             });
             Ok(())
         })
-        .on_window_event(|window, event| {
-            if let tauri::WindowEvent::Destroyed = event {
+        .on_window_event(|window, event| match event {
+            tauri::WindowEvent::Focused(true) => {
+                if let Some(mgr) = window.try_state::<EditorManagerState>() {
+                    if let Ok(guard) = mgr.0.lock() {
+                        if let Some(win_state) = guard.get(window.label()) {
+                            menu::sync_inner_cursor_menu(
+                                window.app_handle(),
+                                win_state.session.inner_cursor(),
+                            );
+                            menu::sync_wrap_lines_menu(window.app_handle(), win_state.wrap_lines);
+                        }
+                    }
+                }
+            }
+            tauri::WindowEvent::Destroyed => {
                 if let Some(mgr) = window.try_state::<EditorManagerState>() {
                     if let Ok(mut guard) = mgr.0.lock() {
                         guard.remove(window.label());
                     }
                 }
             }
+            _ => {}
         })
         .manage(SignDatabaseState(sign_db))
         .manage(GlyphProviderState(Mutex::new(GlyphProviderCache::default())))
@@ -2887,6 +2970,7 @@ fn main() {
             list_sign_families,
             list_signs_for_family,
             get_glyph_shape,
+            render_sign_glyphs_batch,
             sync_sign_info_editor_model,
             get_sign_info_editor_model,
             get_element_type,
@@ -3088,6 +3172,14 @@ mod tests {
         let png_b64 = export_to_png_base64_helper(&*provider, "A1-G17", Some(1.0), None, None)
             .expect("png");
         assert!(png_b64.starts_with("iVBORw0KGgo"));
+
+        let batch = render_sign_glyphs_batch_helper(
+            &*provider,
+            &["A1".to_string(), "G17".to_string(), "MISSING_SIGN".to_string()],
+        );
+        assert!(batch.get("A1").is_some_and(|s| s.contains("<path d=") && s.contains("currentColor")));
+        assert!(batch.get("G17").is_some_and(|s| s.contains("viewBox=")));
+        assert!(!batch.contains_key("MISSING_SIGN"));
     }
 
     #[test]
@@ -3571,5 +3663,37 @@ mod tests {
         assert!(validate_external_url("https://evil.example/a b").is_err());
 
         let _ = std::fs::remove_dir_all(&temp_dir);
+    }
+
+    #[test]
+    fn editor_wrap_lines_defaults_true_and_wraps_snapshot() {
+        let sign_db = shared_sign_database().expect("sign database");
+        let cache = Mutex::new(GlyphProviderCache::default());
+        let data_dir = default_glyph_data_dir(None);
+        let mut windows = HashMap::new();
+        let win = ensure_editor_window(&mut windows, "main", sign_db, None);
+
+        assert!(win.wrap_lines);
+        assert!(win
+            .session
+            .set_mdc("A1-A2-G17-N35-X1-Q3-D21-D4-M17-V30-S29-I9", false));
+        win.client_width = 240.0;
+
+        let wrapped = build_editor_snapshot(win, true, &cache, data_dir.clone()).expect("wrapped");
+        let wrapped_max_y = wrapped
+            .areas
+            .iter()
+            .map(|a| a.y)
+            .fold(0.0_f64, f64::max);
+
+        win.wrap_lines = false;
+        let unwrapped = build_editor_snapshot(win, true, &cache, data_dir).expect("unwrapped");
+        let unwrapped_max_y = unwrapped
+            .areas
+            .iter()
+            .map(|a| a.y)
+            .fold(0.0_f64, f64::max);
+
+        assert!(wrapped_max_y > unwrapped_max_y);
     }
 }

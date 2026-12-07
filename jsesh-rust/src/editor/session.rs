@@ -106,6 +106,7 @@ pub struct EditorState {
     pub in_zone: bool,
     pub in_cartouche: bool,
     pub has_sign_at_caret: bool,
+    pub line_mdc: String,
 }
 
 /// Style options relevant to editing (`text_direction`, `text_orientation`).
@@ -209,6 +210,7 @@ impl EditorSession {
             in_zone: self.in_zone(),
             in_cartouche: self.in_cartouche(),
             has_sign_at_caret: self.has_sign_at_caret(),
+            line_mdc: self.current_line_mdc(),
         }
     }
 
@@ -292,6 +294,50 @@ impl EditorSession {
 
     pub fn in_cartouche(&self) -> bool {
         in_cartouche_prefix(&self.text, &self.caret_path)
+    }
+
+    pub fn replace_current_line(&mut self, items: &[TopItem]) {
+        self.clear_code();
+        self.retry = None;
+        self.error = None;
+        let (scope_path, start, end) = self.current_line_bounds();
+        self.save_for_undo();
+        if let Some(scope_items) = resolve_scope_items_mut(&mut self.text, &scope_path) {
+            scope_items.splice(start..end, items.iter().cloned());
+        }
+        let trailing_break = usize::from(items.last().is_some_and(TopItem::is_break));
+        let mut next = scope_path;
+        next.push(start + items.len().saturating_sub(trailing_break));
+        self.caret_path = canonicalize_path(&self.text, &next, self.granularity);
+        self.mark_path = None;
+    }
+
+    pub fn current_line_bounds(&self) -> (Vec<usize>, usize, usize) {
+        let scope_path = self.active_scope_path();
+        let items = resolve_scope_items(&self.text, &scope_path).unwrap_or(&self.text.top_items);
+        let caret = self.caret();
+        let (start, mut end) = crate::editor::tabs::line_bounds(items, caret);
+        if end < items.len() && items[end].is_break() {
+            end += 1;
+        }
+        (scope_path, start, end)
+    }
+
+    pub fn current_line_mdc(&self) -> String {
+        let (scope_path, start, end) = self.current_line_bounds();
+        let Some(items) = resolve_scope_items(&self.text, &scope_path) else {
+            return String::new();
+        };
+        if start >= end {
+            return String::new();
+        }
+        let slice = HieroglyphicText {
+            top_items: items[start..end].to_vec(),
+            metadata: crate::model::ModelMetadata::default(),
+        };
+        to_mdc(&slice)
+            .trim_end_matches(['\r', '\n'])
+            .replace(['\r', '\n'], " ")
     }
 
     pub fn has_sign_at_caret(&self) -> bool {
@@ -2187,5 +2233,39 @@ mod hierarchical_tests {
         assert!(!s.in_cartouche());
         s.insert_sign("D21");
         assert_eq!(s.state().mdc, "%zone[layout=lines,dir=lr](A1-D21-B1)");
+    }
+
+    #[test]
+    fn line_mdc_tracks_and_replaces_only_active_line() {
+        let mut s = EditorSession::new();
+        assert!(s.set_mdc("A1-A2!\nB1-B2", false));
+
+        // End of line 2 -> line_mdc shows only line 2
+        assert_eq!(s.state().line_mdc, "B1-B2");
+
+        // Move caret to line 1 (before '!') -> line_mdc includes trailing '!'
+        s.move_caret_path(vec![1], false);
+        assert_eq!(s.state().line_mdc, "A1-A2-!");
+
+        // Edit line 1 without disturbing line 2
+        let ok = crate::editor::set_current_line_mdc(&mut s, "C1-C2-C3!");
+        assert!(ok.applied);
+        assert_eq!(s.state().mdc, "C1-C2-C3-!\nB1-B2");
+        assert_eq!(s.state().line_mdc, "C1-C2-C3-!");
+
+        // Invalid MdC fails cleanly and leaves document untouched
+        let bad = crate::editor::set_current_line_mdc(&mut s, "A1-(");
+        assert!(!bad.applied);
+        assert_eq!(s.state().mdc, "C1-C2-C3-!\nB1-B2");
+
+        // Undo restores line 1
+        assert!(s.undo().is_some());
+        assert_eq!(s.state().mdc, "A1-A2-!\nB1-B2");
+        assert_eq!(s.state().line_mdc, "A1-A2-!");
+
+        // Clearing line 1 removes it cleanly
+        let cleared = crate::editor::set_current_line_mdc(&mut s, "");
+        assert!(cleared.applied);
+        assert_eq!(s.state().mdc, "B1-B2");
     }
 }

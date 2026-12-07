@@ -1245,6 +1245,23 @@ pub fn edit_target_group_mdc(session: &mut EditorSession, edited_mdc: &str) -> M
     }
 }
 
+pub fn set_current_line_mdc(session: &mut EditorSession, edited_mdc: &str) -> MutationOutcome {
+    let parsed = match parse_mdc_structural(edited_mdc) {
+        Ok(text) => text,
+        Err(err) => {
+            return MutationOutcome {
+                applied: false,
+                message: format!("Invalid MdC: {err:?}"),
+            };
+        }
+    };
+    session.replace_current_line(&parsed.top_items);
+    MutationOutcome {
+        applied: true,
+        message: "Updated current line MdC".to_string(),
+    }
+}
+
 fn zone_at_path<'a>(text: &'a HieroglyphicText, zone_path: &[usize]) -> Option<&'a Zone> {
     let (item_idx, scope_path) = zone_path.split_last()?;
     let items = resolve_scope_items(text, scope_path)?;

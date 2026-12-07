@@ -87,6 +87,7 @@ const state = ref({
   inZone: false,
   inCartouche: false,
   hasSignAtCaret: false,
+  lineMdc: '',
 })
 
 let laidOutWidth = 0
