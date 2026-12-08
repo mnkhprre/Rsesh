@@ -3,8 +3,8 @@
 //! Usage: `export-fixtures <outputDir> [corpusDir]`
 //! Currently exports `parser-cases.json`.
 
-use jsesh_rust::fixtures_export::export_parser_cases_json;
-use std::path::Path;
+use jsesh_rust::fixtures_export::{export_corpus, export_parser_cases_json};
+use std::path::{Path, PathBuf};
 
 fn main() {
     if let Err(error) = run() {
@@ -22,6 +22,22 @@ fn run() -> Result<(), Box<dyn std::error::Error>> {
     std::fs::create_dir_all(output_dir)?;
     let json = export_parser_cases_json()?;
     std::fs::write(output_dir.join("parser-cases.json"), json)?;
-    println!("Exported parser-cases.json to {}", output_dir.display());
+    let corpus_dir = args
+        .next()
+        .map(PathBuf::from)
+        .unwrap_or_else(default_corpus_dir);
+    let names = export_corpus(output_dir, &corpus_dir)?;
+    println!(
+        "Exported parser-cases.json and {} corpus files to {}",
+        names.len(),
+        output_dir.display()
+    );
     Ok(())
+}
+
+/// `assets/jsesh-texts` of the crate, when no corpus directory is given.
+fn default_corpus_dir() -> PathBuf {
+    PathBuf::from(env!("CARGO_MANIFEST_DIR"))
+        .join("assets")
+        .join("jsesh-texts")
 }

@@ -26,7 +26,17 @@ fn write_sequence(items: &[TopItem]) -> String {
     let mut wants_minus = true;
     let mut state = TopItemState::default();
     let mut red_closer = false;
-    for (index, item) in items.iter().enumerate() {
+    let mut index = 0;
+    while index < items.len() {
+        let item = &items[index];
+        // Java's model has no element for an empty text block, so it writes
+        // neither the block nor a separator.
+        if let TopItem::AlphabeticText(t) = item {
+            if t.text.is_empty() && t.script.as_deref() != Some("+") {
+                index += 1;
+                continue;
+            }
+        }
         let new_state = match item {
             TopItem::LineBreak(_) | TopItem::PageBreak(_) | TopItem::Zone(_) => {
                 TopItemState::default()
@@ -38,7 +48,27 @@ fn write_sequence(items: &[TopItem]) -> String {
         }
         wants_minus = true;
         red_closer = fix_toggles(&mut out, state, new_state, red_closer);
-        write_top_item(&mut out, &mut wants_minus, item);
+        // As in Java, consecutive characters of the same script and state form
+        // one text block, even when the parser split them around `+s`.
+        if let TopItem::AlphabeticText(first) = item {
+            let mut text = first.text.clone();
+            index += 1;
+            // `script == "+"` is a comment (`++...`): Java keeps comments as
+            // separate elements, so don't merge them into one block.
+            if first.script.as_deref() != Some("+") {
+                while let Some(TopItem::AlphabeticText(next)) = items.get(index) {
+                    if next.script != first.script || next.state != first.state {
+                        break;
+                    }
+                    text.push_str(&next.text);
+                    index += 1;
+                }
+            }
+            out.push_str(&alphabetic_mdc_parts(first.script.as_deref(), &text));
+        } else {
+            write_top_item(&mut out, &mut wants_minus, item);
+            index += 1;
+        }
         state = new_state;
     }
     fix_toggles(&mut out, state, TopItemState::default(), red_closer);
@@ -320,12 +350,16 @@ fn format_mdc_number(value: f32) -> String {
 }
 
 fn alphabetic_mdc(t: &AlphabeticText) -> String {
-    match &t.script {
+    alphabetic_mdc_parts(t.script.as_deref(), &t.text)
+}
+
+fn alphabetic_mdc_parts(script: Option<&str>, text: &str) -> String {
+    match script {
         Some(script) if !script.is_empty() => {
-            let escaped = t.text.replace('\\', "\\\\").replace('+', "\\+");
-            format!("+{}{}+s", script, escaped)
+            let escaped = text.replace('\\', "\\\\").replace('+', "\\+");
+            format!("+{script}{escaped}+s")
         }
-        _ => t.text.clone(),
+        _ => text.to_string(),
     }
 }
 
@@ -401,12 +435,36 @@ fn render_top_item_inline(item: &TopItem) -> String {
 fn render_children(children: &[TopItem]) -> String {
     let mut out = String::new();
     let mut wants_minus = true;
-    for (index, item) in children.iter().enumerate() {
+    let mut index = 0;
+    while index < children.len() {
+        let item = &children[index];
+        if let TopItem::AlphabeticText(t) = item {
+            if t.text.is_empty() && t.script.as_deref() != Some("+") {
+                index += 1;
+                continue;
+            }
+        }
         if index > 0 && wants_minus {
             out.push('-');
         }
         wants_minus = true;
-        write_top_item(&mut out, &mut wants_minus, item);
+        if let TopItem::AlphabeticText(first) = item {
+            let mut text = first.text.clone();
+            index += 1;
+            if first.script.as_deref() != Some("+") {
+                while let Some(TopItem::AlphabeticText(next)) = children.get(index) {
+                    if next.script != first.script || next.state != first.state {
+                        break;
+                    }
+                    text.push_str(&next.text);
+                    index += 1;
+                }
+            }
+            out.push_str(&alphabetic_mdc_parts(first.script.as_deref(), &text));
+        } else {
+            write_top_item(&mut out, &mut wants_minus, item);
+            index += 1;
+        }
     }
     out
 }

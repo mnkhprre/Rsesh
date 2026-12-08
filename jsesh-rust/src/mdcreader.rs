@@ -153,7 +153,7 @@ impl BuilderState {
         match item {
             AstTopItem::Cadrat(cadrat) => self.flatten_cadrat(out, cadrat),
             AstTopItem::AlphabeticText(t) => out.push(TopItem::AlphabeticText(AlphabeticText {
-                text: t.text.clone(),
+                text: normalize_alphabetic_text(&t.script_code, &t.text),
                 script: Some(t.script_code.clone()),
                 state: TopItemState::default(),
             })),
@@ -342,7 +342,7 @@ impl BuilderState {
             match item {
                 AstBasicItem::Cadrat(cadrat) => out.extend(self.build_cadrat_items(cadrat)),
                 AstBasicItem::AlphabeticText(t) => out.push(TopItem::AlphabeticText(AlphabeticText {
-                    text: t.text.clone(),
+                    text: normalize_alphabetic_text(&t.script_code, &t.text),
                     script: Some(t.script_code.clone()),
                     state: TopItemState::default(),
                 })),
@@ -366,7 +366,7 @@ impl BuilderState {
             match item {
                 AstBasicItem::Cadrat(cadrat) => self.flatten_cadrat(out, cadrat),
                 AstBasicItem::AlphabeticText(t) => out.push(TopItem::AlphabeticText(AlphabeticText {
-                    text: t.text.clone(),
+                    text: normalize_alphabetic_text(&t.script_code, &t.text),
                     script: Some(t.script_code.clone()),
                     state: TopItemState::default(),
                 })),
@@ -464,7 +464,7 @@ impl BuilderState {
             match item {
                 AstBasicItem::Cadrat(c) => self.flatten_cadrat(&mut out, c),
                 AstBasicItem::AlphabeticText(t) => out.push(TopItem::AlphabeticText(AlphabeticText {
-                    text: t.text.clone(),
+                    text: normalize_alphabetic_text(&t.script_code, &t.text),
                     script: Some(t.script_code.clone()),
                     state: TopItemState::default(),
                 })),
@@ -474,6 +474,32 @@ impl BuilderState {
         }
         out
     }
+}
+
+/// Alphabetic text as Java's `AlphabeticCharacter.fromMdcText` stores it:
+/// newlines, carriage returns and tabs become spaces (they have no character
+/// of their own in the model). Transliteration case markers (`^x`) stay in
+/// the text, as the writer re-emits them.
+fn normalize_alphabetic_text(script_code: &str, text: &str) -> String {
+    let mut result = String::with_capacity(text.len());
+    let transliteration = script_code == "t";
+    // In transliteration, `^` marks the next letter as uppercase and is not
+    // itself text. Runs of `^` set the same flag; a trailing run has no letter
+    // to mark and disappears (as in `AlphabeticCharacter.fromMdcText`).
+    let mut uppercase_next = false;
+    for c in text.chars() {
+        let c = if matches!(c, '\n' | '\r' | '\t') { ' ' } else { c };
+        if transliteration && c == '^' {
+            uppercase_next = true;
+            continue;
+        }
+        if uppercase_next {
+            result.push('^');
+            uppercase_next = false;
+        }
+        result.push(c);
+    }
+    result
 }
 
 fn line_alignment_of(options: &AstOptionList) -> LineAlignment {

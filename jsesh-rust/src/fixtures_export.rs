@@ -397,3 +397,101 @@ pub fn export_parser_cases_json() -> Result<String, FixturesExportError> {
     }
     Ok(serde_json::to_string(&cases)?)
 }
+
+// ---------------------------------------------------------------------------
+// Corpus fixtures (`corpus/<name>.json`, `corpus/index.json`)
+// ---------------------------------------------------------------------------
+
+use crate::document_preferences::{
+    document_preferences_from_map, document_preferences_to_map,
+};
+use crate::io::{decode_gly_bytes, parse_jsesh_header};
+use std::collections::BTreeMap;
+use std::path::Path;
+
+/// One `corpus/<name>.json`: the document header preferences, the AST of the
+/// body (philology read as signs) and the MdC written back from the model.
+#[derive(Serialize)]
+struct CorpusCaseOut {
+    file: String,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    ast: Option<Value>,
+    #[serde(rename = "astError", skip_serializing_if = "Option::is_none")]
+    ast_error: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    preferences: Option<BTreeMap<String, String>>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    written: Option<String>,
+    #[serde(rename = "writtenError", skip_serializing_if = "Option::is_none")]
+    written_error: Option<String>,
+}
+
+/// The `.gly` files of `corpus_dir`, sorted by name (as Java's `Files.list`.
+/// `sorted()` does).
+pub fn corpus_file_names(corpus_dir: &Path) -> Result<Vec<String>, FixturesExportError> {
+    let mut names = Vec::new();
+    for entry in std::fs::read_dir(corpus_dir)? {
+        let entry = entry?;
+        if !entry.file_type()?.is_file() {
+            continue;
+        }
+        let name = entry.file_name().to_string_lossy().to_string();
+        if name.ends_with(".gly") {
+            names.push(name);
+        }
+    }
+    names.sort();
+    Ok(names)
+}
+
+/// Writes `corpus/<name>.json` for every `.gly` file and `corpus/index.json`.
+pub fn export_corpus(output_dir: &Path, corpus_dir: &Path) -> Result<Vec<String>, FixturesExportError> {
+    let corpus_out = output_dir.join("corpus");
+    std::fs::create_dir_all(&corpus_out)?;
+    let names = corpus_file_names(corpus_dir)?;
+    for name in &names {
+        let path = corpus_dir.join(name);
+        let json = serde_json::to_string(&export_corpus_case(&path)?)?;
+        let json_name = format!("{}.json", name.trim_end_matches(".gly"));
+        std::fs::write(corpus_out.join(json_name), json)?;
+    }
+    std::fs::write(
+        corpus_out.join("index.json"),
+        serde_json::to_string(&names)?,
+    )?;
+    Ok(names)
+}
+
+fn export_corpus_case(path: &Path) -> Result<CorpusCaseOut, FixturesExportError> {
+    let file = path
+        .file_name()
+        .map(|n| n.to_string_lossy().to_string())
+        .unwrap_or_default();
+    let bytes = std::fs::read(path)?;
+    let source = decode_gly_bytes(&bytes);
+    let (_properties, body) = parse_jsesh_header(&source);
+    let (ast, ast_error) = parse_ast(body, true);
+
+    let (preferences, written, written_error) = match crate::read_gly(
+        path.to_str().unwrap_or_default(),
+    ) {
+        Ok(text) => {
+            let prefs = document_preferences_from_map(&text.metadata.header_properties);
+            (
+                Some(document_preferences_to_map(&prefs).into_iter().collect()),
+                Some(to_mdc(&text)),
+                None,
+            )
+        }
+        Err(error) => (None, None, Some(format!("{error:?}"))),
+    };
+
+    Ok(CorpusCaseOut {
+        file,
+        ast,
+        ast_error,
+        preferences,
+        written,
+        written_error,
+    })
+}

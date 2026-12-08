@@ -61,7 +61,9 @@ pub enum MdcSymbolCode {
     EndCartouche,
     BeginPhil,
     EndPhil,
+    #[serde(rename = "LPAREN")]
     LParen,
+    #[serde(rename = "RPAREN")]
     RParen,
     Overwrite,
     Amp,

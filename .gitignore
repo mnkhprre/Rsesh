@@ -67,3 +67,4 @@ temp/
 # there). The old `/jsesh-texts` rule hid the whole Java module, which would
 # silently swallow new files in it.
 *.gly
+jsesh-rust/assets/.DS_Store

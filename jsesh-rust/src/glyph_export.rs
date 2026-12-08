@@ -119,30 +119,88 @@ pub struct SourceGlyph {
 }
 
 pub fn parse_jsesh_svg_glyph(svg: &str) -> Result<SourceGlyph, String> {
-    let (segments, even_odd) = crate::sign_import::extract_svg_segments(svg)?;
-    let bounds = path_bounds(&segments);
+    // Mirror Java SVGSignSource + ShapeChar:
+    // - parse raw paths (no SVG transforms)
+    // - fixShape(): translate to origin using flattened bounds (flatness 0.01)
+    // - if height > 60: scaleToHeight(height/100) which also calls fixShape()
+    // - Java stores geometry as float (GeneralPath/Path2D.Float), so round.
+    let (segments, even_odd) = crate::sign_import::extract_svg_segments_raw(svg, false)?;
+    let segments = round_f32_segments(segments);
+    let mut segments = fix_shape(segments);
+    let bounds = flattened_bounds(&segments, 0.01);
     if bounds.is_empty() {
         return Err("SVG contains no drawable geometry".to_string());
     }
-    // Mirror SVGSignSource: large glyphs (height > 60) are scaled to height/100.
-    let segments = if bounds.height > 60.0 {
+    if bounds.height > 60.0 {
         let new_height = bounds.height / 100.0;
-        let scale = new_height / bounds.height;
-        transform_path(&segments, scaling(scale, scale))
-    } else {
-        segments
-    };
-    let bounds = path_bounds(&segments);
-    let width = bounds.width;
-    let height = bounds.height;
+        let scale = (new_height / bounds.height) as f32 as f64;
+        segments = crate::render::path::transform_path(
+            &segments,
+            crate::render::path::scaling(scale, scale),
+        );
+        segments = round_f32_segments(segments);
+        segments = fix_shape(segments);
+    }
+    let bounds = flattened_bounds(&segments, 0.01);
     let path_d = svg_path_string(&segments);
     Ok(SourceGlyph {
-        width,
-        height,
+        width: bounds.width,
+        height: bounds.height,
         path_d,
         even_odd,
         segments,
     })
+}
+
+fn round_f32_segments(segments: Vec<PathSegment>) -> Vec<PathSegment> {
+    fn f(v: f64) -> f64 { (v as f32) as f64 }
+    segments
+        .into_iter()
+        .map(|s| match s {
+            PathSegment::M(x, y) => PathSegment::M(f(x), f(y)),
+            PathSegment::L(x, y) => PathSegment::L(f(x), f(y)),
+            PathSegment::Q(x1, y1, x, y) => PathSegment::Q(f(x1), f(y1), f(x), f(y)),
+            PathSegment::C(x1, y1, x2, y2, x, y) => {
+                PathSegment::C(f(x1), f(y1), f(x2), f(y2), f(x), f(y))
+            }
+            PathSegment::Z => PathSegment::Z,
+        })
+        .collect()
+}
+
+/// Like ShapeChar.fixShape(): translate so minX/minY become 0.
+fn fix_shape(segments: Vec<PathSegment>) -> Vec<PathSegment> {
+    let bounds = flattened_bounds(&segments, 0.01);
+    if bounds.is_empty() {
+        return segments;
+    }
+    round_f32_segments(crate::render::path::transform_path(
+        &segments,
+        crate::render::path::translation(-bounds.min_x(), -bounds.min_y()),
+    ))
+}
+
+/// Bounds of a path after flattening curves with the given tolerance, like
+/// Java's `Path2D.getPathIterator(null, flatness).getBounds2D()`.
+fn flattened_bounds(segments: &[PathSegment], flatness: f64) -> crate::render::view::Rect {
+    let polys = flatten_segments(segments, flatness);
+    let mut min_x = f64::INFINITY;
+    let mut min_y = f64::INFINITY;
+    let mut max_x = f64::NEG_INFINITY;
+    let mut max_y = f64::NEG_INFINITY;
+    for contour in polys {
+        for p in contour {
+            if p.x < min_x { min_x = p.x; }
+            if p.y < min_y { min_y = p.y; }
+            if p.x > max_x { max_x = p.x; }
+            if p.y > max_y { max_y = p.y; }
+        }
+    }
+    if min_x.is_infinite() {
+        crate::render::view::Rect::default()
+    } else {
+        crate::render::view::Rect::new(min_x, min_y, max_x - min_x, max_y - min_y)
+    }
 }
 
 fn svg_path_string(segments: &[PathSegment]) -> String {

@@ -535,6 +535,16 @@ fn arc_to_cubics(
 }
 
 pub fn extract_svg_segments(xml: &str) -> Result<(Vec<PathSegment>, bool), String> {
+    extract_svg_segments_impl(xml, true)
+}
+
+/// Like [`extract_svg_segments`] but optionally ignoring SVG `transform` attributes
+/// (matches Java SVGSignSource, which does not apply transforms).
+pub fn extract_svg_segments_raw(xml: &str, apply_transforms: bool) -> Result<(Vec<PathSegment>, bool), String> {
+    extract_svg_segments_impl(xml, apply_transforms)
+}
+
+fn extract_svg_segments_impl(xml: &str, apply_transforms: bool) -> Result<(Vec<PathSegment>, bool), String> {
     let mut segments = Vec::new();
     let mut even_odd = false;
     let mut group_stack: Vec<Matrix> = vec![IDENTITY];

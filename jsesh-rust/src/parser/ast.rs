@@ -24,7 +24,7 @@ pub enum AstOptionValue {
 }
 
 /// One `name` or `name=value` option.
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Debug, Clone, PartialEq, Eq, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct AstOption {
     pub name: String,
@@ -32,7 +32,7 @@ pub struct AstOption {
 }
 
 /// The raw options given between brackets (empty if none).
-#[derive(Debug, Clone, PartialEq, Eq, Default, Serialize, Deserialize)]
+#[derive(Debug, Clone, PartialEq, Eq, Default, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct AstOptionList {
     pub options: Vec<AstOption>,
@@ -45,7 +45,7 @@ impl AstOptionList {
 }
 
 /// An `\name` or `\name123` sign modifier.
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Debug, Clone, PartialEq, Eq, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct AstModifier {
     pub name: String,
@@ -54,7 +54,7 @@ pub struct AstModifier {
 }
 
 /// The modifiers attached to a sign.
-#[derive(Debug, Clone, PartialEq, Eq, Default, Serialize, Deserialize)]
+#[derive(Debug, Clone, PartialEq, Eq, Default, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct AstModifierList {
     pub modifiers: Vec<AstModifier>,
@@ -81,6 +81,7 @@ pub struct AstHieroglyph {
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct AstLigature {
+    #[serde(serialize_with = "serialize_hieroglyph_nodes")]
     pub hieroglyphs: Vec<AstHieroglyph>,
 }
 
@@ -88,6 +89,7 @@ pub struct AstLigature {
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct AstAbsoluteGroup {
+    #[serde(serialize_with = "serialize_hieroglyph_nodes")]
     pub hieroglyphs: Vec<AstHieroglyph>,
 }
 
@@ -95,7 +97,9 @@ pub struct AstAbsoluteGroup {
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct AstOverwrite {
+    #[serde(serialize_with = "serialize_hieroglyph_node")]
     pub first: AstHieroglyph,
+    #[serde(serialize_with = "serialize_hieroglyph_node")]
     pub second: AstHieroglyph,
 }
 
@@ -161,6 +165,7 @@ pub struct AstKerning {
 #[serde(rename_all = "camelCase")]
 pub struct AstComplexLigature {
     pub before_group: Option<Box<AstInnerGroup>>,
+    #[serde(serialize_with = "serialize_hieroglyph_node")]
     pub hieroglyph: AstHieroglyph,
     pub after_group: Option<Box<AstInnerGroup>>,
 }
@@ -184,7 +189,7 @@ pub enum AstInnerGroup {
 }
 
 /// A horizontal row of signs (`A1*A2`).
-#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[derive(Debug, Clone, PartialEq, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct AstHBox {
     pub elements: Vec<AstInnerGroup>,
@@ -308,21 +313,21 @@ pub enum AstBasicItem {
 }
 
 /// A list of [`AstTopItem`].
-#[derive(Debug, Clone, PartialEq, Default, Serialize, Deserialize)]
+#[derive(Debug, Clone, PartialEq, Default, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct AstTopItemList {
     pub items: Vec<AstTopItem>,
 }
 
 /// A list of [`AstBasicItem`].
-#[derive(Debug, Clone, PartialEq, Default, Serialize, Deserialize)]
+#[derive(Debug, Clone, PartialEq, Default, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct AstBasicItemList {
     pub items: Vec<AstBasicItem>,
 }
 
 /// The root of the literal MdC document.
-#[derive(Debug, Clone, PartialEq, Default, Serialize, Deserialize)]
+#[derive(Debug, Clone, PartialEq, Default, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct AstDocument {
     pub top_items: AstTopItemList,
@@ -372,4 +377,83 @@ impl AstOptionList {
                 .collect(),
         }
     }
+}
+
+// ---- Java-compatible JSON for the list/option records -----------------------
+// Java's `ExportFixtures` writer emits every `Ast*` record as an object whose
+// `nodeType` is the record name without the `Ast` prefix, followed by the
+// record components. Enums use `#[serde(tag = "nodeType")]`; the plain records
+// below need the field injected explicitly.
+
+macro_rules! ast_record_serialize {
+    ($ty:ty, $node:literal, $count:literal, $($field:literal => $accessor:ident),+ $(,)?) => {
+        impl serde::Serialize for $ty {
+            fn serialize<S>(&self, serializer: S) -> Result<S::Ok, S::Error>
+            where
+                S: serde::Serializer,
+            {
+                use serde::ser::SerializeStruct;
+                let mut state = serializer.serialize_struct($node, $count)?;
+                state.serialize_field("nodeType", $node)?;
+                $(state.serialize_field($field, &self.$accessor)?;)+
+                state.end()
+            }
+        }
+    };
+}
+
+ast_record_serialize!(AstOption, "Option", 3, "name" => name, "value" => value);
+ast_record_serialize!(AstOptionList, "OptionList", 2, "options" => options);
+ast_record_serialize!(AstModifier, "Modifier", 3, "name" => name, "value" => value);
+ast_record_serialize!(AstModifierList, "ModifierList", 2, "modifiers" => modifiers);
+ast_record_serialize!(AstTopItemList, "TopItemList", 2, "items" => items);
+ast_record_serialize!(AstBasicItemList, "BasicItemList", 2, "items" => items);
+ast_record_serialize!(AstDocument, "Document", 2, "topItems" => top_items);
+
+ast_record_serialize!(AstHBox, "HBox", 2, "elements" => elements);
+
+/// A sign, written like Java's `Json` writer: `nodeType` first, then the
+/// record components. Used when a sign is nested in another record (a
+/// ligature, an overwrite group...), where the enum tag does not provide the
+/// `nodeType`.
+struct HieroglyphNode<'a>(&'a AstHieroglyph);
+
+impl Serialize for HieroglyphNode<'_> {
+    fn serialize<S>(&self, serializer: S) -> Result<S::Ok, S::Error>
+    where
+        S: serde::Serializer,
+    {
+        use serde::ser::SerializeStruct;
+        let h = self.0;
+        let mut state = serializer.serialize_struct("Hieroglyph", 9)?;
+        state.serialize_field("nodeType", "Hieroglyph")?;
+        state.serialize_field("isGrammar", &h.is_grammar)?;
+        state.serialize_field("type", &h.sign_type)?;
+        state.serialize_field("code", &h.code)?;
+        state.serialize_field("modifiers", &h.modifiers)?;
+        state.serialize_field("endingCode", &h.ending_code)?;
+        state.serialize_field("x", &h.x)?;
+        state.serialize_field("y", &h.y)?;
+        state.serialize_field("scale", &h.scale)?;
+        state.end()
+    }
+}
+
+fn serialize_hieroglyph_node<S>(h: &AstHieroglyph, serializer: S) -> Result<S::Ok, S::Error>
+where
+    S: serde::Serializer,
+{
+    HieroglyphNode(h).serialize(serializer)
+}
+
+fn serialize_hieroglyph_nodes<S>(list: &[AstHieroglyph], serializer: S) -> Result<S::Ok, S::Error>
+where
+    S: serde::Serializer,
+{
+    use serde::ser::SerializeSeq;
+    let mut seq = serializer.serialize_seq(Some(list.len()))?;
+    for h in list {
+        seq.serialize_element(&HieroglyphNode(h))?;
+    }
+    seq.end()
 }
