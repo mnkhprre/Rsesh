@@ -6,7 +6,7 @@
 //! (SVG path + fill rule).
 
 use crate::glyphs::{HorizontalGravity, LigatureZone, VerticalGravity};
-use crate::render::path::{path_bounds, scaling, transform_path, PathSegment};
+use crate::render::path::PathSegment;
 use serde::Deserialize;
 use std::collections::{BTreeMap, HashMap};
 use std::path::{Path, PathBuf};

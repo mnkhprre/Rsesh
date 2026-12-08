@@ -498,6 +498,35 @@ function run(argv) {
         }
         return Ok(());
     }
+    #[cfg(target_os = "macos")]
+    {
+        // pbcopy only accepts plain text. Use JXA's AppKit bridge so the
+        // pasteboard receives the actual RTF/PDF UTI and not a file path.
+        let encoded = jsesh_rust::base64::encode(bytes);
+        let uti = if kind == "pdf" { "com.adobe.pdf" } else { "public.rtf" };
+        let script = r#"
+ObjC.import('AppKit');
+const args = $.NSProcessInfo.processInfo.arguments;
+const payload = args.objectAtIndex(args.count - 2);
+const uti = args.objectAtIndex(args.count - 1);
+const data = $.NSData.alloc.initWithBase64EncodedStringOptions($(payload), 0);
+if (!data) throw new Error('Unable to decode clipboard payload');
+const pasteboard = $.NSPasteboard.generalPasteboard;
+pasteboard.clearContents;
+if (!pasteboard.setDataForType(data, $(uti))) throw new Error('Unable to write the macOS pasteboard');
+"#;
+        let output = std::process::Command::new("osascript")
+            .args(["-l", "JavaScript", "-e", script, "--", &encoded, uti])
+            .output()
+            .map_err(|e| format!("macOS pasteboard failed: {e}"))?;
+        if output.status.success() {
+            return Ok(());
+        }
+        return Err(format!(
+            "macOS pasteboard failed: {}",
+            String::from_utf8_lossy(&output.stderr).trim()
+        ));
+    }
     #[allow(unreachable_code)]
     Err(format!("Formatted clipboard ({kind}) unsupported on this OS"))
 }

@@ -544,7 +544,7 @@ pub fn extract_svg_segments_raw(xml: &str, apply_transforms: bool) -> Result<(Ve
     extract_svg_segments_impl(xml, apply_transforms)
 }
 
-fn extract_svg_segments_impl(xml: &str, apply_transforms: bool) -> Result<(Vec<PathSegment>, bool), String> {
+fn extract_svg_segments_impl(xml: &str, _apply_transforms: bool) -> Result<(Vec<PathSegment>, bool), String> {
     let mut segments = Vec::new();
     let mut even_odd = false;
     let mut group_stack: Vec<Matrix> = vec![IDENTITY];
