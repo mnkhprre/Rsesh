@@ -26,24 +26,6 @@ val exportFixtures = tasks.register<JavaExec>("exportFixtures") {
     )
 }
 
-val exportGlyphData = tasks.register<JavaExec>("exportGlyphData") {
-    group = "jsesh-js"
-    description = "Writes the glyph index and the sign shapes into jsesh-js/packages/glyphs/data."
-    classpath = sourceSets["main"].runtimeClasspath
-    mainClass.set("jsesh.jsexport.ExportGlyphData")
-    systemProperty("java.awt.headless", "true")
-    args(jsRoot.dir("packages/glyphs/data").asFile.absolutePath)
-}
-
-val exportSignInfo = tasks.register<JavaExec>("exportSignInfo") {
-    group = "jsesh-js"
-    description = "Writes the sign database (families, values, tags, variants) into jsesh-js/packages/glyphs/data/sign-info.json."
-    classpath = sourceSets["main"].runtimeClasspath
-    mainClass.set("jsesh.jsexport.ExportSignInfo")
-    systemProperty("java.awt.headless", "true")
-    args(jsRoot.dir("packages/glyphs/data").asFile.absolutePath)
-}
-
 val exportPictures = tasks.register<JavaExec>("exportPictures") {
     group = "jsesh-js"
     description = "Draws pictures of the test texts with JSesh, into jsesh-js/fixtures/generated/pictures (for jsesh-js/examples/compare)."
@@ -59,5 +41,5 @@ val exportPictures = tasks.register<JavaExec>("exportPictures") {
 tasks.register("exportAll") {
     group = "jsesh-js"
     description = "Regenerates all data and fixtures used by jsesh-js."
-    dependsOn(exportFixtures, exportGlyphData, exportSignInfo, exportPictures)
+    dependsOn(exportFixtures, exportPictures)
 }
