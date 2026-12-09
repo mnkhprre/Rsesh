@@ -86,6 +86,122 @@ fn normalize_segments(segments: &[PathSegment]) -> Result<(Vec<PathSegment>, f64
     Ok((normalized, w, h))
 }
 
+fn contour_signed_area(segments: &[PathSegment]) -> f64 {
+    let mut points = Vec::new();
+    let mut current = (0.0, 0.0);
+    let mut start = (0.0, 0.0);
+
+    for segment in segments {
+        match *segment {
+            PathSegment::M(x, y) => {
+                current = (x, y);
+                start = current;
+                points.push(current);
+            }
+            PathSegment::L(x, y) => {
+                current = (x, y);
+                points.push(current);
+            }
+            PathSegment::Q(cx, cy, x, y) => {
+                let origin = current;
+                for step in 1..=16 {
+                    let t = step as f64 / 16.0;
+                    let inv = 1.0 - t;
+                    points.push((
+                        inv * inv * origin.0 + 2.0 * inv * t * cx + t * t * x,
+                        inv * inv * origin.1 + 2.0 * inv * t * cy + t * t * y,
+                    ));
+                }
+                current = (x, y);
+            }
+            PathSegment::C(c1x, c1y, c2x, c2y, x, y) => {
+                let origin = current;
+                for step in 1..=16 {
+                    let t = step as f64 / 16.0;
+                    let inv = 1.0 - t;
+                    points.push((
+                        inv.powi(3) * origin.0
+                            + 3.0 * inv.powi(2) * t * c1x
+                            + 3.0 * inv * t.powi(2) * c2x
+                            + t.powi(3) * x,
+                        inv.powi(3) * origin.1
+                            + 3.0 * inv.powi(2) * t * c1y
+                            + 3.0 * inv * t.powi(2) * c2y
+                            + t.powi(3) * y,
+                    ));
+                }
+                current = (x, y);
+            }
+            PathSegment::Z => {
+                if current != start {
+                    points.push(start);
+                }
+                current = start;
+            }
+        }
+    }
+
+    points
+        .iter()
+        .zip(points.iter().cycle().skip(1))
+        .take(points.len())
+        .map(|(a, b)| a.0 * b.1 - b.0 * a.1)
+        .sum::<f64>()
+        * 0.5
+}
+
+fn reverse_contour(segments: &[PathSegment]) -> Vec<PathSegment> {
+    let Some(PathSegment::M(start_x, start_y)) = segments.first() else {
+        return segments.to_vec();
+    };
+    let start = (*start_x, *start_y);
+    let mut current = start;
+    let mut commands = Vec::new();
+
+    for segment in segments.iter().skip(1) {
+        match *segment {
+            PathSegment::L(x, y) => {
+                commands.push((PathSegment::L(x, y), current));
+                current = (x, y);
+            }
+            PathSegment::Q(cx, cy, x, y) => {
+                commands.push((PathSegment::Q(cx, cy, x, y), current));
+                current = (x, y);
+            }
+            PathSegment::C(c1x, c1y, c2x, c2y, x, y) => {
+                commands.push((PathSegment::C(c1x, c1y, c2x, c2y, x, y), current));
+                current = (x, y);
+            }
+            PathSegment::Z => {}
+            PathSegment::M(_, _) => return segments.to_vec(),
+        }
+    }
+
+    let mut reversed = vec![PathSegment::M(start.0, start.1)];
+    if current != start {
+        reversed.push(PathSegment::L(current.0, current.1));
+    }
+    for (command, origin) in commands.into_iter().rev() {
+        reversed.push(match command {
+            PathSegment::L(_, _) => PathSegment::L(origin.0, origin.1),
+            PathSegment::Q(cx, cy, _, _) => PathSegment::Q(cx, cy, origin.0, origin.1),
+            PathSegment::C(c1x, c1y, c2x, c2y, _, _) => {
+                PathSegment::C(c2x, c2y, c1x, c1y, origin.0, origin.1)
+            }
+            PathSegment::M(_, _) | PathSegment::Z => unreachable!(),
+        });
+    }
+    reversed.push(PathSegment::Z);
+    reversed
+}
+
+fn orient_contour(segments: &mut Vec<PathSegment>, positive: bool) {
+    let area = contour_signed_area(segments);
+    if area.abs() > 1e-9 && (area > 0.0) != positive {
+        *segments = reverse_contour(segments);
+    }
+}
+
 /// Parse an SVG file into a normalized `GlyphShape` and `(width, height)`.
 pub fn svg_bytes_to_shape_and_size(svg: &[u8]) -> Result<(GlyphShape, f64, f64), String> {
     let raw = std::str::from_utf8(svg).map_err(|e| format!("SVG is not valid UTF-8: {e}"))?;
@@ -1371,7 +1487,7 @@ pub fn inspect_tml_str(input: &str) -> Result<Vec<ImportedSignCandidate>, String
             let (Some(sx), Some(sy)) = (contour[2].as_f64(), contour[3].as_f64()) else {
                 continue;
             };
-            segments.push(PathSegment::M(sx, -sy));
+            let mut contour_segments = vec![PathSegment::M(sx, -sy)];
             let mut idx = 4usize;
             while idx < contour.len() {
                 if let Some(sub) = contour[idx].as_list() {
@@ -1385,11 +1501,11 @@ pub fn inspect_tml_str(input: &str) -> Result<Vec<ImportedSignCandidate>, String
                                 sub[5].as_f64(),
                                 sub[6].as_f64(),
                             ) {
-                                segments.push(PathSegment::C(c1x, -c1y, c2x, -c2y, x, -y));
+                                contour_segments.push(PathSegment::C(c1x, -c1y, c2x, -c2y, x, -y));
                             }
                         } else if op == "l" && sub.len() >= 3 {
                             if let (Some(x), Some(y)) = (sub[1].as_f64(), sub[2].as_f64()) {
-                                segments.push(PathSegment::L(x, -y));
+                                contour_segments.push(PathSegment::L(x, -y));
                             }
                         }
                     }
@@ -1404,14 +1520,14 @@ pub fn inspect_tml_str(input: &str) -> Result<Vec<ImportedSignCandidate>, String
                             contour[idx + 5].as_f64(),
                             contour[idx + 6].as_f64(),
                         ) {
-                            segments.push(PathSegment::C(c1x, -c1y, c2x, -c2y, x, -y));
+                            contour_segments.push(PathSegment::C(c1x, -c1y, c2x, -c2y, x, -y));
                         }
                         idx += 7;
                     } else if op == "l" && idx + 2 < contour.len() {
                         if let (Some(x), Some(y)) =
                             (contour[idx + 1].as_f64(), contour[idx + 2].as_f64())
                         {
-                            segments.push(PathSegment::L(x, -y));
+                            contour_segments.push(PathSegment::L(x, -y));
                         }
                         idx += 3;
                     } else {
@@ -1421,7 +1537,10 @@ pub fn inspect_tml_str(input: &str) -> Result<Vec<ImportedSignCandidate>, String
                     idx += 1;
                 }
             }
-            segments.push(PathSegment::Z);
+            contour_segments.push(PathSegment::Z);
+            let positive = contour[1].as_str() == Some("P");
+            orient_contour(&mut contour_segments, positive);
+            segments.extend(contour_segments);
         }
 
         if let Ok((normalized, w, h)) = normalize_segments(&segments) {
@@ -1429,10 +1548,10 @@ pub fn inspect_tml_str(input: &str) -> Result<Vec<ImportedSignCandidate>, String
             let code = code_map.get(&std_code).cloned().unwrap_or(std_code);
             out.push(ImportedSignCandidate {
                 suggested_code: code,
-                svg: build_normalized_svg(w, h, &d, true),
+                svg: build_normalized_svg(w, h, &d, false),
                 width: w,
                 height: h,
-                even_odd: true,
+                even_odd: false,
             });
         }
     }
@@ -1523,9 +1642,36 @@ mod tests {
         let candidates = inspect_tml_str(tml).unwrap();
         assert_eq!(candidates.len(), 1);
         assert_eq!(candidates[0].suggested_code, "Z99");
-        assert!(candidates[0].even_odd);
+        assert!(!candidates[0].even_odd);
         assert!((candidates[0].width - 10.0).abs() < 1e-3);
         assert!((candidates[0].height - 18.0).abs() < 1e-3);
+    }
+
+    #[test]
+    fn tml_positive_and_negative_contours_use_opposite_winding() {
+        let tml = r#"
+            {Glyph 1 2 3 0 0 { 0 0 0 0 0 0
+                { 0 P 0 0 {l 20 0} {l 20 20} {l 0 20} }
+                { 0 N 5 5 {l 10 0} {l 10 10} {l 0 10} }
+            }}
+        "#;
+        let candidate = inspect_tml_str(tml).unwrap().remove(0);
+        let (segments, even_odd) = extract_svg_segments(&candidate.svg).unwrap();
+        let mut contours = Vec::new();
+        let mut contour = Vec::new();
+        for segment in segments {
+            if matches!(segment, PathSegment::M(..)) && !contour.is_empty() {
+                contours.push(std::mem::take(&mut contour));
+            }
+            contour.push(segment);
+        }
+        if !contour.is_empty() {
+            contours.push(contour);
+        }
+
+        assert!(!even_odd);
+        assert_eq!(contours.len(), 2);
+        assert!(contour_signed_area(&contours[0]) * contour_signed_area(&contours[1]) < 0.0);
     }
 
     #[test]

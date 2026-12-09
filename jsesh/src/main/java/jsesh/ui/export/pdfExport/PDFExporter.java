@@ -65,8 +65,8 @@ import jsesh.utils.resources.ResourcesManager;
  * RTF output. dwAw Hr aW.y pA nTr).
  *
  * <p>
- * This class was written quite fast, from a cut and paste of HTMLExporter. It
- * should be cleaned a lot.
+ * This class was written quickly, adapting an earlier HTML export
+ * implementation. It should be cleaned up.
  *
  * @author rosmord
  *
