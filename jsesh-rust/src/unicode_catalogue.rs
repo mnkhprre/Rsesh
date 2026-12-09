@@ -1632,6 +1632,18 @@ mod tests {
     }
 
     #[test]
+    fn imports_bmp_glyphs_from_ttf_as_custom_sign_candidates() {
+        let candidates =
+            crate::sign_import::inspect_ttf_bytes(&build_synthetic_ttf("SyntheticGardiner"))
+                .expect("inspect synthetic TTF");
+
+        assert_eq!(candidates.len(), 1);
+        assert_eq!(candidates[0].suggested_code, "TTF0041");
+        assert!((candidates[0].height - 18.0).abs() < 1e-3);
+        assert!(candidates[0].svg.contains("<path"));
+    }
+
+    #[test]
     fn rejects_opentype_cff_header() {
         let mut fake_otf = b"OTTO\x00\x00\x00\x00\x00\x00\x00\x00".to_vec();
         fake_otf.resize(32, 0);

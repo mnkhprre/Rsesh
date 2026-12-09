@@ -334,9 +334,55 @@ impl<'a> SvgViewDrawer<'a> {
             ty: page.ty,
         };
         let is_zone_content = matches!(v.model, ViewModel::ZoneContent(_));
+        let group_alphabetic_runs = v.direction == TextDirection::LeftToRight
+            && v.orientation.unwrap_or(self.style.options.text_orientation)
+                == TextOrientation::Horizontal;
         let mut current_tab_stop = 0u32;
-        for i in 0..v.subviews.len() {
+        let mut i = 0usize;
+        while i < v.subviews.len() {
             let b = v.get_subview_bounds(i);
+            if group_alphabetic_runs {
+                if let ViewModel::AlphabeticCharacter(first) = &v.subviews[i].model {
+                    let first_text = crate::render::text::display_string(first, &self.style.fonts);
+                    if !crate::render::text::is_run_right_to_left(std::slice::from_ref(&first_text))
+                    {
+                        let mut text = first_text;
+                        let mut end = i + 1;
+                        while end < v.subviews.len() {
+                            let Some(ViewModel::AlphabeticCharacter(next)) =
+                                v.subviews.get(end).map(|view| &view.model)
+                            else {
+                                break;
+                            };
+                            let next_bounds = v.get_subview_bounds(end);
+                            if !first.is_same_script_as(next)
+                                || first.state != next.state
+                                || (next_bounds.y - b.y).abs() > 1e-3
+                            {
+                                break;
+                            }
+                            text.push_str(&crate::render::text::display_string(
+                                next,
+                                &self.style.fonts,
+                            ));
+                            end += 1;
+                        }
+                        if end > i + 1 {
+                            let font = self.style.fonts.for_script(first.script);
+                            let metrics = self.measurer.character_metrics(
+                                &self.style.fonts,
+                                first.script,
+                                &text,
+                            );
+                            let rendered =
+                                text_element(&text, 0.0, metrics.ascent, font, &base_color);
+                            inner.push_str(&group(&translate(b.x, b.y), &rendered));
+                            i = end;
+                            continue;
+                        }
+                    }
+                }
+            }
             let sub_page = PageTransform {
                 sx: inner_page.sx,
                 sy: inner_page.sy,
@@ -368,6 +414,7 @@ impl<'a> SvgViewDrawer<'a> {
             if !sub.is_empty() {
                 inner.push_str(&group(&translate(b.x, b.y), &sub));
             }
+            i += 1;
         }
         if !inner.is_empty() {
             result.push_str(&group(&scale(v.x_scale, v.y_scale), &inner));

@@ -271,7 +271,7 @@ fn pdf_export_draws_per_page_decorations_and_exports_apply_font_preferences() {
     .expect("svg with font prefs");
     assert!(svg.contains("Georgia"));
     assert!(!svg.contains("CharisSIL"));
-    assert!(svg.contains(">j</text>"));
+    assert!(svg.contains("nj</text>"));
     assert!(!svg.contains('\u{A7BD}'));
 
     let rtf = export_to_rtf(

@@ -893,7 +893,7 @@ mod tests {
         let svg = snap.svg.expect("svg");
         assert!(svg.contains("Georgia"));
         assert!(!svg.contains("CharisSIL"));
-        assert!(svg.contains(">j</text>"));
+        assert!(svg.contains("nj</text>"));
         assert!(!svg.contains('\u{A7BD}'));
 
         let provider = {
@@ -922,7 +922,7 @@ mod tests {
         let exported_svg = std::fs::read_to_string(&svg_path).expect("read svg");
         assert!(exported_svg.contains("Georgia"));
         assert!(!exported_svg.contains("CharisSIL"));
-        assert!(exported_svg.contains(">j</text>"));
+        assert!(exported_svg.contains("nj</text>"));
 
         let (_, rtf_bytes) = render_clipboard_bytes(
             &*provider,

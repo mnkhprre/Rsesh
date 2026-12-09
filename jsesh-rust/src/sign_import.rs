@@ -1,4 +1,4 @@
-//! External sign importers (`.svg`, `.bzr`, `.tml`) and SVG path normalization.
+//! External sign importers (`.svg`, `.bzr`, `.tml`, `.ttf`) and SVG path normalization.
 
 use std::collections::HashMap;
 use std::path::{Path, PathBuf};
@@ -136,12 +136,58 @@ pub fn inspect_sign_file(path: &Path) -> Result<Vec<ImportedSignCandidate>, Stri
     match ext.as_str() {
         "svg" => inspect_svg_bytes(&bytes, stem),
         "bzr" => inspect_bzr_bytes(&bytes),
+        "ttf" => inspect_ttf_bytes(&bytes),
         "tml" | "tcl" => {
             let text = String::from_utf8_lossy(&bytes);
             inspect_tml_str(&text)
         }
         other => Err(format!("Unsupported sign file extension: .{other}")),
     }
+}
+
+pub fn inspect_ttf_bytes(bytes: &[u8]) -> Result<Vec<ImportedSignCandidate>, String> {
+    let font = crate::unicode_catalogue::TrueTypeFont::from_bytes(bytes.to_vec())?;
+    inspect_ttf_font(&font)
+}
+
+pub(crate) fn inspect_ttf_font(
+    font: &crate::unicode_catalogue::TrueTypeFont,
+) -> Result<Vec<ImportedSignCandidate>, String> {
+    let mut candidates = Vec::new();
+
+    for codepoint in 0..=u16::MAX as u32 {
+        let Some(character) = char::from_u32(codepoint) else {
+            continue;
+        };
+        let Some(glyph_id) = font.glyph_id(character) else {
+            continue;
+        };
+
+        let outline = font.glyph_outline(glyph_id);
+        if outline.is_empty() {
+            continue;
+        }
+        let Ok((normalized, width, height)) = normalize_segments(&outline) else {
+            continue;
+        };
+        let code = format!("TTF{codepoint:04X}");
+        let path = path_to_string(&normalized);
+        candidates.push(ImportedSignCandidate {
+            suggested_code: code,
+            svg: build_normalized_svg(width, height, &path, false),
+            width,
+            height,
+            even_odd: false,
+        });
+    }
+
+    if candidates.is_empty() {
+        return Err(format!(
+            "No drawable glyphs found in TrueType font '{}'",
+            font.font_name()
+        ));
+    }
+    Ok(candidates)
 }
 
 pub fn save_user_glyph_svg(user_dir: &Path, code: &str, svg: &str) -> Result<PathBuf, String> {

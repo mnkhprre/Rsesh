@@ -13,10 +13,10 @@
       <div class="preferences-content">
         <div class="import-source-row">
           <button type="button" class="tb primary" :disabled="busy" @click="chooseSourceFile">
-            Choose Sign File (.svg, .tml, .bzr)…
+            Choose Sign File (.svg, .tml, .bzr, .ttf)…
           </button>
           <span v-if="sourcePath" class="muted source-path" :title="sourcePath">{{ sourceFileName }}</span>
-          <span v-else class="preferences-note">Select an SVG, TML, or BZR file to inspect signs.</span>
+          <span v-else class="preferences-note">Select an SVG, TML, BZR, or TrueType font to inspect signs.</span>
         </div>
 
         <template v-if="candidates.length > 0">
@@ -160,7 +160,7 @@ const chooseSourceFile = async () => {
     const { open } = await import('@tauri-apps/plugin-dialog')
     const selected = await open({
       multiple: false,
-      filters: [{ name: 'Sign Files (SVG, TML, BZR)', extensions: ['svg', 'tml', 'bzr'] }],
+      filters: [{ name: 'Sign Files (SVG, TML, BZR, TTF)', extensions: ['svg', 'tml', 'bzr', 'ttf'] }],
     })
     if (!selected) return
     const path = typeof selected === 'string' ? selected : selected.path

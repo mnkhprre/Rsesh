@@ -20,6 +20,16 @@ fn renders_linebreak_and_cartouche() {
 }
 
 #[test]
+fn renders_latin_runs_as_natively_spaced_svg_text() {
+    let svg =
+        jsesh_rust::render::render_mdc_to_svg("+lAfter+s", &jsesh_rust::RenderOptions::default())
+            .expect("render Latin text");
+
+    assert!(svg.contains(">After</text>"), "{svg}");
+    assert!(!svg.contains(">A</text>"));
+}
+
+#[test]
 fn render_mdc_to_svg_draws_show_marks_when_enabled() {
     let mdc = "A1-%zone[layout=lines](G17)-!-N35-!!-X1";
     let base = jsesh_rust::render::render_mdc_to_svg(mdc, &jsesh_rust::RenderOptions::default())
@@ -73,6 +83,6 @@ fn render_mdc_to_svg_draws_paginated_decorations_and_applies_font_preferences() 
     assert!(svg.contains("Palatino"));
     assert!(svg.contains("Georgia"));
     assert!(!svg.contains("CharisSIL"));
-    assert!(svg.contains(">a</text>") && svg.contains(">n</text>") && svg.contains(">j</text>"));
+    assert!(svg.contains(">anj</text>"));
     assert!(!svg.contains('\u{A725}'));
 }
