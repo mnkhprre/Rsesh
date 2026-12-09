@@ -25,6 +25,7 @@ pub mod java_number_formatter;
 pub mod layout_settings;
 pub mod mdcreader;
 pub mod model;
+pub mod palette;
 pub mod parser;
 pub mod render;
 pub mod search;
@@ -52,6 +53,7 @@ pub use io::*;
 pub use java_number_formatter::*;
 pub use mdcreader::*;
 pub use model::*;
+pub use palette::*;
 pub use parser::*;
 pub use render::{
     default_glyph_provider, draw_laid_out_text, lay_out_model, render_hieroglyphic_text_to_svg,
