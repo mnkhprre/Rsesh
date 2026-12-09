@@ -398,6 +398,12 @@ const loadWorkingDirectory = () => {
 const loadExportPreferences = (appPrefs) => {
   const defaults = {
     format: 'pdf',
+    title: '',
+    author: '',
+    keywords: '',
+    pageSize: 'A4',
+    showPageNumbers: true,
+    encapsulated: false,
     cadratHeight: appPrefs?.export?.quadratHeightFile || 18,
     scale: 1.0,
     paginated: false,
@@ -1771,6 +1777,12 @@ const executeMergedExport = async (opts, explicitPath = '') => {
           transparent: !!opts.transparent,
           userDir,
           fontPreferences,
+          title: opts.title || docName.value || '',
+          author: opts.author || null,
+          keywords: opts.keywords || null,
+          pageSize: opts.pageSize || 'A4',
+          showPageNumbers: !!opts.showPageNumbers,
+          encapsulated: !!opts.encapsulated,
         })
       }
     } else if (opts.format === 'svg') {

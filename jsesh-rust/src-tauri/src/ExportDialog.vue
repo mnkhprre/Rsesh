@@ -32,6 +32,24 @@
           </label>
 
           <template v-if="draft.format === 'pdf'">
+            <label>Title
+              <input v-model="draft.title" type="text" />
+            </label>
+            <label>Author
+              <input v-model="draft.author" type="text" />
+            </label>
+            <label>Keywords
+              <input v-model="draft.keywords" type="text" />
+            </label>
+            <label>Page format
+              <select v-model="draft.pageSize" :disabled="draft.encapsulated">
+                <option value="A3">A3</option>
+                <option value="A4">A4</option>
+                <option value="A5">A5</option>
+                <option value="LETTER">Letter</option>
+                <option value="LEGAL">Legal</option>
+              </select>
+            </label>
             <label>Quadrat height (pt)
               <input v-model.number="draft.cadratHeight" type="number" min="4" step="1" />
             </label>
@@ -39,9 +57,20 @@
               <input v-model.number="draft.scale" type="number" min="0.25" max="10" step="0.25" />
             </label>
             <label class="preferences-check">
-              <input v-model="draft.paginated" type="checkbox" />
+              <input v-model="draft.paginated" type="checkbox" :disabled="draft.encapsulated" />
               Paginated PDF
             </label>
+            <label class="preferences-check">
+              <input v-model="draft.showPageNumbers" type="checkbox" :disabled="draft.encapsulated" />
+              Show page numbers
+            </label>
+            <label class="preferences-check">
+              <input v-model="draft.encapsulated" type="checkbox" />
+              Encapsulated PDF (single page, content bounds)
+            </label>
+            <small class="preferences-note">
+              Paginated source documents use their own page dimensions.
+            </small>
           </template>
 
           <template v-else-if="draft.format === 'rtf'">
@@ -146,6 +175,12 @@ const formats = [
 
 const draft = reactive({
   format: props.initialOptions.format || 'pdf',
+  title: props.initialOptions.title || '',
+  author: props.initialOptions.author || '',
+  keywords: props.initialOptions.keywords || '',
+  pageSize: props.initialOptions.pageSize || 'A4',
+  showPageNumbers: props.initialOptions.showPageNumbers ?? true,
+  encapsulated: !!props.initialOptions.encapsulated,
   cadratHeight: props.initialOptions.cadratHeight || 18,
   scale: props.initialOptions.scale || 1.0,
   paginated: !!props.initialOptions.paginated,

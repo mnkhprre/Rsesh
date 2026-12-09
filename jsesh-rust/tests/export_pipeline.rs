@@ -63,6 +63,8 @@ fn pdf_export_generates_single_and_multipage_pdf_1_4() {
     assert!(text.starts_with("%PDF-1.4"));
     assert!(text.contains("/Type /Catalog"));
     assert!(text.contains("/Count 1"));
+    assert!(text.contains("/MediaBox [0 0 595.28 841.89]"));
+    assert!(text.contains("(1) Tj"));
     assert!(text.trim_end().ends_with("%%EOF"));
 
     let paginated_mdc = "++JSesh_page_width 120 +s\n\
@@ -82,8 +84,64 @@ fn pdf_export_generates_single_and_multipage_pdf_1_4() {
     .expect("paginated pdf");
     let multi_text = String::from_utf8_lossy(&multi);
     assert!(multi_text.starts_with("%PDF-1.4"));
+    assert!(multi_text.contains("/MediaBox [0 0 120 40]"));
     assert!(!multi_text.contains("/Count 1 >>"));
+    assert!(multi_text.contains("(1) Tj"));
     assert!(multi_text.trim_end().ends_with("%%EOF"));
+}
+
+#[test]
+fn pdf_export_writes_java_compatible_author_and_keywords_metadata() {
+    let pdf = export_to_pdf(
+        "A1",
+        &PdfExportOptions {
+            title: Some("A document".to_string()),
+            author: Some("JSesh author".to_string()),
+            keywords: Some("hieroglyphs, MdC".to_string()),
+            embed_mdc: false,
+            ..PdfExportOptions::default()
+        },
+    )
+    .expect("pdf export with metadata");
+    let text = String::from_utf8_lossy(&pdf);
+    assert!(text.contains("/Title (A document)"));
+    assert!(text.contains("/Author (JSesh author)"));
+    assert!(text.contains("/Keywords (hieroglyphs, MdC)"));
+    assert!(text.contains("/Creator (JSesh)"));
+}
+
+#[test]
+fn pdf_export_supports_page_formats_breaks_numbers_and_encapsulation() {
+    let standard = export_to_pdf(
+        "A1-!!-A1",
+        &PdfExportOptions {
+            page_size: "LETTER".parse().expect("page format"),
+            ..PdfExportOptions::default()
+        },
+    )
+    .expect("letter pdf");
+    let standard_text = String::from_utf8_lossy(&standard);
+    assert!(standard_text.contains("/MediaBox [0 0 612 792]"));
+    assert!(standard_text.contains("/Count 2"));
+    assert!(standard_text.contains("(1) Tj"));
+    assert!(standard_text.contains("(2) Tj"));
+
+    let encapsulated = export_to_pdf(
+        "++JSesh_page_width 120 +s\n\
+         ++JSesh_page_height 40 +s\n\
+         A1-!!-A1",
+        &PdfExportOptions {
+            page_size: "LETTER".parse().expect("page format"),
+            encapsulated: true,
+            ..PdfExportOptions::default()
+        },
+    )
+    .expect("encapsulated pdf");
+    let encapsulated_text = String::from_utf8_lossy(&encapsulated);
+    assert!(encapsulated_text.contains("/Count 1"));
+    assert!(!encapsulated_text.contains("/MediaBox [0 0 612 792]"));
+    assert!(!encapsulated_text.contains("/MediaBox [0 0 120 40]"));
+    assert!(!encapsulated_text.contains("(1) Tj"));
 }
 
 #[test]

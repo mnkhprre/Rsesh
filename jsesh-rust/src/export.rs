@@ -26,7 +26,8 @@ use crate::render::path::{
 use crate::render::sign_annotations::SvgSignAnnotationOptions;
 use crate::render::style::{
     apply_document_preferences, apply_font_preferences, philology_width, shading_code,
-    symbol_codes, FontDescription, FontPreferences, JSeshStyle, ShadingMode,
+    symbol_codes, FontDescription, FontPreferences, JSeshStyle, PageTextPosition, ShadingMode,
+    NO_PAGE,
 };
 use crate::render::svg::SignAnnotations;
 use crate::render::symbols::special_symbol_strokes;
@@ -159,12 +160,57 @@ impl Default for PngExportOptions {
     }
 }
 
+/// Standard PDF page formats used when the document does not define paginated geometry.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum PdfPageSize {
+    A3,
+    A4,
+    A5,
+    Letter,
+    Legal,
+}
+
+impl PdfPageSize {
+    fn dimensions(self) -> (f64, f64) {
+        match self {
+            Self::A3 => (841.89, 1190.55),
+            Self::A4 => (595.28, 841.89),
+            Self::A5 => (419.53, 595.28),
+            Self::Letter => (612.0, 792.0),
+            Self::Legal => (612.0, 1008.0),
+        }
+    }
+}
+
+impl FromStr for PdfPageSize {
+    type Err = String;
+
+    fn from_str(value: &str) -> Result<Self, Self::Err> {
+        match value.trim().to_ascii_uppercase().as_str() {
+            "A3" => Ok(Self::A3),
+            "A4" => Ok(Self::A4),
+            "A5" => Ok(Self::A5),
+            "LETTER" => Ok(Self::Letter),
+            "LEGAL" => Ok(Self::Legal),
+            _ => Err(format!("Unsupported PDF page size: {value}")),
+        }
+    }
+}
+
 #[derive(Debug, Clone)]
 pub struct PdfExportOptions {
     pub scale: f64,
     pub cadrat_height: Option<f64>,
     pub paginated: bool,
+    /// Standard page format; ignored when the document itself is paginated.
+    pub page_size: PdfPageSize,
+    /// Add alternating footer page numbers to generated PDF pages.
+    pub show_page_numbers: bool,
+    /// Force a single page sized to the rendered content and suppress page decorations.
+    pub encapsulated: bool,
     pub title: Option<String>,
+    pub author: Option<String>,
+    pub keywords: Option<String>,
     pub background: bool,
     pub padding: f64,
     pub style: Option<JSeshStyle>,
@@ -181,7 +227,12 @@ impl Default for PdfExportOptions {
             scale: 1.0,
             cadrat_height: None,
             paginated: false,
+            page_size: PdfPageSize::A4,
+            show_page_numbers: true,
+            encapsulated: false,
             title: None,
+            author: None,
+            keywords: None,
             background: false,
             padding: 2.0,
             style: None,
@@ -396,12 +447,18 @@ pub fn export_to_pdf_with_glyphs(
 ) -> Result<Vec<u8>, String> {
     let (properties, _) = parse_jsesh_header(mdc);
     let text = parse_mdc_structural(mdc).map_err(|e| format!("{e:?}"))?;
-    with_laid_out_text_with_glyphs(
+    with_laid_out_text_with_glyphs_and_style(
         &text,
         &properties,
         options.style.as_ref(),
         options.font_preferences.as_ref(),
         glyphs,
+        |style| {
+            if options.encapsulated {
+                style.geometry.page = NO_PAGE;
+                style.options.paged = false;
+            }
+        },
         |laid_out| Ok(render_laid_out_to_pdf(laid_out, options, Some(mdc))),
     )
 }
@@ -432,12 +489,18 @@ pub fn export_model_to_pdf_with_glyphs(
     } else {
         None
     };
-    with_laid_out_text_with_glyphs(
+    with_laid_out_text_with_glyphs_and_style(
         text,
         &text.metadata.header_properties,
         options.style.as_ref(),
         options.font_preferences.as_ref(),
         glyphs,
+        |style| {
+            if options.encapsulated {
+                style.geometry.page = NO_PAGE;
+                style.options.paged = false;
+            }
+        },
         |laid_out| Ok(render_laid_out_to_pdf(laid_out, options, default_mdc.as_deref())),
     )
 }
@@ -636,6 +699,30 @@ fn with_laid_out_text_with_glyphs<F, R>(
 where
     F: FnOnce(&LaidOutText<'_>) -> Result<R, String>,
 {
+    with_laid_out_text_with_glyphs_and_style(
+        text,
+        properties,
+        custom_style,
+        font_preferences,
+        glyphs,
+        |_| {},
+        f,
+    )
+}
+
+fn with_laid_out_text_with_glyphs_and_style<F, R, U>(
+    text: &HieroglyphicText,
+    properties: &[(String, String)],
+    custom_style: Option<&JSeshStyle>,
+    font_preferences: Option<&FontPreferences>,
+    glyphs: Option<&dyn GlyphProvider>,
+    update_style: U,
+    f: F,
+) -> Result<R, String>
+where
+    F: FnOnce(&LaidOutText<'_>) -> Result<R, String>,
+    U: FnOnce(&mut JSeshStyle),
+{
     let base_glyphs: &dyn GlyphProvider = glyphs.unwrap_or_else(|| default_glyph_provider());
     let embedded = embedded_signs_from_map(properties);
     let embedded_opt = (!embedded.signs.is_empty()).then_some(&embedded);
@@ -653,6 +740,7 @@ where
     if let Some(fp) = font_preferences {
         apply_font_preferences(fp, &mut style);
     }
+    update_style(&mut style);
     let measurer = ApproximateTextMeasurer;
     let laid_out = lay_out_model(text, style, &overlay, &measurer)?;
     f(&laid_out)
@@ -783,6 +871,7 @@ struct Scene {
     width: f64,
     height: f64,
     commands: Vec<DrawCmd>,
+    page_break_ranges: Vec<(f64, f64)>,
 }
 
 struct SceneCollector<'a> {
@@ -793,6 +882,8 @@ struct SceneCollector<'a> {
     pending_underline: Option<(f64, f64)>,
     hatched: Vec<Rect>,
     commands: Vec<DrawCmd>,
+    page_break_ranges: Vec<(f64, f64)>,
+    show_page_breaks: bool,
 }
 
 fn page_decoration_commands(
@@ -818,6 +909,32 @@ fn page_decoration_commands(
         .collect()
 }
 
+fn page_number_command(
+    page_number: usize,
+    page_width: f64,
+    page_height: f64,
+    scale: f64,
+    tx: f64,
+    ty: f64,
+) -> DrawCmd {
+    let text = page_number.to_string();
+    let text_width = text.chars().count() as f64 * 6.67;
+    let x = if page_number % 2 == 1 {
+        36.0
+    } else {
+        page_width - 36.0 - text_width
+    };
+    DrawCmd::Text {
+        text,
+        x: x - tx / scale,
+        y: page_height - 16.0 - ty / scale,
+        size: 12.0,
+        bold: false,
+        italic: false,
+        color: Rgba::BLACK,
+    }
+}
+
 impl<'a> SceneCollector<'a> {
     fn collect(laid_out: &'a LaidOutText<'a>) -> Scene {
         Self::collect_with_decorations(laid_out, true)
@@ -827,6 +944,14 @@ impl<'a> SceneCollector<'a> {
         laid_out: &'a LaidOutText<'a>,
         include_page_decorations: bool,
     ) -> Scene {
+        Self::collect_pdf_scene(laid_out, include_page_decorations, true)
+    }
+
+    fn collect_pdf_scene(
+        laid_out: &'a LaidOutText<'a>,
+        include_page_decorations: bool,
+        show_page_breaks: bool,
+    ) -> Scene {
         let mut collector = Self {
             style: laid_out.style.clone(),
             drawer: &laid_out.drawer,
@@ -835,6 +960,8 @@ impl<'a> SceneCollector<'a> {
             pending_underline: None,
             hatched: Vec::new(),
             commands: Vec::new(),
+            page_break_ranges: Vec::new(),
+            show_page_breaks,
         };
         collector.walk_view(&laid_out.view, 0, IDENTITY, false, None, None);
         if !collector.hatched.is_empty() {
@@ -872,6 +999,7 @@ impl<'a> SceneCollector<'a> {
             width: laid_out.view.width.ceil() + 2.0,
             height: laid_out.view.height.ceil() + 2.0,
             commands: collector.commands,
+            page_break_ranges: collector.page_break_ranges,
         }
     }
 
@@ -907,6 +1035,13 @@ impl<'a> SceneCollector<'a> {
         for i in 0..v.subviews.len() {
             let b = v.get_subview_bounds(i);
             let sub_ctm = concatenate(inner_ctm, translation(b.x, b.y));
+            if depth == 0
+                && matches!(&v.subviews[i].model, ViewModel::PageBreak(_))
+                && i + 1 < v.subviews.len()
+            {
+                let next_bounds = v.get_subview_bounds(i + 1);
+                self.page_break_ranges.push((b.y, next_bounds.y));
+            }
             self.pending_underline = self.underline_for(v, i, depth);
             let next = v.subviews.get(i + 1);
             self.walk_view(
@@ -1205,6 +1340,7 @@ impl<'a> SceneCollector<'a> {
                 if !postfix
                     || self.style.options.paged
                     || self.style.geometry.page.is_paginated()
+                    || !self.show_page_breaks
                 {
                     return;
                 }
@@ -2136,8 +2272,10 @@ fn render_laid_out_to_pdf(
     default_mdc: Option<&str>,
 ) -> Vec<u8> {
     let page_spec = laid_out.style.geometry.page;
-    let paginated = (options.paginated || page_spec.is_paginated()) && page_spec.is_paginated();
-    let scene = SceneCollector::collect_with_decorations(laid_out, !paginated);
+    let paginated = !options.encapsulated
+        && (options.paginated || page_spec.is_paginated())
+        && page_spec.is_paginated();
+    let scene = SceneCollector::collect_pdf_scene(laid_out, !paginated, false);
     let scale = match options.cadrat_height {
         Some(h) if laid_out.style.geometry.standard_sign_height > 0.0 => {
             h / laid_out.style.geometry.standard_sign_height
@@ -2156,7 +2294,19 @@ fn render_laid_out_to_pdf(
         let mut streams = Vec::with_capacity(total_pages);
         for page_idx in 0..total_pages {
             let y_offset = page_idx as f64 * stride;
-            let decs = page_decoration_commands(laid_out, page_idx + 1, y_offset);
+            let mut decs = page_decoration_commands(laid_out, page_idx + 1, y_offset);
+            if options.show_page_numbers
+                && laid_out.style.geometry.page_decoration.number_position == PageTextPosition::None
+            {
+                decs.push(page_number_command(
+                    page_idx + 1,
+                    page_spec.page_width,
+                    page_spec.page_height,
+                    scale,
+                    0.0,
+                    -y_offset * scale,
+                ));
+            }
             streams.push(build_pdf_page_stream(
                 &scene,
                 &decs,
@@ -2170,9 +2320,9 @@ fn render_laid_out_to_pdf(
             ));
         }
         (pw, ph, streams)
-    } else {
-        let pw = (scene.width * scale).max(1.0);
-        let ph = (scene.height * scale).max(1.0);
+    } else if options.encapsulated {
+        let pw = (scene.width * scale + pad * 2.0).max(1.0);
+        let ph = (scene.height * scale + pad * 2.0).max(1.0);
         let stream = build_pdf_page_stream(
             &scene,
             &[],
@@ -2185,6 +2335,47 @@ fn render_laid_out_to_pdf(
             options.background.then(|| Rgba::parse(&laid_out.style.painting.background_color)),
         );
         (pw, ph, vec![stream])
+    } else {
+        let (base_w, base_h) = options.page_size.dimensions();
+        let pw = base_w * scale;
+        let ph = base_h * scale;
+        let margin = 32.0 * scale;
+        let mut page_starts = vec![0.0];
+        let mut breaks = scene.page_break_ranges.clone();
+        breaks.sort_by(|a, b| a.0.total_cmp(&b.0));
+        for (_, end) in breaks {
+            if end > page_starts.last().copied().unwrap_or_default() + f64::EPSILON
+                && end < scene.height
+            {
+                page_starts.push(end);
+            }
+        }
+        let streams = page_starts
+            .iter()
+            .enumerate()
+            .map(|(index, page_start)| {
+                let tx = margin;
+                let ty = margin - page_start * scale;
+                let page_number = options
+                    .show_page_numbers
+                    .then(|| page_number_command(index + 1, base_w, base_h, scale, tx, ty));
+                let commands = page_number.into_iter().collect::<Vec<_>>();
+                build_pdf_page_stream(
+                    &scene,
+                    &commands,
+                    pw,
+                    ph,
+                    scale,
+                    tx,
+                    ty,
+                    true,
+                    options.background.then(|| {
+                        Rgba::parse(&laid_out.style.painting.background_color)
+                    }),
+                )
+            })
+            .collect();
+        (pw, ph, streams)
     };
 
     let subject = options
@@ -2199,6 +2390,8 @@ fn render_laid_out_to_pdf(
         page_h,
         &page_streams,
         options.title.as_deref(),
+        options.author.as_deref(),
+        options.keywords.as_deref(),
         subject.as_deref(),
     )
 }
@@ -2553,6 +2746,8 @@ fn assemble_pdf(
     page_h: f64,
     page_streams: &[(Vec<u8>, Vec<(String, f64)>)],
     title: Option<&str>,
+    author: Option<&str>,
+    keywords: Option<&str>,
     subject: Option<&str>,
 ) -> Vec<u8> {
     let mut pdf = Vec::new();
@@ -2571,9 +2766,10 @@ fn assemble_pdf(
         id
     };
 
-    // Reserve IDs: 1 = Catalog, 2 = Pages, 3..=6 = Type1 Fonts, optional 7 = Info
+    // Reserve IDs: 1 = Catalog, 2 = Pages, 3..=6 = Type1 Fonts, 7 = Info.
     let num_pages = page_streams.len().max(1);
-    let has_info = title.is_some() || subject.is_some();
+    // Java's PDF exporter always sets the Creator metadata.
+    let has_info = true;
     let first_page_id = if has_info { 8 } else { 7 };
     let page_ids: Vec<usize> = (0..num_pages).map(|i| first_page_id + i * 2).collect();
     let kids = page_ids
@@ -2608,9 +2804,16 @@ fn assemble_pdf(
         if let Some(t) = title {
             entries.push(format!("/Title {}", pdf_encode_info_string(t)));
         }
+        if let Some(a) = author {
+            entries.push(format!("/Author {}", pdf_encode_info_string(a)));
+        }
+        if let Some(k) = keywords {
+            entries.push(format!("/Keywords {}", pdf_encode_info_string(k)));
+        }
         if let Some(s) = subject {
             entries.push(format!("/Subject {}", pdf_encode_info_string(s)));
         }
+        entries.push("/Creator (JSesh)".to_string());
         entries.push("/Producer (jsesh-rust)".to_string());
         let info_dict = format!("<< {} >>", entries.join(" "));
         Some(push_obj(info_dict.as_bytes(), &mut pdf))

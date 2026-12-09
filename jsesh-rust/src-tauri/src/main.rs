@@ -559,6 +559,12 @@ mod tests {
             Some(true),
             None,
             None,
+            None,
+            None,
+            None,
+            None,
+            None,
+            None,
         )
         .expect("export html");
         let html = std::fs::read_to_string(&html_out).expect("read html");
@@ -691,8 +697,22 @@ mod tests {
             None,
             None,
             None,
+            Some("Test PDF".to_string()),
+            Some("JSesh tester".to_string()),
+            Some("hieroglyphs, MdC".to_string()),
+            Some("LETTER".to_string()),
+            Some(false),
+            Some(false),
         )
         .expect("export pdf");
+
+        let pdf_bytes = std::fs::read(&pdf_path).expect("read exported pdf");
+        let pdf_text = String::from_utf8_lossy(&pdf_bytes);
+        assert!(pdf_text.contains("/Title (Test PDF)"));
+        assert!(pdf_text.contains("/Author (JSesh tester)"));
+        assert!(pdf_text.contains("/Keywords (hieroglyphs, MdC)"));
+        assert!(pdf_text.contains("/MediaBox [0 0 612 792]"));
+        assert!(!pdf_text.contains("(1) Tj"));
 
         let pdf_payload = import_document_file_command(pdf_path.to_string_lossy().to_string())
             .expect("import pdf");
@@ -748,6 +768,12 @@ mod tests {
             Some(true),
             None,
             None,
+            None,
+            None,
+            None,
+            None,
+            None,
+            None,
         )
         .expect("export eps");
         let eps_content = std::fs::read_to_string(&eps_path).expect("read eps");
@@ -760,6 +786,10 @@ mod tests {
         assert!(q2.ends_with("jsesh000002.pdf"));
         assert!(Path::new(&q1).exists());
         assert!(Path::new(&q2).exists());
+        let quick_pdf_bytes = std::fs::read(&q1).expect("read quick pdf");
+        let quick_pdf = String::from_utf8_lossy(&quick_pdf_bytes);
+        assert!(quick_pdf.contains("/Count 1"));
+        assert!(!quick_pdf.contains("/MediaBox [0 0 595.28 841.89]"));
 
         // Embedded signs add/update/count/export-all
         let svg = r#"<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 12 18"><rect x="0" y="0" width="12" height="18"/></svg>"#;
@@ -917,6 +947,12 @@ mod tests {
             None,
             None,
             win.font_preferences.clone(),
+            None,
+            None,
+            None,
+            None,
+            None,
+            None,
         )
         .expect("export svg");
         let exported_svg = std::fs::read_to_string(&svg_path).expect("read svg");

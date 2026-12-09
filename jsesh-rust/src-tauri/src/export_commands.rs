@@ -166,6 +166,12 @@ pub(crate) fn export_document_file_helper(
     background: Option<bool>,
     transparent: Option<bool>,
     font_preferences: Option<jsesh_rust::render::style::FontPreferences>,
+    title: Option<String>,
+    author: Option<String>,
+    keywords: Option<String>,
+    page_size: Option<String>,
+    show_page_numbers: Option<bool>,
+    encapsulated: Option<bool>,
 ) -> Result<(), String> {
     let fmt = match format.as_deref().map(str::trim).filter(|s| !s.is_empty()) {
         Some(f) => Some(f.parse::<jsesh_rust::ExportFormat>()?),
@@ -187,6 +193,18 @@ pub(crate) fn export_document_file_helper(
     }
     if let Some(p) = paginated {
         options.pdf.paginated = p;
+    }
+    options.pdf.title = title;
+    options.pdf.author = author;
+    options.pdf.keywords = keywords;
+    if let Some(size) = page_size {
+        options.pdf.page_size = size.parse::<jsesh_rust::export::PdfPageSize>()?;
+    }
+    if let Some(show) = show_page_numbers {
+        options.pdf.show_page_numbers = show;
+    }
+    if let Some(value) = encapsulated {
+        options.pdf.encapsulated = value;
     }
     if let Some(value) = background {
         options.svg.background = value;
@@ -237,6 +255,12 @@ pub(crate) fn export_document_file(
     data_dir: Option<String>,
     user_dir: Option<String>,
     font_preferences: Option<jsesh_rust::render::style::FontPreferences>,
+    title: Option<String>,
+    author: Option<String>,
+    keywords: Option<String>,
+    page_size: Option<String>,
+    show_page_numbers: Option<bool>,
+    encapsulated: Option<bool>,
 ) -> Result<(), String> {
     let data_path =
         normalize_optional_dir(data_dir).unwrap_or_else(|| default_glyph_data_dir(Some(&app)));
@@ -261,6 +285,12 @@ pub(crate) fn export_document_file(
         background,
         transparent,
         font_prefs,
+        title,
+        author,
+        keywords,
+        page_size,
+        show_page_numbers,
+        encapsulated,
     )
 }
 
@@ -301,6 +331,8 @@ pub(crate) fn quick_pdf_export_helper(
     let target = next_quick_pdf_filename(folder)?;
     let mut options = jsesh_rust::ExportOptions::default();
     options.pdf.paginated = false;
+    options.pdf.encapsulated = true;
+    options.pdf.show_page_numbers = false;
     options.pdf.cadrat_height = Some(cadrat_height.unwrap_or(18.0));
     options.pdf.background = false;
     options.pdf.font_preferences = font_preferences;
@@ -376,6 +408,8 @@ pub(crate) fn render_clipboard_bytes(
         "pdf" => {
             let mut opts = jsesh_rust::PdfExportOptions::default();
             opts.paginated = false;
+            opts.encapsulated = true;
+            opts.show_page_numbers = false;
             opts.cadrat_height = Some(h);
             opts.background = false;
             opts.font_preferences = font_preferences;
