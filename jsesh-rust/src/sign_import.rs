@@ -586,11 +586,17 @@ pub fn extract_svg_segments(xml: &str) -> Result<(Vec<PathSegment>, bool), Strin
 
 /// Like [`extract_svg_segments`] but optionally ignoring SVG `transform` attributes
 /// (matches Java SVGSignSource, which does not apply transforms).
-pub fn extract_svg_segments_raw(xml: &str, apply_transforms: bool) -> Result<(Vec<PathSegment>, bool), String> {
+pub fn extract_svg_segments_raw(
+    xml: &str,
+    apply_transforms: bool,
+) -> Result<(Vec<PathSegment>, bool), String> {
     extract_svg_segments_impl(xml, apply_transforms)
 }
 
-fn extract_svg_segments_impl(xml: &str, _apply_transforms: bool) -> Result<(Vec<PathSegment>, bool), String> {
+fn extract_svg_segments_impl(
+    xml: &str,
+    apply_transforms: bool,
+) -> Result<(Vec<PathSegment>, bool), String> {
     let mut segments = Vec::new();
     let mut even_odd = false;
     let mut group_stack: Vec<Matrix> = vec![IDENTITY];
@@ -683,7 +689,11 @@ fn extract_svg_segments_impl(xml: &str, _apply_transforms: bool) -> Result<(Vec<
             .get("transform")
             .map(|t| parse_svg_transform(t))
             .unwrap_or(IDENTITY);
-        let ctm = concatenate(parent_m, local_m);
+        let ctm = if apply_transforms {
+            concatenate(parent_m, local_m)
+        } else {
+            IDENTITY
+        };
 
         if tag_name == "g" {
             if !self_closing {
@@ -1231,6 +1241,10 @@ impl TclVal {
         self.as_str()?.parse::<f64>().ok()
     }
 
+    fn as_java_int(&self) -> Option<i32> {
+        Some(self.as_f64()? as i32)
+    }
+
     fn as_list(&self) -> Option<&[TclVal]> {
         match self {
             Self::List(items) => Some(items.as_slice()),
@@ -1325,18 +1339,18 @@ pub fn inspect_tml_str(input: &str) -> Result<Vec<ImportedSignCandidate>, String
         };
         if head == "HasCode" && elt.len() >= 10 {
             if let (Some(u), Some(m), Some(id), Some(mdc)) = (
-                elt[6].as_str(),
-                elt[7].as_str(),
-                elt[8].as_str(),
+                elt[6].as_java_int(),
+                elt[7].as_java_int(),
+                elt[8].as_java_int(),
                 elt[9].as_str(),
             ) {
                 code_map.insert(format!("UG{u}M{m}N{id}"), mdc.to_string());
             }
         } else if head == "Glyph" && elt.len() >= 7 {
             if let (Some(u), Some(m), Some(id), Some(g)) = (
-                elt[1].as_str(),
-                elt[2].as_str(),
-                elt[3].as_str(),
+                elt[1].as_java_int(),
+                elt[2].as_java_int(),
+                elt[3].as_java_int(),
                 elt[6].as_list(),
             ) {
                 glyphs.push((format!("UG{u}M{m}N{id}"), g));
@@ -1456,6 +1470,19 @@ mod tests {
     }
 
     #[test]
+    fn raw_svg_extraction_can_ignore_transforms() {
+        let svg = r#"<svg><g transform="translate(10 20)"><path d="M1 2 L3 4"/></g></svg>"#;
+        let (raw, _) = extract_svg_segments_raw(svg, false).unwrap();
+        let (transformed, _) = extract_svg_segments_raw(svg, true).unwrap();
+
+        assert!(matches!(raw.first(), Some(PathSegment::M(x, y)) if *x == 1.0 && *y == 2.0));
+        assert!(matches!(
+            transformed.first(),
+            Some(PathSegment::M(x, y)) if *x == 11.0 && *y == 22.0
+        ));
+    }
+
+    #[test]
     fn parses_synthetic_bzr_font() {
         let mut bzr = Vec::new();
         // header size = 10.0, font_name = "T"
@@ -1490,8 +1517,8 @@ mod tests {
     #[test]
     fn parses_synthetic_tml_font() {
         let tml = r#"
-            {HasCode 0 0 0 0 0 1 2 3 Z99}
-            {Glyph 1 2 3 0 0 { 0 0 0 0 0 0 { 0 P 0 0 {l 10 0} {l 10 18} {l 0 18} } }}
+            {HasCode 0 0 0 0 0 1.0 2.0 3.0 Z99}
+            {Glyph 1.0 2.0 3.0 0 0 { 0 0 0 0 0 0 { 0 P 0 0 {l 10 0} {l 10 18} {l 0 18} } }}
         "#;
         let candidates = inspect_tml_str(tml).unwrap();
         assert_eq!(candidates.len(), 1);
