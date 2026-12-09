@@ -17,26 +17,72 @@
     </div>
     <div class="family-bar">
       <button
-        v-for="cat in families"
-        :key="cat[0]"
+        v-for="family in paletteFamilies"
+        :key="family.value"
         type="button"
         class="family-btn"
-        :class="{ active: selectedFamily === cat[0] }"
-        @click="selectCategory(cat[0])"
-        :title="cat[1]"
-      >{{ cat[0] }}</button>
+        :class="{ active: selectedFamily === family.value }"
+        @click="selectCategory(family.value)"
+        :title="family.label"
+      >{{ familyButtonLabel(family) }}</button>
     </div>
+    <div v-if="paletteState" class="palette-filters">
+      <select
+        :value="paletteState.state.tag"
+        aria-label="Filter by tag"
+        @change="runPaletteAction('setTag', $event.target.value)"
+      >
+        <option v-for="tag in paletteState.state.tags" :key="tag" :value="tag">{{ tag }}</option>
+      </select>
+      <select
+        v-if="paletteState.state.secondaryTags.length"
+        :value="paletteState.state.secondaryTag"
+        aria-label="Filter by secondary tag"
+        @change="runPaletteAction('setSecondaryTag', $event.target.value)"
+      >
+        <option v-for="tag in paletteState.state.secondaryTags" :key="tag" :value="tag">{{ tag || 'All' }}</option>
+      </select>
+    </div>
+    <div v-if="paletteState" class="palette-tools">
+      <label>
+        <input
+          type="checkbox"
+          :checked="paletteState.state.showAllVariants"
+          @change="runPaletteAction('setShowAllVariants', null, { enabled: $event.target.checked })"
+        />
+        Include variants
+      </label>
+      <button type="button" :disabled="!paletteState.state.canGoBack" @click="runPaletteAction('back')">Back</button>
+      <button type="button" :disabled="!paletteState.state.selected" @click="runPaletteAction('showVariants')">Variants</button>
+      <button type="button" :disabled="!paletteState.state.selected" @click="runPaletteAction('showContaining')">Containing</button>
+      <button
+        v-if="paletteState.state.info"
+        type="button"
+        @click="runPaletteAction('setInUserPalette', null, { enabled: !paletteState.state.info.inUserPalette })"
+      >{{ paletteState.state.info.inUserPalette ? 'Remove from palette' : 'Add to palette' }}</button>
+      <select
+        v-if="paletteState.state.containingOptions.length"
+        aria-label="Filter by contained sign"
+        @change="runPaletteAction('filterContaining', $event.target.value)"
+      >
+        <option v-for="code in paletteState.state.containingOptions" :key="code" :value="code">
+          {{ code || 'Filter by contained sign' }}
+        </option>
+      </select>
+    </div>
+    <div v-if="paletteError" class="palette-error" role="alert">{{ paletteError }}</div>
     <div class="sign-grid" @mouseleave="hoveredPaletteSign = null">
       <button
         v-for="s in searchResults"
         :key="s.code"
         type="button"
         class="sign-btn"
+        :class="{ selected: paletteState?.state.selected === s.code }"
         :title="signTooltip(s)"
         draggable="true"
         @mousedown.prevent
         @mouseenter="hoveredPaletteSign = s"
-        @click="$emit('insert-sign', s.code)"
+        @click="choosePaletteSign(s.code)"
         @dragstart="startSignDrag($event, s.code)"
       >
         <span v-if="paletteGlyphSvgs[s.code]" class="sign-glyph-svg" aria-hidden="true" v-html="paletteGlyphSvgs[s.code]"></span>
@@ -51,7 +97,7 @@
 </template>
 
 <script setup>
-import { onActivated, onMounted, ref, watch } from 'vue'
+import { computed, onActivated, onMounted, ref, watch } from 'vue'
 import { invoke } from '@tauri-apps/api/core'
 
 const props = defineProps({
@@ -62,7 +108,7 @@ const props = defineProps({
   inTauri: { type: Boolean, default: false },
 })
 
-defineEmits(['close', 'insert-sign'])
+const emit = defineEmits(['close', 'insert-sign'])
 
 const paletteSearchInput = ref(null)
 const searchPattern = ref('')
@@ -71,11 +117,36 @@ const searchResults = ref([])
 const paletteGlyphSvgs = ref({})
 const selectedFamily = ref('A')
 const hoveredPaletteSign = ref(null)
+const paletteState = ref(null)
+const familyOptions = ref([])
+const paletteError = ref('')
+const searchRequestId = ref(0)
+let paletteQueue = Promise.resolve()
+
+const paletteFamilies = computed(() => familyOptions.value.length
+  ? familyOptions.value
+  : props.families.map(([value, label]) => ({ value, label })))
+
+const signsByCode = computed(() => new Map(
+  props.allSigns.map(sign => {
+    const normalized = normalizeSignEntry(sign)
+    return [normalized.code, normalized]
+  }),
+))
 
 const normalizeSignEntry = (sign) => ({
   ...sign,
   code: typeof sign?.code === 'string' ? sign.code : (sign?.code?.code || ''),
 })
+
+const familyButtonLabel = (family) => ({
+  '*last': 'Recent',
+  '*user': 'User',
+  '*all': 'All',
+  '*tallNarrow': 'Tall',
+  '*lowBroad': 'Broad',
+  '*lowNarrow': 'Narrow',
+}[family.value] || family.value)
 
 const signFamilyOf = (sign) => {
   if (sign?.family) return String(sign.family).toUpperCase()
@@ -123,16 +194,76 @@ const ensurePaletteGlyphSvgs = async (items) => {
     paletteGlyphSvgs.value = { ...paletteGlyphSvgs.value, ...updates }
   } catch (error) {
     console.error('Unable to render palette glyph previews:', error)
+    paletteError.value = `Unable to render palette glyph previews: ${error}`
+  }
+}
+
+const updateDisplayedSigns = () => {
+  const displayed = paletteState.value?.state.displayed || []
+  searchCount.value = displayed.length
+  const source = props.allSigns.length ? signsByCode.value : new Map(
+    props.allSignCodes.map(code => [code, { code }]),
+  )
+  searchResults.value = displayed.slice(0, 120).map(code => source.get(code) || { code })
+  ensurePaletteGlyphSvgs(searchResults.value)
+}
+
+const applyPaletteResponse = (response) => {
+  const payload = typeof response === 'string' ? JSON.parse(response) : response
+  if (!payload?.state || !Array.isArray(payload.familyOptions)) {
+    throw new Error('Invalid palette response from Rust')
+  }
+  paletteState.value = payload
+  familyOptions.value = payload.familyOptions
+  if (payload.state.family) selectedFamily.value = payload.state.family
+  updateDisplayedSigns()
+  return payload
+}
+
+const runPaletteAction = async (action, value = null, options = {}) => {
+  if (!props.inTauri) return null
+  paletteError.value = ''
+  const operation = paletteQueue.then(async () => {
+    const response = await invoke('apply_palette_action', {
+      action,
+      value,
+      enabled: options.enabled ?? null,
+      offset: options.offset ?? null,
+    })
+    if (options.searchId !== undefined && options.searchId !== searchRequestId.value) return null
+    return applyPaletteResponse(response)
+  })
+  paletteQueue = operation.then(() => undefined, () => undefined)
+  try {
+    return await operation
+  } catch (error) {
+    console.error(`Unable to ${action} in the sign palette:`, error)
+    paletteError.value = `Unable to ${action} in the sign palette: ${error}`
+    return null
   }
 }
 
 const selectCategory = (cat) => {
   selectedFamily.value = cat
   searchPattern.value = ''
+  if (props.inTauri) {
+    runPaletteAction('setFamily', cat)
+    return
+  }
   const list = signsForFamily(cat)
   searchResults.value = list.slice(0, 120)
   searchCount.value = list.length
   ensurePaletteGlyphSvgs(searchResults.value)
+}
+
+const choosePaletteSign = async (code) => {
+  if (!props.inTauri) {
+    emit('insert-sign', code)
+    return
+  }
+  if (!await runPaletteAction('select', code)) return
+  const response = await runPaletteAction('choose', code)
+  if (response?.chosenCode) emit('insert-sign', response.chosenCode)
 }
 
 const startSignDrag = (event, code) => {
@@ -144,19 +275,20 @@ const startSignDrag = (event, code) => {
 
 const searchSigns = async () => {
   const rawPattern = (searchPattern.value || '').trim()
+  const requestId = ++searchRequestId.value
+  if (props.inTauri) {
+    if (!rawPattern) {
+      await runPaletteAction('setFamily', selectedFamily.value || 'A')
+    } else {
+      await runPaletteAction('search', rawPattern, { searchId: requestId })
+    }
+    return
+  }
   const ptn = rawPattern.toLowerCase()
   if (!ptn) {
     selectCategory(selectedFamily.value)
     return
   }
-  try {
-    const r = await invoke('search_signs', { pattern: rawPattern })
-    const results = JSON.parse(r).map(normalizeSignEntry)
-    searchCount.value = results.length
-    searchResults.value = results.slice(0, 120)
-    ensurePaletteGlyphSvgs(searchResults.value)
-    return
-  } catch {}
   const source = props.allSigns.length ? props.allSigns : props.allSignCodes.map(code => ({ code }))
   const filtered = source.filter(s =>
     (s.code || '').toLowerCase().includes(ptn) ||
@@ -181,6 +313,10 @@ watch(
 watch(
   () => props.allSigns,
   () => {
+    if (props.inTauri && paletteState.value) {
+      updateDisplayedSigns()
+      return
+    }
     if (!searchPattern.value.trim()) {
       selectCategory(selectedFamily.value)
     } else {

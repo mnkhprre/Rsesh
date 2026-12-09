@@ -4,6 +4,7 @@ mod documents;
 mod editor_commands;
 mod export_commands;
 mod menu;
+mod palette_commands;
 mod signs;
 mod state;
 
@@ -56,6 +57,14 @@ fn main() {
         .setup(|app| {
             let directory = app.path().app_config_dir()?;
             std::fs::create_dir_all(&directory)?;
+            let palette_storage =
+                palette_commands::FilePaletteStorage::load(directory.join("palette.json"))
+                    .map_err(|error| {
+                        std::io::Error::new(std::io::ErrorKind::InvalidData, error)
+                    })?;
+            let _ = app.manage(palette_commands::PaletteStorageState(Arc::new(
+                palette_storage,
+            )));
             let path = directory.join("glossary.txt");
             let legacy_path = state::legacy_glossary_path(&app.path().home_dir()?);
             let contents = match std::fs::read_to_string(&path) {
@@ -101,6 +110,12 @@ fn main() {
                         guard.remove(window.label());
                     }
                 }
+                if let Some(mgr) = window.try_state::<palette_commands::PaletteControllerManager>()
+                {
+                    if let Ok(mut guard) = mgr.0.lock() {
+                        guard.remove(window.label());
+                    }
+                }
             }
             _ => {}
         })
@@ -109,6 +124,7 @@ fn main() {
             state::GlyphProviderCache::default(),
         )))
         .manage(state::EditorManagerState::default())
+        .manage(palette_commands::PaletteControllerManager::default())
         .manage(std::sync::Mutex::new(jsesh_rust::DocumentState::new()))
         .manage(Mutex::new(
             jsesh_rust::SignInfoModel::from_codes(Vec::new()),
@@ -134,6 +150,7 @@ fn main() {
             signs::render_sign_glyphs_batch,
             signs::sync_sign_info_editor_model,
             signs::get_sign_info_editor_model,
+            palette_commands::apply_palette_action,
             signs::get_element_type,
             editor_commands::undo_command,
             editor_commands::redo_command,

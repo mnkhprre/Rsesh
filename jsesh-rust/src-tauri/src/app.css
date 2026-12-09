@@ -264,6 +264,38 @@ body {
 }
 .family-btn:hover { background: #eef2f7; border-color: #b8c0cc; }
 .family-btn.active { background: #2563eb; color: #ffffff; border-color: #2563eb; }
+.palette-filters,
+.palette-tools {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 4px;
+  padding: 6px 8px;
+  border-bottom: 1px solid #e5e7eb;
+  background: #f7f8fa;
+  font-size: 11px;
+}
+.palette-filters select,
+.palette-tools select,
+.palette-tools button {
+  max-width: 100%;
+  padding: 3px 5px;
+  border: 1px solid #d2d6dc;
+  border-radius: 4px;
+  background: #ffffff;
+  color: #374151;
+  font-size: 11px;
+}
+.palette-tools label { display: flex; align-items: center; gap: 4px; }
+.palette-tools input { margin: 0; }
+.palette-tools button { cursor: pointer; }
+.palette-tools button:disabled { opacity: 0.55; cursor: default; }
+.palette-error {
+  padding: 5px 8px;
+  color: #b42318;
+  background: #fef3f2;
+  font-size: 11px;
+}
 .sign-grid {
   display: grid;
   grid-template-columns: repeat(5, 1fr);
@@ -288,6 +320,7 @@ body {
   cursor: pointer;
 }
 .sign-btn:hover { background: #f0f6ff; border-color: #93c5fd; }
+.sign-btn.selected { background: #e8f1ff; border-color: #2563eb; }
 .sign-glyph { font-size: 21px; line-height: 1.1; min-height: 23px; color: #111827; }
 .sign-glyph-svg {
   display: flex;
@@ -674,6 +707,8 @@ body {
 .theme-dark .mdc-line-bar,
 .theme-dark .statusbar,
 .theme-dark .family-bar,
+.theme-dark .palette-filters,
+.theme-dark .palette-tools,
 .theme-dark .find-bar,
 .theme-dark .palette-search,
 .theme-dark .palette-caption,
@@ -696,6 +731,9 @@ body {
 }
 .theme-dark .tb,
 .theme-dark .family-btn,
+.theme-dark .palette-filters select,
+.theme-dark .palette-tools select,
+.theme-dark .palette-tools button,
 .theme-dark .grid-cell-btn,
 .theme-dark .shading-cell-btn,
 .theme-dark .status-badge {
@@ -759,6 +797,8 @@ body {
   background: #2b2d30;
   border-color: #3c3f44;
 }
+.theme-dark .sign-btn.selected { background: #274472; border-color: #4c82d6; }
+.theme-dark .palette-error { background: #4b2528; color: #ffb4ab; }
 .theme-dark .sign-btn:hover { background: #323b4e; border-color: #4c82d6; }
 .theme-dark .sign-glyph,
 .theme-dark .sign-glyph-svg { color: #dfe1e5; }

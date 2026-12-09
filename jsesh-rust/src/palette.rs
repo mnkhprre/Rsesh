@@ -2,7 +2,8 @@
 
 use crate::model::{ModelError, ModelResult, SignVariantType};
 use crate::signs::SignDatabase;
-use std::collections::{BTreeSet, HashMap, HashSet};
+use serde::Serialize;
+use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
 use std::sync::Arc;
 
 pub const LAST_USED_KEY: &str = "jsesh-palette-last";
@@ -111,20 +112,24 @@ impl Default for PaletteControllerOptions {
     }
 }
 
-#[derive(Debug, Clone, PartialEq, Eq)]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "camelCase")]
 pub struct FamilyOption {
     pub value: String,
     pub label: String,
 }
 
-#[derive(Debug, Clone, PartialEq, Eq)]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "camelCase")]
 pub struct VariantInfo {
     pub code: String,
+    #[serde(rename = "type")]
     pub variant_type: String,
     pub type_label: String,
 }
 
-#[derive(Debug, Clone, PartialEq, Eq)]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "camelCase")]
 pub struct PaletteSignInfo {
     pub code: String,
     pub values: Vec<String>,
@@ -136,7 +141,8 @@ pub struct PaletteSignInfo {
 }
 
 /// Immutable view of the current palette selection and filters.
-#[derive(Debug, Clone, PartialEq, Eq)]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "camelCase")]
 pub struct PaletteState {
     pub family: String,
     pub show_all_variants: bool,
@@ -174,8 +180,8 @@ pub struct PaletteController {
     displayed: Vec<String>,
     selected: Option<String>,
     cached_state: Option<PaletteState>,
-    state_listeners: HashMap<u64, StateListener>,
-    chosen_listeners: HashMap<u64, ChosenListener>,
+    state_listeners: BTreeMap<u64, StateListener>,
+    chosen_listeners: BTreeMap<u64, ChosenListener>,
     next_listener_id: u64,
 }
 
@@ -206,8 +212,8 @@ impl PaletteController {
             displayed: Vec::new(),
             selected: None,
             cached_state: None,
-            state_listeners: HashMap::new(),
-            chosen_listeners: HashMap::new(),
+            state_listeners: BTreeMap::new(),
+            chosen_listeners: BTreeMap::new(),
             next_listener_id: 1,
         };
         controller.select_category()?;
@@ -605,6 +611,8 @@ impl PaletteController {
             .iter()
             .flat_map(|code| self.database.signs_in(code))
             .collect::<BTreeSet<_>>();
+        let mut parts = parts.into_iter().collect::<Vec<_>>();
+        self.sort_codes(&mut parts);
         self.containing_options = if parts.is_empty() {
             Vec::new()
         } else {

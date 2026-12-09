@@ -50,6 +50,27 @@ fn search_navigation_and_back_match_palette_behavior() {
 }
 
 #[test]
+fn filters_tags_and_expands_variant_and_containment_closures() {
+    let mut palette = controller("A", Arc::default());
+    palette.set_tag("seated").unwrap();
+    assert!(palette.state().displayed.contains(&"A1".to_string()));
+    palette.select("A1");
+    assert!(palette
+        .state()
+        .info
+        .as_ref()
+        .unwrap()
+        .tags
+        .contains(&"seated".to_string()));
+    palette.show_variants();
+    assert!(palette.state().displayed.contains(&"A1B".to_string()));
+
+    palette.select("O38");
+    palette.show_containing();
+    assert!(palette.state().displayed.contains(&"A5".to_string()));
+}
+
+#[test]
 fn persists_user_and_recent_palettes_and_notifies_chosen_listeners() {
     let storage = Arc::new(MemoryPaletteStorage::default());
     let mut palette = controller("A", storage.clone());
