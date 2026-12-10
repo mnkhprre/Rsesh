@@ -2,7 +2,6 @@
   <div
     ref="surfaceRef"
     class="surface"
-    :class="{ 'wrap-lines': wrapLines }"
     tabindex="0"
     role="textbox"
     aria-multiline="true"
@@ -50,7 +49,6 @@ const props = defineProps({
   showLineBreaks: { type: Boolean, default: false },
   showZoneLimits: { type: Boolean, default: false },
   showPageLimits: { type: Boolean, default: false },
-  wrapLines: { type: Boolean, default: true },
   arrowPolicy: { type: String, default: 'LOGICAL_FIXED' },
   arrowDirection: { type: String, default: 'LEFT_TO_RIGHT' },
   glyphFolder: { type: String, default: '' },
@@ -91,22 +89,12 @@ const state = ref({
   lineMdc: '',
 })
 
-let laidOutWidth = 0
-let resizeObserver = null
 let queue = Promise.resolve()
 
 const enqueue = (task) => {
   const next = queue.then(task, task)
   queue = next.catch(() => {})
   return next
-}
-
-const surfaceContentWidth = () => {
-  const el = surfaceRef.value
-  if (!el) return 0
-  const cs = getComputedStyle(el)
-  const pad = (parseFloat(cs.paddingLeft) || 0) + (parseFloat(cs.paddingRight) || 0)
-  return Math.max(0, el.clientWidth - pad)
 }
 
 const applySnapshot = (snapshot, { silent = false } = {}) => {
@@ -132,8 +120,6 @@ const applySnapshot = (snapshot, { silent = false } = {}) => {
 const renderNow = () => {
   if (!isTauri()) return Promise.resolve(null)
   return enqueue(async () => {
-    const width = surfaceContentWidth()
-    laidOutWidth = width
     const snapshot = await invoke('editor_render', {
       cadratHeight: props.cadratHeight || 45,
       showKerningMarks: !!props.showKerningMarks,
@@ -141,8 +127,6 @@ const renderNow = () => {
       showLineBreaks: !!props.showLineBreaks,
       showZoneLimits: !!props.showZoneLimits,
       showPageLimits: !!props.showPageLimits,
-      wrapLines: !!props.wrapLines,
-      clientWidth: width,
     })
     applySnapshot(snapshot, { silent: true })
     return snapshot
@@ -395,7 +379,6 @@ watch(
     props.showLineBreaks,
     props.showZoneLimits,
     props.showPageLimits,
-    props.wrapLines,
   ],
   () => {
     renderNow()
@@ -411,15 +394,6 @@ watch(
 )
 
 onMounted(() => {
-  if (typeof ResizeObserver !== 'undefined' && surfaceRef.value) {
-    resizeObserver = new ResizeObserver(() => {
-      const nextWidth = surfaceContentWidth()
-      if (nextWidth > 0 && nextWidth !== laidOutWidth) {
-        renderNow()
-      }
-    })
-    resizeObserver.observe(surfaceRef.value)
-  }
   setOptions({
     arrowPolicy: props.arrowPolicy,
     arrowDirection: props.arrowDirection,
@@ -431,8 +405,6 @@ onMounted(() => {
 
 onUnmounted(() => {
   stopDragSelection()
-  resizeObserver?.disconnect()
-  resizeObserver = null
 })
 
 defineExpose({
@@ -483,10 +455,6 @@ defineExpose({
   border: var(--jsesh-editor-border, 1px solid #aaa);
   border-radius: 4px;
   background: var(--jsesh-editor-background, white);
-}
-.surface.wrap-lines {
-  overflow-x: hidden;
-  scrollbar-gutter: stable;
 }
 .surface:focus {
   outline: 2px solid #4a7fd4;

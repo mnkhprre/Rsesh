@@ -311,8 +311,6 @@ pub(crate) fn ensure_editor_window<'a>(
             show_line_breaks: false,
             show_zone_limits: false,
             show_page_limits: false,
-            wrap_lines: true,
-            client_width: 0.0,
             user_glyph_dir: None,
             font_preferences: None,
             last_found_index: None,
@@ -351,7 +349,6 @@ pub(crate) fn build_editor_snapshot(
                 &jsesh_rust::render::style::JSeshStyle::default(),
             )
         };
-        style.options.split_mixed_words_when_justifying = true;
         if let Some(fp) = &win_state.font_preferences {
             jsesh_rust::render::style::apply_font_preferences(fp, &mut style);
         }
@@ -366,21 +363,6 @@ pub(crate) fn build_editor_snapshot(
         if let Some(orient) = opts.text_orientation {
             style.options.text_orientation = orient;
         }
-        let scale = win_state.cadrat_height / style.geometry.standard_sign_height;
-        if win_state.wrap_lines
-            && win_state.client_width > 0.0
-            && !style.geometry.page.is_defined()
-        {
-            style.geometry.wrap_width = win_state.client_width / scale;
-        } else if !win_state.wrap_lines
-            && win_state.client_width > 0.0
-            && !style.geometry.page.is_defined()
-            && !win_state.session.is_vertical()
-        {
-            style.geometry.alignment_width =
-                (win_state.client_width / scale - 2.0 * style.geometry.left_margin).max(0.0);
-        }
-
         let laid_out = jsesh_rust::lay_out_model(
             win_state.session.text(),
             style,
@@ -629,8 +611,6 @@ pub(crate) fn editor_render(
     show_line_breaks: Option<bool>,
     show_zone_limits: Option<bool>,
     show_page_limits: Option<bool>,
-    wrap_lines: Option<bool>,
-    client_width: Option<f64>,
 ) -> Result<EditorSnapshot, String> {
     let glossary = app
         .try_state::<GlossaryState>()
@@ -666,16 +646,7 @@ pub(crate) fn editor_render(
     if let Some(v) = show_page_limits {
         win_state.show_page_limits = v;
     }
-    if let Some(v) = wrap_lines {
-        win_state.wrap_lines = v;
-    }
-    if let Some(w) = client_width {
-        if w >= 0.0 && w.is_finite() {
-            win_state.client_width = w;
-        }
-    }
     menu::sync_inner_cursor_menu(&app, win_state.session.inner_cursor());
-    menu::sync_wrap_lines_menu(&app, win_state.wrap_lines);
     build_editor_snapshot(win_state, true, &glyphs_state.0, data_dir)
 }
 

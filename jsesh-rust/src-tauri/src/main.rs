@@ -99,7 +99,6 @@ fn main() {
                                 window.app_handle(),
                                 win_state.session.inner_cursor(),
                             );
-                            menu::sync_wrap_lines_menu(window.app_handle(), win_state.wrap_lines);
                         }
                     }
                 }
@@ -887,60 +886,30 @@ mod tests {
     }
 
     #[test]
-    fn editor_wrap_lines_defaults_true_and_wraps_snapshot() {
+    fn editor_does_not_soft_wrap_to_the_window_width() {
         let sign_db = shared_sign_database().expect("sign database");
         let cache = Mutex::new(GlyphProviderCache::default());
         let data_dir = default_glyph_data_dir(None);
         let mut windows = HashMap::new();
         let win = ensure_editor_window(&mut windows, "main", sign_db, None);
 
-        assert!(win.wrap_lines);
         assert!(win
             .session
             .set_mdc("A1-A2-G17-N35-X1-Q3-D21-D4-M17-V30-S29-I9", false));
-        win.client_width = 240.0;
+        build_editor_snapshot(win, true, &cache, data_dir).expect("editor snapshot");
 
-        let wrapped = build_editor_snapshot(win, true, &cache, data_dir.clone()).expect("wrapped");
-        let wrapped_max_y = wrapped
-            .areas
+        let (view, _) = win.cached_layout.as_ref().expect("cached editor layout");
+        let soft_line_breaks = view
+            .subviews
             .iter()
-            .map(|a| a.y)
-            .fold(0.0_f64, f64::max);
-
-        win.wrap_lines = false;
-        let unwrapped = build_editor_snapshot(win, true, &cache, data_dir).expect("unwrapped");
-        let unwrapped_max_y = unwrapped
-            .areas
-            .iter()
-            .map(|a| a.y)
-            .fold(0.0_f64, f64::max);
-
-        assert!(wrapped_max_y > unwrapped_max_y);
-    }
-
-    #[test]
-    fn editor_snapshot_preserves_line_alignment_when_wrapping() {
-        let sign_db = shared_sign_database().expect("sign database");
-        let cache = Mutex::new(GlyphProviderCache::default());
-        let data_dir = default_glyph_data_dir(None);
-        let mut windows = HashMap::new();
-        let win = ensure_editor_window(&mut windows, "main", sign_db, None);
-        let mdc = "+lalpha beta gamma delta epsilon zeta eta theta iota kappa lambda mu nu xi omicron pi+s-![align=justify]";
-
-        assert!(win.session.set_mdc(mdc, false));
-        win.client_width = 480.0;
-        let justified = build_editor_snapshot(win, true, &cache, data_dir.clone())
-            .expect("justified snapshot")
-            .svg
-            .expect("justified SVG");
-
-        assert!(win.session.set_mdc(&mdc.replace("justify", "start"), false));
-        let start_aligned = build_editor_snapshot(win, true, &cache, data_dir)
-            .expect("start-aligned snapshot")
-            .svg
-            .expect("start-aligned SVG");
-
-        assert_ne!(justified, start_aligned);
+            .filter(|view| {
+                matches!(
+                    view.model,
+                    jsesh_rust::render::view::ViewModel::LineBreak(_)
+                )
+            })
+            .count();
+        assert_eq!(soft_line_breaks, 0);
     }
 
     #[test]

@@ -58,8 +58,6 @@ pub(crate) struct EditorWindowState {
     pub(crate) show_line_breaks: bool,
     pub(crate) show_zone_limits: bool,
     pub(crate) show_page_limits: bool,
-    pub(crate) wrap_lines: bool,
-    pub(crate) client_width: f64,
     pub(crate) user_glyph_dir: Option<PathBuf>,
     pub(crate) font_preferences: Option<jsesh_rust::render::style::FontPreferences>,
     pub(crate) last_found_index: Option<usize>,

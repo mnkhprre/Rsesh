@@ -54,7 +54,6 @@ export const COMMAND_CATALOG = [
   { id: 'view.toggle_line_breaks', label: 'Show Line Breaks', menuPath: 'View ▸ Show Marks ▸ Line Breaks', shortcut: '', oldPaths: ['View ▸ Show Line Breaks'], keywords: ['newline', 'marks'] },
   { id: 'view.toggle_zone_limits', label: 'Show Zone Limits', menuPath: 'View ▸ Show Marks ▸ Zone Limits', shortcut: '', oldPaths: ['View ▸ Show Zone Limits'], keywords: ['zone', 'marks'] },
   { id: 'view.toggle_page_limits', label: 'Show Page Limits', menuPath: 'View ▸ Show Marks ▸ Page Limits', shortcut: '', oldPaths: ['View ▸ Show Page Limits'], keywords: ['page', 'break', 'marks'] },
-  { id: 'view.toggle_wrap_lines', label: 'Wrap Lines', menuPath: 'View ▸ Wrap Lines', shortcut: '', oldPaths: ['View ▸ Wrap Lines'], keywords: ['soft wrap'] },
   { id: 'view.toggle_inner_cursor', label: 'Inner Cursor', menuPath: 'View ▸ Inner Cursor', shortcut: '', oldPaths: ['View ▸ Inner Cursor'], keywords: ['cursor', 'inner', 'quadrat', 'subsign'] },
   { id: 'view.arrows_visual', label: 'Arrows: Visual Direction', menuPath: 'View ▸ Keyboard Arrows ▸ Visual Direction', shortcut: '', oldPaths: ['Toolbar ▸ Keyboard Arrows'], keywords: ['caret', 'navigation'] },
   { id: 'view.arrows_ltr', label: 'Arrows: Logical Left-to-Right', menuPath: 'View ▸ Keyboard Arrows ▸ Logical Left-to-Right', shortcut: '', oldPaths: ['Toolbar ▸ Keyboard Arrows'], keywords: ['caret', 'ltr'] },

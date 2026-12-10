@@ -26,7 +26,6 @@
       :show-line-breaks="showLineBreaks"
       :show-zone-limits="showZoneLimits"
       :show-page-limits="showPageLimits"
-      :wrap-lines="wrapLines"
       :selected-item-count="selectedItemCount"
       @execute-command="executeCommand"
       @open-recent="openRecentFile"
@@ -103,7 +102,6 @@
             :show-line-breaks="showLineBreaks"
             :show-zone-limits="showZoneLimits"
             :show-page-limits="showPageLimits"
-            :wrap-lines="wrapLines"
             :arrow-policy="appPreferences.other.arrowKeyPolicy"
             :arrow-direction="editorArrowDirection"
             :glyph-folder="appPreferences.fonts.glyphFolder"
@@ -512,7 +510,6 @@ const showTabs = ref(false)
 const showLineBreaks = ref(false)
 const showZoneLimits = ref(false)
 const showPageLimits = ref(false)
-const wrapLines = ref(true)
 
 const copySizeStorageKey = 'jsesh_copy_size'
 const loadCopySize = () => {
@@ -2381,7 +2378,6 @@ const executeCommand = async (id) => {
     case 'view.toggle_line_breaks': showLineBreaks.value = !showLineBreaks.value; break
     case 'view.toggle_zone_limits': showZoneLimits.value = !showZoneLimits.value; break
     case 'view.toggle_page_limits': showPageLimits.value = !showPageLimits.value; break
-    case 'view.toggle_wrap_lines': wrapLines.value = !wrapLines.value; break
     case 'view.toggle_inner_cursor':
       await editor?.toggleInnerCursor()
       editor?.focus()

@@ -83,7 +83,6 @@
         <button @click="$emit('execute-command', 'view.toggle_line_breaks')">{{ showLineBreaks ? '✓ ' : '' }}Line Breaks</button>
         <button @click="$emit('execute-command', 'view.toggle_zone_limits')">{{ showZoneLimits ? '✓ ' : '' }}Zone Limits</button>
         <button @click="$emit('execute-command', 'view.toggle_page_limits')">{{ showPageLimits ? '✓ ' : '' }}Page Limits</button>
-        <button @click="$emit('execute-command', 'view.toggle_wrap_lines')">{{ wrapLines ? '✓ ' : '' }}Wrap Lines</button>
         <button @click="$emit('execute-command', 'view.toggle_inner_cursor')">{{ wysiwygState.innerCursor ? '✓ ' : '' }}Inner Cursor</button>
       </div>
     </div>
@@ -332,7 +331,6 @@ defineProps({
   showLineBreaks: { type: Boolean, default: false },
   showZoneLimits: { type: Boolean, default: false },
   showPageLimits: { type: Boolean, default: false },
-  wrapLines: { type: Boolean, default: true },
   selectedItemCount: { type: Number, default: 0 },
 })
 

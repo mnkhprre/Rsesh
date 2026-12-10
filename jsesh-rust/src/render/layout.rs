@@ -117,7 +117,6 @@ pub fn zone_style(
     } else {
         0.0
     };
-    base.geometry.alignment_width = 0.0;
     base.geometry.column_height = if orientation != TextOrientation::Horizontal {
         height
     } else {
@@ -1907,20 +1906,10 @@ impl LineAccumulator {
         subviews: &mut [MDCView],
         range: std::ops::Range<usize>,
         x_offsets: &[f64],
-        split_words: bool,
     ) {
         let mut unit = Vec::with_capacity(range.len());
-        let mut has_word_content = false;
-        let mut pending_space = false;
         for (k, idx) in range.enumerate() {
             let view = &mut subviews[idx];
-            let is_space = split_words
-                && matches!(&view.model, ViewModel::AlphabeticCharacter(c) if c.is_space());
-            if !is_space && pending_space {
-                self.units.push(std::mem::take(&mut unit));
-                has_word_content = false;
-                pending_space = false;
-            }
             view.position = Point::new(
                 self.current_point.x + x_offsets[k] + view.delta_base_x,
                 self.current_point.y + view.delta_base_y,
@@ -1933,11 +1922,6 @@ impl LineAccumulator {
             ));
             self.views.push(idx);
             unit.push(idx);
-            if is_space {
-                pending_space |= has_word_content;
-            } else {
-                has_word_content = true;
-            }
         }
         if !unit.is_empty() {
             self.units.push(unit);
@@ -2936,17 +2920,10 @@ impl<'a> LineLayout<'a> {
         mirrored: bool,
     ) {
         let offsets = run.layout_offsets(mirrored, from, to);
-        let split_words = self.style.options.split_mixed_words_when_justifying
-            || self
-                .zone
-                .views
-                .iter()
-                .all(|&idx| matches!(v.subviews[idx].model, ViewModel::AlphabeticCharacter(_)));
         self.zone.add_run(
             &mut v.subviews,
             (run.start + from)..(run.start + to),
             &offsets,
-            split_words,
         );
         let width = run.part_width(from, to);
         if width != 0.0 {
@@ -3255,8 +3232,6 @@ impl<'a> LineLayout<'a> {
         let mut width = 0.0f64;
         if self.style.geometry.is_wrapping() {
             width = self.max_line_width();
-        } else if self.style.geometry.alignment_width > 0.0 {
-            width = self.style.geometry.alignment_width;
         } else {
             for l in &self.aligned_lines {
                 if let Some(bounds) = l.line.visible_bounds(subviews, 0.0, 0.0) {
@@ -3355,7 +3330,7 @@ impl<'a> ColumnLayout<'a> {
         }
         let offsets = run.layout_offsets(mirrored, 0, run.end - run.start);
         self.zone
-            .add_run(&mut v.subviews, run.start..run.end, &offsets, false);
+            .add_run(&mut v.subviews, run.start..run.end, &offsets);
         if height != 0.0 {
             self.zone
                 .move_current_point(0.0, height + self.style.geometry.column_quadrat_skip);

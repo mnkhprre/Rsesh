@@ -274,7 +274,6 @@ pub struct GeometrySpecification {
     pub underline_gap: f64,
     pub small_text_size: f64,
     pub wrap_width: f64,
-    pub alignment_width: f64,
     pub column_height: f64,
     pub column_quadrat_skip: f64,
     pub unit: f64,
@@ -312,7 +311,6 @@ impl Default for GeometrySpecification {
             underline_gap: 2.0,
             small_text_size: 7.2,
             wrap_width: 0.0,
-            alignment_width: 0.0,
             column_height: 0.0,
             column_quadrat_skip: 2.0,
             unit: 18.0,
@@ -375,7 +373,6 @@ pub struct LayoutOptions {
     pub honour_max_quadrat_width_in_lines: bool,
     pub uniform_quadrat_scaling: bool,
     pub ignore_line_alignment: bool,
-    pub split_mixed_words_when_justifying: bool,
     pub fit_lone_signs: bool,
     pub retrograde: bool,
 }
@@ -390,7 +387,6 @@ impl Default for LayoutOptions {
             honour_max_quadrat_width_in_lines: true,
             uniform_quadrat_scaling: false,
             ignore_line_alignment: false,
-            split_mixed_words_when_justifying: false,
             fit_lone_signs: true,
             retrograde: false,
         }
