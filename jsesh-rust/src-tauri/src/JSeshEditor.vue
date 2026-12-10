@@ -413,7 +413,6 @@ watch(
 onMounted(() => {
   if (typeof ResizeObserver !== 'undefined' && surfaceRef.value) {
     resizeObserver = new ResizeObserver(() => {
-      if (!props.wrapLines) return
       const nextWidth = surfaceContentWidth()
       if (nextWidth > 0 && nextWidth !== laidOutWidth) {
         renderNow()

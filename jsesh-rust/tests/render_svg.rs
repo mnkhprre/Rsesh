@@ -1,5 +1,24 @@
 use jsesh_rust::{parse_mdc, render_to_svg};
 
+fn line_right_edges(view: &jsesh_rust::render::view::MDCView) -> Vec<f64> {
+    let mut edges = Vec::new();
+    let mut current = f64::NEG_INFINITY;
+    for subview in &view.subviews {
+        if matches!(subview.model, jsesh_rust::render::view::ViewModel::LineBreak(_)) {
+            if current.is_finite() {
+                edges.push(current);
+                current = f64::NEG_INFINITY;
+            }
+        } else if subview.width > 0.0 {
+            current = current.max(subview.position.x + subview.width);
+        }
+    }
+    if current.is_finite() {
+        edges.push(current);
+    }
+    edges
+}
+
 #[test]
 fn renders_svg_for_simple_text() {
     let doc = parse_mdc("A1 A2 G17").expect("parse");
@@ -81,6 +100,75 @@ fn justifies_wrapped_latin_text_between_words() {
     .expect("render unaligned Latin text");
 
     assert_ne!(justified, unaligned);
+}
+
+#[test]
+fn justifies_mixed_hieroglyph_and_latin_line_to_the_following_line_edge() {
+    let mdc = "A1-+lalpha beta+s-![align=justify]-A1-A1-A1-A1-A1-A1-A1-!";
+    let text = jsesh_rust::mdcreader::parse_mdc_structural(mdc).expect("parse mixed text");
+    let provider = jsesh_rust::render::default_glyph_provider();
+    let measurer = jsesh_rust::render::text::ApproximateTextMeasurer;
+    let style = jsesh_rust::render::style::JSeshStyle::default();
+    let justified = jsesh_rust::render::lay_out_model(
+        &text,
+        style.clone(),
+        provider,
+        &measurer,
+    )
+    .expect("layout justified mixed text");
+    let justified_edges = line_right_edges(&justified.view);
+
+    let mut unaligned_style = style;
+    unaligned_style.options.ignore_line_alignment = true;
+    let unaligned = jsesh_rust::render::lay_out_model(
+        &text,
+        unaligned_style,
+        jsesh_rust::render::default_glyph_provider(),
+        &measurer,
+    )
+    .expect("layout unaligned mixed text");
+    let unaligned_edges = line_right_edges(&unaligned.view);
+
+    assert_eq!(justified_edges.len(), 2, "{justified_edges:?}");
+    assert_eq!(unaligned_edges.len(), 2, "{unaligned_edges:?}");
+    assert!((justified_edges[0] - justified_edges[1]).abs() < 1e-6);
+    assert!(justified_edges[0] > unaligned_edges[0] + 1e-6);
+}
+
+#[test]
+fn justifies_unwrapped_line_to_available_editor_width_without_wrapping() {
+    let mdc = "A1-+lalpha beta+s-![align=justify]";
+    let text = jsesh_rust::mdcreader::parse_mdc_structural(mdc).expect("parse mixed text");
+    let provider = jsesh_rust::render::default_glyph_provider();
+    let measurer = jsesh_rust::render::text::ApproximateTextMeasurer;
+    let mut style = jsesh_rust::render::style::JSeshStyle::default();
+    style.geometry.alignment_width = 120.0;
+    assert!(!style.geometry.is_wrapping());
+
+    let justified = jsesh_rust::render::lay_out_model(
+        &text,
+        style.clone(),
+        provider,
+        &measurer,
+    )
+    .expect("layout justified mixed text");
+    let justified_edges = line_right_edges(&justified.view);
+
+    let mut unaligned_style = style.clone();
+    unaligned_style.options.ignore_line_alignment = true;
+    let unaligned = jsesh_rust::render::lay_out_model(
+        &text,
+        unaligned_style,
+        jsesh_rust::render::default_glyph_provider(),
+        &measurer,
+    )
+    .expect("layout unaligned mixed text");
+    let unaligned_edges = line_right_edges(&unaligned.view);
+
+    assert_eq!(justified_edges.len(), 1, "{justified_edges:?}");
+    assert_eq!(unaligned_edges.len(), 1, "{unaligned_edges:?}");
+    assert!((justified_edges[0] - (style.geometry.left_margin + 120.0)).abs() < 1e-6);
+    assert!(justified_edges[0] > unaligned_edges[0] + 1e-6);
 }
 
 #[test]

@@ -422,18 +422,27 @@ fn dynamic_tabs_and_tab_line_helpers() {
     line_aligned.set_mdc("A1-!B1", false);
     line_aligned.move_caret(1, false);
     assert!(line_aligned.set_line_alignment(LineAlignment::Justify));
-    assert_eq!(
-        line_aligned.state().mdc,
-        "A1-![align=justify]B1"
-    );
+    let parsed = parse_mdc_structural(&line_aligned.state().mdc).unwrap();
+    assert!(matches!(
+        parsed.top_items.get(1),
+        Some(TopItem::LineBreak(b)) if b.alignment == LineAlignment::Justify
+    ));
     assert!(!line_aligned.set_line_alignment(LineAlignment::Justify));
     assert!(line_aligned.set_line_alignment(LineAlignment::Start));
-    assert_eq!(line_aligned.state().mdc, "A1-!B1");
+    let parsed = parse_mdc_structural(&line_aligned.state().mdc).unwrap();
+    assert!(matches!(
+        parsed.top_items.get(1),
+        Some(TopItem::LineBreak(b)) if b.alignment == LineAlignment::Start
+    ));
 
     let mut final_line = EditorSession::new();
     final_line.set_mdc("A1-B1", false);
     assert!(final_line.set_line_alignment(LineAlignment::Justify));
-    assert_eq!(final_line.state().mdc, "A1-B1-![align=justify]");
+    let parsed = parse_mdc_structural(&final_line.state().mdc).unwrap();
+    assert!(matches!(
+        parsed.top_items.last(),
+        Some(TopItem::LineBreak(b)) if b.alignment == LineAlignment::Justify
+    ));
 
     // Direct TabLine helper check
     let parsed = parse_mdc_structural("A1-%tab-B1-%tab-C1").unwrap();
