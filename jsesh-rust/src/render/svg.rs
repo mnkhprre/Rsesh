@@ -334,9 +334,8 @@ impl<'a> SvgViewDrawer<'a> {
             ty: page.ty,
         };
         let is_zone_content = matches!(v.model, ViewModel::ZoneContent(_));
-        let group_alphabetic_runs = v.direction == TextDirection::LeftToRight
-            && v.orientation.unwrap_or(self.style.options.text_orientation)
-                == TextOrientation::Horizontal;
+        let group_alphabetic_runs = v.orientation.unwrap_or(self.style.options.text_orientation)
+            == TextOrientation::Horizontal;
         let mut current_tab_stop = 0u32;
         let mut i = 0usize;
         while i < v.subviews.len() {
@@ -348,6 +347,7 @@ impl<'a> SvgViewDrawer<'a> {
                     {
                         let mut text = first_text;
                         let mut end = i + 1;
+                        let mut previous_is_space = first.is_space();
                         while end < v.subviews.len() {
                             let Some(ViewModel::AlphabeticCharacter(next)) =
                                 v.subviews.get(end).map(|view| &view.model)
@@ -358,6 +358,7 @@ impl<'a> SvgViewDrawer<'a> {
                             if !first.is_same_script_as(next)
                                 || first.state != next.state
                                 || (next_bounds.y - b.y).abs() > 1e-3
+                                || (previous_is_space && !next.is_space())
                             {
                                 break;
                             }
@@ -365,6 +366,7 @@ impl<'a> SvgViewDrawer<'a> {
                                 next,
                                 &self.style.fonts,
                             ));
+                            previous_is_space = next.is_space();
                             end += 1;
                         }
                         if end > i + 1 {

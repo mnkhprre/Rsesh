@@ -371,7 +371,6 @@ pub(crate) fn build_editor_snapshot(
             && !style.geometry.page.is_defined()
         {
             style.geometry.wrap_width = win_state.client_width / scale;
-            style.options.ignore_line_alignment = true;
         }
 
         let laid_out = jsesh_rust::lay_out_model(

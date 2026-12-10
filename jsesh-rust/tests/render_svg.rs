@@ -30,6 +30,47 @@ fn renders_latin_runs_as_natively_spaced_svg_text() {
 }
 
 #[test]
+fn renders_latin_runs_as_natively_spaced_svg_text_in_rtl_documents() {
+    let text = "After 2154.10 until the 261.20 texts are fragmentary. \
+        Please use this text in justify text format.";
+    let mdc = format!("++JSesh_dir rl +s\n+l{text}+s");
+    let svg = jsesh_rust::render::render_mdc_to_svg(&mdc, &jsesh_rust::RenderOptions::default())
+        .expect("render RTL Latin text");
+
+    assert!(svg.contains(">After </text>"), "{svg}");
+    assert!(svg.contains(">2154.10 </text>"), "{svg}");
+    assert!(!svg.contains(">A</text>"));
+}
+
+#[test]
+fn justifies_wrapped_latin_text_between_words() {
+    let mdc = "+lalpha beta gamma delta epsilon zeta eta theta iota kappa lambda mu nu xi omicron pi+s-![align=justify]";
+    let mut style = jsesh_rust::render::style::JSeshStyle::default();
+    style.geometry.wrap_width = 96.0;
+    let mut unaligned_style = style.clone();
+    unaligned_style.options.ignore_line_alignment = true;
+
+    let justified = jsesh_rust::render::render_mdc_to_svg(
+        mdc,
+        &jsesh_rust::RenderOptions {
+            style: Some(style),
+            ..jsesh_rust::RenderOptions::default()
+        },
+    )
+    .expect("render justified Latin text");
+    let unaligned = jsesh_rust::render::render_mdc_to_svg(
+        mdc,
+        &jsesh_rust::RenderOptions {
+            style: Some(unaligned_style),
+            ..jsesh_rust::RenderOptions::default()
+        },
+    )
+    .expect("render unaligned Latin text");
+
+    assert_ne!(justified, unaligned);
+}
+
+#[test]
 fn render_mdc_to_svg_draws_show_marks_when_enabled() {
     let mdc = "A1-%zone[layout=lines](G17)-!-N35-!!-X1";
     let base = jsesh_rust::render::render_mdc_to_svg(mdc, &jsesh_rust::RenderOptions::default())

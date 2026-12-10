@@ -919,6 +919,31 @@ mod tests {
     }
 
     #[test]
+    fn editor_snapshot_preserves_line_alignment_when_wrapping() {
+        let sign_db = shared_sign_database().expect("sign database");
+        let cache = Mutex::new(GlyphProviderCache::default());
+        let data_dir = default_glyph_data_dir(None);
+        let mut windows = HashMap::new();
+        let win = ensure_editor_window(&mut windows, "main", sign_db, None);
+        let mdc = "+lalpha beta gamma delta epsilon zeta eta theta iota kappa lambda mu nu xi omicron pi+s-![align=justify]";
+
+        assert!(win.session.set_mdc(mdc, false));
+        win.client_width = 480.0;
+        let justified = build_editor_snapshot(win, true, &cache, data_dir.clone())
+            .expect("justified snapshot")
+            .svg
+            .expect("justified SVG");
+
+        assert!(win.session.set_mdc(&mdc.replace("justify", "start"), false));
+        let start_aligned = build_editor_snapshot(win, true, &cache, data_dir)
+            .expect("start-aligned snapshot")
+            .svg
+            .expect("start-aligned SVG");
+
+        assert_ne!(justified, start_aligned);
+    }
+
+    #[test]
     fn editor_snapshot_and_exports_apply_font_preferences() {
         let sign_db = shared_sign_database().expect("sign database");
         let cache = Mutex::new(GlyphProviderCache::default());
