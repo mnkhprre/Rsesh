@@ -145,13 +145,8 @@ fn justifies_unwrapped_line_to_available_editor_width_without_wrapping() {
     style.geometry.alignment_width = 120.0;
     assert!(!style.geometry.is_wrapping());
 
-    let justified = jsesh_rust::render::lay_out_model(
-        &text,
-        style.clone(),
-        provider,
-        &measurer,
-    )
-    .expect("layout justified mixed text");
+    let justified = jsesh_rust::render::lay_out_model(&text, style.clone(), provider, &measurer)
+        .expect("layout justified mixed text");
     let justified_edges = line_right_edges(&justified.view);
 
     let mut unaligned_style = style.clone();

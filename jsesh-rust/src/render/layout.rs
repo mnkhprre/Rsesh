@@ -117,6 +117,7 @@ pub fn zone_style(
     } else {
         0.0
     };
+    base.geometry.alignment_width = 0.0;
     base.geometry.column_height = if orientation != TextOrientation::Horizontal {
         height
     } else {
@@ -3218,8 +3219,6 @@ impl<'a> LineLayout<'a> {
             let mut width = 0.0f64;
             if self.style.geometry.is_wrapping() {
                 width = self.max_line_width();
-            } else if self.style.geometry.alignment_width > 0.0 {
-                width = self.style.geometry.alignment_width;
             } else {
                 for l in &self.aligned_lines {
                     if let Some(bounds) = l.line.visible_bounds(subviews, 0.0, 0.0) {
@@ -3255,6 +3254,8 @@ impl<'a> LineLayout<'a> {
         let mut width = 0.0f64;
         if self.style.geometry.is_wrapping() {
             width = self.max_line_width();
+        } else if self.style.geometry.alignment_width > 0.0 {
+            width = self.style.geometry.alignment_width;
         } else {
             for l in &self.aligned_lines {
                 if let Some(bounds) = l.line.visible_bounds(subviews, 0.0, 0.0) {
