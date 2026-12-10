@@ -338,6 +338,7 @@ const insertTab = () => runCommand('insertTab')
 const moveTabToNextStop = () => runCommand('moveTabToNextStop').then(r => !!r?.changed)
 const moveTabToPreviousStop = () => runCommand('moveTabToPreviousStop').then(r => !!r?.changed)
 const setTabAlignment = (alignment) => runCommand('setTabAlignment', alignment).then(r => !!r?.changed)
+const setLineAlignment = (alignment) => runCommand('setLineAlignment', alignment).then(r => !!r?.changed)
 const undo = () => runCommand('undo').then(r => !!r?.changed)
 const redo = () => runCommand('redo').then(r => !!r?.changed)
 const deleteSelection = () => runCommand('delete').then(r => !!r?.changed)
@@ -452,6 +453,7 @@ defineExpose({
   moveTabToNextStop,
   moveTabToPreviousStop,
   setTabAlignment,
+  setLineAlignment,
   undo,
   redo,
   deleteSelection,

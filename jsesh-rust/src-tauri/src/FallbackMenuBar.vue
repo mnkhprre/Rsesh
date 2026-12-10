@@ -231,6 +231,15 @@
       <span class="menu-item">Format</span>
       <div class="menu-dropdown">
         <button @click="$emit('execute-command', 'format.reverse_sign')">Reverse Sign</button>
+        <div class="menu-submenu">
+          <button>Line Alignment ▸</button>
+          <div class="menu-submenu-items">
+            <button @click="$emit('execute-command', 'format.line_alignment.start')">Start</button>
+            <button @click="$emit('execute-command', 'format.line_alignment.center')">Center</button>
+            <button @click="$emit('execute-command', 'format.line_alignment.end')">End</button>
+            <button @click="$emit('execute-command', 'format.line_alignment.justify')">Justify</button>
+          </div>
+        </div>
         <button @click="$emit('execute-command', 'format.rotation')">Rotation…</button>
         <div class="menu-submenu">
           <button>Sign Flags ▸</button>

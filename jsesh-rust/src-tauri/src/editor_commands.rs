@@ -830,6 +830,22 @@ pub(crate) fn editor_command(
             changed = win_state.session.set_tab_alignment(align);
             changed
         }
+        "setLineAlignment" => {
+            let align = match arg
+                .as_deref()
+                .unwrap_or("START")
+                .trim()
+                .to_ascii_uppercase()
+                .as_str()
+            {
+                "CENTER" => jsesh_rust::LineAlignment::Center,
+                "END" => jsesh_rust::LineAlignment::End,
+                "JUSTIFY" => jsesh_rust::LineAlignment::Justify,
+                _ => jsesh_rust::LineAlignment::Start,
+            };
+            changed = win_state.session.set_line_alignment(align);
+            changed
+        }
         "undo" => {
             let res = win_state.session.undo();
             changed = res.is_some();

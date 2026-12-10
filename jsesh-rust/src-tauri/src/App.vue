@@ -2448,6 +2448,10 @@ const executeCommand = async (id) => {
     case 'insert.tab_align.center': await editor?.setTabAlignment('CENTER'); editor?.focus(); break
     case 'insert.tab_align.end': await editor?.setTabAlignment('END'); editor?.focus(); break
     case 'insert.tab_align.justify': await editor?.setTabAlignment('JUSTIFY'); editor?.focus(); break
+    case 'format.line_alignment.start': await editor?.setLineAlignment('START'); editor?.focus(); break
+    case 'format.line_alignment.center': await editor?.setLineAlignment('CENTER'); editor?.focus(); break
+    case 'format.line_alignment.end': await editor?.setLineAlignment('END'); editor?.focus(); break
+    case 'format.line_alignment.justify': await editor?.setLineAlignment('JUSTIFY'); editor?.focus(); break
     case 'insert.cartouche.cartouche': await editor?.cartouche(); editor?.focus(); parseResult.value = 'Inserted cartouche'; break
     case 'insert.cartouche.serekh': await wrapSelectionInCartouche('S'); break
     case 'insert.cartouche.hwt': await wrapSelectionInCartouche('H'); break

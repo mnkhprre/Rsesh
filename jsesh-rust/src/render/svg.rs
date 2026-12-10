@@ -797,7 +797,7 @@ impl<'a> SvgViewDrawer<'a> {
                 if !postfix {
                     return out;
                 }
-                let font = self.style.small_text_font();
+                let font = self.style.superscript_font(s);
                 let dims = self.measurer.small_text_dimensions(&font, s);
                 let ascent = dims.ascent.unwrap_or(dims.height * 0.8);
                 out.push_str(&text_element(s, 0.0, ascent, &font, &color));

@@ -441,6 +441,13 @@ pub fn build_app_menu(app: &tauri::AppHandle) -> tauri::Result<Menu<Wry>> {
         .item(&MenuItemBuilder::with_id("format.philology.markers", "Start/End Marker & Arrows…").build(app)?)
         .build()?;
 
+    let line_alignment_menu = SubmenuBuilder::new(app, "Line Alignment")
+        .item(&MenuItemBuilder::with_id("format.line_alignment.start", "Start").build(app)?)
+        .item(&MenuItemBuilder::with_id("format.line_alignment.center", "Center").build(app)?)
+        .item(&MenuItemBuilder::with_id("format.line_alignment.end", "End").build(app)?)
+        .item(&MenuItemBuilder::with_id("format.line_alignment.justify", "Justify").build(app)?)
+        .build()?;
+
     let word_menu = SubmenuBuilder::new(app, "Word and Grammar")
         .item(&MenuItemBuilder::with_id("format.word.inside", "Inside Word").build(app)?)
         .item(&MenuItemBuilder::with_id("format.word.end", "Word End (_)").build(app)?)
@@ -456,6 +463,7 @@ pub fn build_app_menu(app: &tauri::AppHandle) -> tauri::Result<Menu<Wry>> {
 
     let format_menu = SubmenuBuilder::new(app, "Format")
         .item(&MenuItemBuilder::with_id("format.reverse_sign", "Reverse Sign").build(app)?)
+        .item(&line_alignment_menu)
         .item(&size_menu)
         .item(&MenuItemBuilder::with_id("format.rotation", "Rotation…").build(app)?)
         .item(&sign_flags_menu)

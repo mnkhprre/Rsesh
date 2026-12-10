@@ -539,6 +539,14 @@ impl JSeshStyle {
         f.size = self.geometry.small_text_size;
         f
     }
+
+    pub fn superscript_font(&self, text: &str) -> FontDescription {
+        let mut font = self.small_text_font();
+        if !text.is_empty() && text.chars().all(|ch| ch.is_ascii_digit()) {
+            font.style = "normal";
+        }
+        font
+    }
 }
 
 #[derive(Debug, Clone, Default, PartialEq, serde::Serialize, serde::Deserialize)]

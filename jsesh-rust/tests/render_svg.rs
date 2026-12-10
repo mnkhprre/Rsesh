@@ -30,6 +30,19 @@ fn renders_latin_runs_as_natively_spaced_svg_text() {
 }
 
 #[test]
+fn renders_numeric_line_numbers_in_regular_type() {
+    let svg = jsesh_rust::render::render_mdc_to_svg(
+        "|12-A1",
+        &jsesh_rust::RenderOptions::default(),
+    )
+    .expect("render line number");
+
+    assert!(svg.contains(">12</text>"), "{svg}");
+    assert!(svg.contains("font:normal normal 7.2px"), "{svg}");
+    assert!(!svg.contains("font:italic normal 7.2px"), "{svg}");
+}
+
+#[test]
 fn renders_latin_runs_as_natively_spaced_svg_text_in_rtl_documents() {
     let text = "After 2154.10 until the 261.20 texts are fragmentary. \
         Please use this text in justify text format.";

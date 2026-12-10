@@ -5,11 +5,11 @@ use std::sync::Arc;
 use serde::{Deserialize, Serialize};
 
 use crate::editor::arrows::{ArrowContext, ArrowKeyPolicy};
-use crate::editor::tabs::{edit_tab_line, move_tab_in_line, set_tab_alignment_in_line};
+use crate::editor::tabs::{edit_tab_line, line_bounds, move_tab_in_line, set_tab_alignment_in_line};
 use crate::mdcreader::parse_mdc_structural;
 use crate::model::{
-    AlphabeticText, Cadrat, DynamicTab, HBox, HieroglyphicText, LineAlignment, Superscript,
-    TextDirection, TextOrientation, TopItem, TopItemState,
+    AlphabeticText, Cadrat, DynamicTab, HBox, HieroglyphicText, LineAlignment, LineBreak,
+    PageBreak, Superscript, TextDirection, TextOrientation, TopItem, TopItemState,
 };
 use crate::writer::{to_mdc, to_mdc_top_item};
 use uuid::Uuid;
@@ -613,6 +613,65 @@ impl EditorSession {
 
     pub fn set_tab_alignment(&mut self, alignment: LineAlignment) -> bool {
         self.change_tab_line(|line, pos| set_tab_alignment_in_line(line, pos, alignment))
+    }
+
+    pub fn set_line_alignment(&mut self, alignment: LineAlignment) -> bool {
+        if !self.code.is_empty() {
+            self.accept_separator(" ");
+        }
+        self.snap_to_scope_after_quadrat_if_inner();
+        let scope_path = self.active_scope_path();
+        let caret = self.caret();
+        let (line_end, replacement) = {
+            let Some(items) = resolve_scope_items(&self.text, &scope_path) else {
+                return false;
+            };
+            let (_, line_end) = line_bounds(items, caret);
+            let replacement = match items.get(line_end) {
+                Some(TopItem::LineBreak(b)) if b.alignment != alignment => {
+                    Some(TopItem::LineBreak(LineBreak {
+                        alignment,
+                        ..*b
+                    }))
+                }
+                Some(TopItem::PageBreak(b)) if b.alignment != alignment => {
+                    Some(TopItem::PageBreak(PageBreak {
+                        alignment,
+                        ..*b
+                    }))
+                }
+                Some(TopItem::LineBreak(_) | TopItem::PageBreak(_)) => return false,
+                _ if alignment != LineAlignment::Start => {
+                    Some(TopItem::LineBreak(LineBreak {
+                        alignment,
+                        ..LineBreak::default()
+                    }))
+                }
+                _ => return false,
+            };
+            (line_end, replacement)
+        };
+        let Some(replacement) = replacement else {
+            return false;
+        };
+
+        self.save_for_undo();
+        let has_break = matches!(
+            resolve_scope_items(&self.text, &scope_path).and_then(|items| items.get(line_end)),
+            Some(TopItem::LineBreak(_) | TopItem::PageBreak(_))
+        );
+        if let Some(items) = resolve_scope_items_mut(&mut self.text, &scope_path) {
+            if has_break {
+                items[line_end] = replacement;
+            } else {
+                items.insert(line_end, replacement);
+                self.caret_path = canonicalize_path(&self.text, &self.caret_path, self.granularity);
+            }
+        }
+        self.mark_path = None;
+        self.separator = " ".to_string();
+        self.retry = None;
+        true
     }
 
     fn change_tab_line<F>(&mut self, change: F) -> bool

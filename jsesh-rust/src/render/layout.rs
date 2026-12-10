@@ -1028,7 +1028,7 @@ impl<'a> Layout<'a> {
             ViewModel::Superscript(s) => {
                 let dims = self
                     .measurer
-                    .small_text_dimensions(&self.style.small_text_font(), &s);
+                    .small_text_dimensions(&self.style.superscript_font(&s), &s);
                 v.width = dims.width;
                 v.height = self
                     .style
