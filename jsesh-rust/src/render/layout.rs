@@ -2936,11 +2936,12 @@ impl<'a> LineLayout<'a> {
         mirrored: bool,
     ) {
         let offsets = run.layout_offsets(mirrored, from, to);
-        let split_words = self
-            .zone
-            .views
-            .iter()
-            .all(|&idx| matches!(v.subviews[idx].model, ViewModel::AlphabeticCharacter(_)));
+        let split_words = self.style.options.split_mixed_words_when_justifying
+            || self
+                .zone
+                .views
+                .iter()
+                .all(|&idx| matches!(v.subviews[idx].model, ViewModel::AlphabeticCharacter(_)));
         self.zone.add_run(
             &mut v.subviews,
             (run.start + from)..(run.start + to),

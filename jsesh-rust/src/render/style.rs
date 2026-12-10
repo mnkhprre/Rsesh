@@ -375,6 +375,7 @@ pub struct LayoutOptions {
     pub honour_max_quadrat_width_in_lines: bool,
     pub uniform_quadrat_scaling: bool,
     pub ignore_line_alignment: bool,
+    pub split_mixed_words_when_justifying: bool,
     pub fit_lone_signs: bool,
     pub retrograde: bool,
 }
@@ -389,6 +390,7 @@ impl Default for LayoutOptions {
             honour_max_quadrat_width_in_lines: true,
             uniform_quadrat_scaling: false,
             ignore_line_alignment: false,
+            split_mixed_words_when_justifying: false,
             fit_lone_signs: true,
             retrograde: false,
         }

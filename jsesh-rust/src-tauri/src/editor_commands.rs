@@ -351,6 +351,7 @@ pub(crate) fn build_editor_snapshot(
                 &jsesh_rust::render::style::JSeshStyle::default(),
             )
         };
+        style.options.split_mixed_words_when_justifying = true;
         if let Some(fp) = &win_state.font_preferences {
             jsesh_rust::render::style::apply_font_preferences(fp, &mut style);
         }

@@ -19,6 +19,28 @@ fn line_right_edges(view: &jsesh_rust::render::view::MDCView) -> Vec<f64> {
     edges
 }
 
+fn first_word_space_gap(view: &jsesh_rust::render::view::MDCView) -> Option<f64> {
+    let subviews = &view.subviews;
+    for (index, space) in subviews.iter().enumerate() {
+        let is_space = matches!(
+            &space.model,
+            jsesh_rust::render::view::ViewModel::AlphabeticCharacter(c)
+                if c.code_point == ' ' as u32
+        );
+        if !is_space {
+            continue;
+        }
+        let next_word_character = subviews[index + 1..].iter().find(|next| {
+            matches!(
+                &next.model,
+                jsesh_rust::render::view::ViewModel::AlphabeticCharacter(c) if !c.is_space()
+            )
+        })?;
+        return Some(next_word_character.position.x - (space.position.x + space.width));
+    }
+    None
+}
+
 #[test]
 fn renders_svg_for_simple_text() {
     let doc = parse_mdc("A1 A2 G17").expect("parse");
@@ -143,11 +165,13 @@ fn justifies_unwrapped_line_to_available_editor_width_without_wrapping() {
     let measurer = jsesh_rust::render::text::ApproximateTextMeasurer;
     let mut style = jsesh_rust::render::style::JSeshStyle::default();
     style.geometry.alignment_width = 120.0;
+    style.options.split_mixed_words_when_justifying = true;
     assert!(!style.geometry.is_wrapping());
 
     let justified = jsesh_rust::render::lay_out_model(&text, style.clone(), provider, &measurer)
         .expect("layout justified mixed text");
     let justified_edges = line_right_edges(&justified.view);
+    let justified_word_gap = first_word_space_gap(&justified.view).expect("Latin word gap");
 
     let mut unaligned_style = style.clone();
     unaligned_style.options.ignore_line_alignment = true;
@@ -159,11 +183,13 @@ fn justifies_unwrapped_line_to_available_editor_width_without_wrapping() {
     )
     .expect("layout unaligned mixed text");
     let unaligned_edges = line_right_edges(&unaligned.view);
+    let unaligned_word_gap = first_word_space_gap(&unaligned.view).expect("Latin word gap");
 
     assert_eq!(justified_edges.len(), 1, "{justified_edges:?}");
     assert_eq!(unaligned_edges.len(), 1, "{unaligned_edges:?}");
     assert!((justified_edges[0] - (style.geometry.left_margin + 120.0)).abs() < 1e-6);
     assert!(justified_edges[0] > unaligned_edges[0] + 1e-6);
+    assert!(justified_word_gap > unaligned_word_gap + 1e-6);
 }
 
 #[test]

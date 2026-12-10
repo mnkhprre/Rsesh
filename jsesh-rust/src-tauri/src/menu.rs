@@ -184,7 +184,7 @@ pub fn build_app_menu(app: &tauri::AppHandle) -> tauri::Result<Menu<Wry>> {
         .separator()
         .item(&text_library_menu)
         .separator()
-        .item(&MenuItemBuilder::with_id("file.exit", "Exit").build(app)?)
+        .item(&MenuItemBuilder::with_id("file.exit", "Exit").accelerator("CmdOrCtrl+Q").build(app)?)
         .build()?;
 
     let copy_as_menu = SubmenuBuilder::new(app, "Copy as")
