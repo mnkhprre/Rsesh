@@ -103,6 +103,21 @@ fn flatten_cubic(p0: Point, p1: Point, p2: Point, p3: Point, depth: u8, out: &mu
     flatten_cubic(mid, m123, m23, p3, depth + 1, out);
 }
 
+/// Are `left` and `right` the same filled region, ignoring contour order,
+/// orientation, start-point rotation, and outer/hole listing order?
+pub fn contours_equal(left: &[Contour], right: &[Contour], fill_rule: FillRule) -> bool {
+    fn overlay_contours(contours: &[Contour]) -> Vec<Vec<[f64; 2]>> {
+        contours
+            .iter()
+            .filter(|contour| contour.len() >= 3)
+            .map(|contour| contour.iter().map(|(x, y)| [*x, *y]).collect::<Vec<_>>())
+            .collect()
+    }
+    let left = overlay_contours(left);
+    let right = overlay_contours(right);
+    left.overlay(&right, OverlayRule::Xor, fill_rule).is_empty()
+}
+
 /// Is `rectangle` (x, y, width, height; assumed positive) non-empty after
 /// intersecting `contours` under `fill_rule`?
 pub fn rect_intersects(

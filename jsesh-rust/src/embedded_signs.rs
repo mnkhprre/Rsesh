@@ -394,4 +394,25 @@ mod tests {
         assert_eq!(rendering.h, 12.0);
         assert!(rendering.zones.iter().all(Option::is_none));
     }
+
+    #[test]
+    fn rendering_d_contour_geometry_matches_java_even_when_order_differs() {
+        use crate::render::geometry::{contours_equal, contours_from_path};
+        use i_overlay::core::fill_rule::FillRule;
+
+        let triangle = r#"<svg xmlns='http://www.w3.org/2000/svg' width='1600' height='1800'><path d='M 0 1800 L 800 0 L 1600 1800 Z'/></svg>"#;
+        let rendering = rendering_data_from_svg(triangle.as_bytes()).expect("triangle rendering");
+        let actual = contours_from_path(&rendering.d);
+        let java = vec![vec![(8.0, 0.0), (0.0, 18.0), (16.0, 18.0)]];
+        assert!(contours_equal(&actual, &java, FillRule::NonZero));
+
+        let hole = r#"<svg xmlns='http://www.w3.org/2000/svg' width='500' height='1200'><path d='M 0 0 L 500 0 L 500 1200 L 0 1200 Z M 100 100 L 100 1100 L 400 1100 L 400 100 Z'/></svg>"#;
+        let rendering = rendering_data_from_svg(hole.as_bytes()).expect("hole rendering");
+        let actual = contours_from_path(&rendering.d);
+        let java = vec![
+            vec![(4.0, 1.0), (4.0, 11.0), (1.0, 11.0), (1.0, 1.0)],
+            vec![(0.0, 0.0), (0.0, 12.0), (5.0, 12.0), (5.0, 0.0)],
+        ];
+        assert!(contours_equal(&actual, &java, FillRule::NonZero));
+    }
 }
