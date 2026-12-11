@@ -12,14 +12,13 @@ use serde::Deserialize;
 use jsesh_rust::document_preferences::document_preferences_from_map;
 use jsesh_rust::embedded_signs::embedded_signs_from_map;
 use jsesh_rust::glyphs::FileGlyphProvider;
+use jsesh_rust::layout_export::layout_variant_style;
 use jsesh_rust::mdcreader::parse_mdc_structural;
 use jsesh_rust::model::TextDirection;
 use jsesh_rust::read_gly;
 use jsesh_rust::render::glyph_drawer::{EmbeddedGlyphOverlay, HieroglyphDrawer};
 use jsesh_rust::render::layout::{build_view, LayoutContext};
-use jsesh_rust::render::style::{
-    apply_document_preferences, JSeshStyle, PageSpecification, ScriptCode,
-};
+use jsesh_rust::render::style::{apply_document_preferences, JSeshStyle, ScriptCode};
 use jsesh_rust::render::text::{
     CharacterMetrics, RunMeasure, SmallTextDimensions, TextMeasurer,
 };
@@ -158,17 +157,7 @@ impl ReplayMeasurer {
 }
 
 fn script_key(script: ScriptCode) -> &'static str {
-    match script {
-        ScriptCode::Latin => "LATIN",
-        ScriptCode::Bold => "BOLD",
-        ScriptCode::Italic => "ITALIC",
-        ScriptCode::Transliteration => "TRANSLITERATION",
-        ScriptCode::Coptic => "COPTIC",
-        ScriptCode::Greek => "GREEK",
-        ScriptCode::Hebrew => "HEBREW",
-        ScriptCode::Cyrillic => "CYRILLIC",
-        ScriptCode::Other => "OTHER",
-    }
+    script.name()
 }
 
 impl TextMeasurer for ReplayMeasurer {
@@ -279,70 +268,6 @@ fn corpus_dir() -> PathBuf {
         .join("jsesh-texts")
 }
 
-fn variant_style(name: &str) -> JSeshStyle {
-    let mut s = JSeshStyle::default();
-    match name {
-        "default" => {}
-        "rtl" => s.options.text_direction = TextDirection::RightToLeft,
-        "columns" => s.options.text_orientation = jsesh_rust::model::TextOrientation::Vertical,
-        "columnsRtl" => {
-            s.options.text_orientation = jsesh_rust::model::TextOrientation::Vertical;
-            s.options.text_direction = TextDirection::RightToLeft;
-        }
-        "retrograde" => s.options.retrograde = true,
-        "retrogradeRtl" => {
-            s.options.retrograde = true;
-            s.options.text_direction = TextDirection::RightToLeft;
-        }
-        "centered" => s.options.small_sign_centered = true,
-        "uniformScaling" => s.options.uniform_quadrat_scaling = true,
-        "columnsUniformScaling" => {
-            s.options.text_orientation = jsesh_rust::model::TextOrientation::Vertical;
-            s.options.uniform_quadrat_scaling = true;
-        }
-        "noWidthLimit" => s.options.honour_max_quadrat_width_in_lines = false,
-        "wrapped" => s.geometry.wrap_width = 150.0,
-        "wrappedIgnoringAlignment" => {
-            s.geometry.wrap_width = 150.0;
-            s.options.ignore_line_alignment = true;
-        }
-        "paged" => {
-            s.geometry.page = PageSpecification {
-                page_width: 200.0,
-                page_height: 0.0,
-                margin_left: 10.0,
-                margin_right: 30.0,
-                margin_top: 8.0,
-                margin_bottom: 8.0,
-            };
-            s.geometry.left_margin = 10.0;
-            s.geometry.top_margin = 8.0;
-        }
-        "paginated" => {
-            s.geometry.page = PageSpecification {
-                page_width: 200.0,
-                page_height: 120.0,
-                margin_left: 10.0,
-                margin_right: 30.0,
-                margin_top: 8.0,
-                margin_bottom: 8.0,
-            };
-            s.geometry.left_margin = 10.0;
-            s.geometry.top_margin = 8.0;
-        }
-        "paginatedRtl" => {
-            s = variant_style("paginated");
-            s.options.text_direction = TextDirection::RightToLeft;
-        }
-        "paginatedColumnsRtl" => {
-            s = variant_style("paginatedRtl");
-            s.options.text_orientation = jsesh_rust::model::TextOrientation::Vertical;
-        }
-        other => panic!("Unknown variant {other}"),
-    }
-    s
-}
-
 #[test]
 fn layout_cases_match_java_fixtures() {
     let cases_path = fixtures_dir().join("layout-cases.json");
@@ -364,7 +289,7 @@ fn layout_cases_match_java_fixtures() {
             total += 1;
             let expected = java.view.expect("variant view");
             let measurer = ReplayMeasurer::new(java.measures);
-            let style = variant_style(&variant);
+            let style = layout_variant_style(&variant);
             let ctx = LayoutContext {
                 style: &style,
                 drawer: &drawer,

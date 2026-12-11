@@ -223,7 +223,7 @@ npm run build
 
 The corpus is the set of `.gly` files in `jsesh-rust/assets/jsesh-texts` (about 200 real documents), plus the snippets listed in `ParserCases.java`.
 
-The Rust crate ports these exporters as `export-fixtures`, `export-pictures`, `export-glyph-data` and `export-sign-info`. `export-fixtures` only writes `parser-cases.json`; the other fixtures stay Java-only, and `export-pictures` writes where you point it (it never overwrites `fixtures/generated/pictures` unless you ask it to).
+The Rust crate ports these exporters as `export-fixtures`, `export-pictures`, `export-layout`, `export-glyph-data` and `export-sign-info`. `export-fixtures` only writes `parser-cases.json`; the other fixtures stay Java-only, and `export-pictures` writes where you point it (it never overwrites `fixtures/generated/pictures` unless you ask it to). `export-layout` is a comparison tool, not the fixture generator: it writes `layout-cases.json` and `layout/` where you point it, but Java stays authoritative for `fixtures/generated/layout*` because the Rust text measurer is approximate.
 
 ### npm scripts
 

@@ -70,6 +70,21 @@ pub enum ScriptCode {
 }
 
 impl ScriptCode {
+    /// The name Java uses in the layout fixtures (`ScriptCode.name()`).
+    pub fn name(self) -> &'static str {
+        match self {
+            Self::Latin => "LATIN",
+            Self::Bold => "BOLD",
+            Self::Italic => "ITALIC",
+            Self::Transliteration => "TRANSLITERATION",
+            Self::Coptic => "COPTIC",
+            Self::Greek => "GREEK",
+            Self::Hebrew => "HEBREW",
+            Self::Cyrillic => "CYRILLIC",
+            Self::Other => "OTHER",
+        }
+    }
+
     pub fn from_mdc_code(code: &str) -> Self {
         match code {
             "l" => Self::Latin,
