@@ -218,6 +218,46 @@ pub fn svg_bytes_to_shape_and_size(svg: &[u8]) -> Result<(GlyphShape, f64, f64),
     ))
 }
 
+/// Parse SVG into a `ShapeChar`-style normalized shape using Java scaling.
+///
+/// Unlike [`svg_bytes_to_shape_and_size`], this does **not** normalize height
+/// to 18. It mirrors `ShapeChar.fixShape` + `SVGSignSource`: translate to the
+/// bounding-box origin; if original height > 60, scale uniformly by `0.01`.
+pub fn svg_bytes_to_shape_and_size_java(svg: &[u8]) -> Result<(GlyphShape, f64, f64), String> {
+    let raw = std::str::from_utf8(svg).map_err(|e| format!("SVG is not valid UTF-8: {e}"))?;
+    let text = raw.strip_prefix('\u{feff}').unwrap_or(raw);
+    let (segments, even_odd) = extract_svg_segments(text)?;
+    let (normalized, w, h) = normalize_segments_java_shape_char(&segments)?;
+    Ok((
+        GlyphShape {
+            d: path_to_string(&normalized),
+            even_odd,
+        },
+        w,
+        h,
+    ))
+}
+
+fn normalize_segments_java_shape_char(
+    segments: &[PathSegment],
+) -> Result<(Vec<PathSegment>, f64, f64), String> {
+    let bounds = path_bounds(segments);
+    if bounds.is_empty() || !bounds.width.is_finite() || !bounds.height.is_finite() {
+        return Err("SVG contains no drawable geometry".to_string());
+    }
+    let original_height = bounds.height;
+    let scale = if original_height > 60.0 { 0.01 } else { 1.0 };
+    let matrix = concatenate(
+        scaling(scale, scale),
+        translation(-bounds.min_x(), -bounds.min_y()),
+    );
+    let normalized = transform_path(segments, matrix);
+    let normalized_bounds = path_bounds(&normalized);
+    let w = normalized_bounds.width.max(0.1);
+    let h = normalized_bounds.height.max(0.1);
+    Ok((normalized, w, h))
+}
+
 pub fn inspect_svg_bytes(
     svg: &[u8],
     default_code: &str,

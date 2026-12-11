@@ -72,6 +72,28 @@ fn embedded_zone(zone: crate::glyphs::LigatureZone) -> (f64, f64, f64, f64, Stri
     (zone.x, zone.y, zone.width, zone.height, gravity)
 }
 
+/// Build a `renderingData` cache from SVG bytes using Java `ShapeChar` scaling.
+pub fn rendering_data_from_svg(svg_bytes: &[u8]) -> Result<EmbeddedSignRendering, String> {
+    let (shape, w, h) = crate::sign_import::svg_bytes_to_shape_and_size_java(svg_bytes)?;
+    let contours = crate::render::geometry::contours_from_path(&shape.d);
+    let fill_rule = if shape.even_odd {
+        i_overlay::core::fill_rule::FillRule::EvenOdd
+    } else {
+        i_overlay::core::fill_rule::FillRule::NonZero
+    };
+    let zone_builder =
+        crate::ligature_zone_builder::LigatureZoneBuilder::new(contours, w, h, fill_rule);
+    let zones = (0..3)
+        .map(|index| zone_builder.get_ligature_area(index).map(embedded_zone))
+        .collect();
+    Ok(EmbeddedSignRendering {
+        w,
+        h,
+        d: shape.d,
+        zones,
+    })
+}
+
 /// The number of an embedded sign code (`12` for `sign12`), if it is one.
 pub fn embedded_sign_id(code: &str) -> Option<u32> {
     let num = code.strip_prefix(CODE_PREFIX)?;
@@ -208,26 +230,9 @@ impl EmbeddedSigns {
                 return Err(format!("Invalid base Gardiner code: '{v}'"));
             }
         }
-        let (shape, w, h) = crate::sign_import::svg_bytes_to_shape_and_size(svg_bytes)?;
         let code = next_embedded_sign_code(self);
         self.max_id += 1;
-        let contours = crate::render::geometry::contours_from_path(&shape.d);
-        let fill_rule = if shape.even_odd {
-            i_overlay::core::fill_rule::FillRule::EvenOdd
-        } else {
-            i_overlay::core::fill_rule::FillRule::NonZero
-        };
-        let zone_builder =
-            crate::ligature_zone_builder::LigatureZoneBuilder::new(contours, w, h, fill_rule);
-        let zones = (0..3)
-            .map(|index| zone_builder.get_ligature_area(index).map(embedded_zone))
-            .collect();
-        let rendering = EmbeddedSignRendering {
-            w,
-            h,
-            d: shape.d,
-            zones,
-        };
+        let rendering = rendering_data_from_svg(svg_bytes)?;
         let rendering_json = serde_json::to_string(&rendering)
             .map_err(|e| format!("Failed to encode embedded sign rendering: {e}"))?;
         let sign = EmbeddedSign {
@@ -364,5 +369,29 @@ mod tests {
         assert!(!signs.remove_sign("sign1"));
         assert_eq!(signs.max_id, 1);
         assert_eq!(next_embedded_sign_code(&signs), "sign2");
+    }
+
+    #[test]
+    fn rendering_data_from_svg_matches_java_embedded_signs() {
+        let triangle = r#"<svg xmlns='http://www.w3.org/2000/svg' width='1600' height='1800'><path d='M 0 1800 L 800 0 L 1600 1800 Z'/></svg>"#;
+        let rendering = rendering_data_from_svg(triangle.as_bytes()).expect("rendering");
+        assert_eq!(rendering.w, 16.0);
+        assert_eq!(rendering.h, 18.0);
+        let first = rendering.zones[0].as_ref().expect("first zone");
+        let second = rendering.zones[1].as_ref().expect("second zone");
+        assert_eq!((first.0, first.1, first.2, first.3), (-3.5, 9.0, 4.0, 4.5));
+        assert_eq!(first.4, "ec");
+        assert_eq!(
+            (second.0, second.1, second.2, second.3),
+            (12.6875, 0.0, 8.0, 7.2)
+        );
+        assert_eq!(second.4, "st");
+        assert!(rendering.zones[2].is_none());
+
+        let hole = r#"<svg xmlns='http://www.w3.org/2000/svg' width='500' height='1200'><path d='M 0 0 L 500 0 L 500 1200 L 0 1200 Z M 100 100 L 100 1100 L 400 1100 L 400 100 Z'/></svg>"#;
+        let rendering = rendering_data_from_svg(hole.as_bytes()).expect("rendering with hole");
+        assert_eq!(rendering.w, 5.0);
+        assert_eq!(rendering.h, 12.0);
+        assert!(rendering.zones.iter().all(Option::is_none));
     }
 }
