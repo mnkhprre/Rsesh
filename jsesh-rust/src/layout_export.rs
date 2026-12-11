@@ -27,6 +27,7 @@ use crate::document_preferences::document_preferences_from_map;
 use crate::fixtures_export::{corpus_file_names, PARSER_CASES};
 use crate::glyphs::GlyphProvider;
 use crate::io::read_gly;
+use crate::java_json;
 use crate::mdcreader::parse_mdc_structural;
 use crate::model::{HieroglyphicText, TextDirection, TextOrientation};
 use crate::render::default_glyph_provider;
@@ -284,7 +285,8 @@ pub fn export_corpus_layouts(output_dir: &Path, corpus_dir: &Path) -> Result<Vec
             },
         };
         let file = format!("layout/{}.json", name.trim_end_matches(".gly"));
-        let json = serde_json::to_string(&layout).map_err(|error| error.to_string())?;
+        let json_value = serde_json::to_value(&layout).map_err(|error| error.to_string())?;
+        let json = java_json::serde_to_json(&json_value);
         std::fs::write(output_dir.join(&file), json)
             .map_err(|error| format!("write {file}: {error}"))?;
     }
@@ -302,7 +304,8 @@ pub fn export_layout_fixtures(
     std::fs::create_dir_all(output_dir)
         .map_err(|error| format!("create {}: {error}", output_dir.display()))?;
     let cases = export_layout_cases(PARSER_CASES)?;
-    let json = serde_json::to_string(&cases).map_err(|error| error.to_string())?;
+    let json_value = serde_json::to_value(&cases).map_err(|error| error.to_string())?;
+    let json = java_json::serde_to_json(&json_value);
     std::fs::write(output_dir.join("layout-cases.json"), json)
         .map_err(|error| format!("write layout-cases.json: {error}"))?;
     let corpus = export_corpus_layouts(output_dir, corpus_dir)?;

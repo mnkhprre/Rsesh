@@ -14,6 +14,7 @@
 use crate::export::{export_model_to_png, PngExportOptions};
 use crate::fixtures_export::{corpus_file_names, PARSER_CASES};
 use crate::io::read_gly;
+use crate::java_json;
 use crate::mdcreader::parse_mdc_structural;
 use serde::Serialize;
 use std::path::Path;
@@ -137,7 +138,8 @@ pub fn export_pictures(output_dir: &Path, corpus_dir: &Path) -> Result<PictureIn
         cases,
         corpus,
     };
-    let json = serde_json::to_string(&index).map_err(|error| error.to_string())?;
+    let json_value = serde_json::to_value(&index).map_err(|error| error.to_string())?;
+    let json = java_json::serde_to_json(&json_value);
     std::fs::write(output_dir.join("index.json"), json)
         .map_err(|error| format!("write index.json: {error}"))?;
     Ok(index)
