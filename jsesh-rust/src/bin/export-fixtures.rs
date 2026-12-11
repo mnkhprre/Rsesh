@@ -1,10 +1,12 @@
-//! Writes parser/writer fixtures (partial port of `jseshJsExport`'s `ExportFixtures`).
+//! Writes `parser-cases.json` (partial port of `jseshJsExport`'s `ExportFixtures`).
 //!
-//! Usage: `export-fixtures <outputDir> [corpusDir]`
-//! Currently exports `parser-cases.json`.
+//! Usage: `export-fixtures <outputDir>`
+//!
+//! Only the parser cases are exported: the corpus, layout and embedded-signs
+//! fixtures stay Java-only (see `CLAUDE.md` and `ExportFixtures`).
 
-use jsesh_rust::fixtures_export::{export_corpus, export_parser_cases_json};
-use std::path::{Path, PathBuf};
+use jsesh_rust::fixtures_export::export_parser_cases_json;
+use std::path::Path;
 
 fn main() {
     if let Err(error) = run() {
@@ -14,30 +16,13 @@ fn main() {
 }
 
 fn run() -> Result<(), Box<dyn std::error::Error>> {
-    let mut args = std::env::args().skip(1);
-    let output_dir = args
-        .next()
-        .ok_or("usage: export-fixtures <outputDir> [corpusDir]")?;
+    let output_dir = std::env::args()
+        .nth(1)
+        .ok_or("usage: export-fixtures <outputDir>")?;
     let output_dir = Path::new(&output_dir);
     std::fs::create_dir_all(output_dir)?;
     let json = export_parser_cases_json()?;
     std::fs::write(output_dir.join("parser-cases.json"), json)?;
-    let corpus_dir = args
-        .next()
-        .map(PathBuf::from)
-        .unwrap_or_else(default_corpus_dir);
-    let names = export_corpus(output_dir, &corpus_dir)?;
-    println!(
-        "Exported parser-cases.json and {} corpus files to {}",
-        names.len(),
-        output_dir.display()
-    );
+    println!("Exported parser-cases.json to {}", output_dir.display());
     Ok(())
-}
-
-/// `assets/jsesh-texts` of the crate, when no corpus directory is given.
-fn default_corpus_dir() -> PathBuf {
-    PathBuf::from(env!("CARGO_MANIFEST_DIR"))
-        .join("assets")
-        .join("jsesh-texts")
 }

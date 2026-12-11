@@ -1,4 +1,7 @@
-//! Export parser/writer/layout fixtures (port of jseshJsExport ExportFixtures).
+//! Port of the parser-case half of `jseshJsExport`'s `ExportFixtures`.
+//!
+//! The corpus, layout and embedded-signs fixtures are still written by the
+//! Java exporter only: they are protected data (see `CLAUDE.md`).
 
 /// MdC snippets exported as parser/writer fixtures (same list as ParserCases.java).
 pub const PARSER_CASES: &[&str] = &[

@@ -130,7 +130,7 @@ The views keep a reference to their model (`view.model`). This is relied upon: w
 
 ### The glyph data
 
-The data is produced by Java (`ExportGlyphData`, `ExportSignInfo`) and read by `@jsesh/glyphs`:
+The data is produced by the Rust exporters in `jsesh-rust` (`export-glyph-data`, `export-sign-info`) and read by `@jsesh/glyphs`:
 
 | File | Read by | Content |
 |---|---|---|
@@ -196,13 +196,17 @@ Renders are also scheduled with `queueMicrotask`, so that attributes set togethe
 
 ## 6. Building
 
-You need Node (20.19 or later, or 22.12 or later: what Vite 8 asks for) and, to regenerate the data, a JDK for the Gradle build of the whole repository.
+You need Node (20.19 or later, or 22.12 or later: what Vite 8 asks for), a Rust toolchain for the glyph export, and a JDK for the remaining Java fixture and picture export.
 
 ```bash
-# 1. Data and fixtures, from the Java sources (from the repository root, or with -p ..)
+# 1. Glyph data, with the Rust exporters (from the repository root)
+cargo run --release --manifest-path jsesh-rust/Cargo.toml --bin export-glyph-data -- jsesh-js/packages/glyphs/data
+cargo run --release --manifest-path jsesh-rust/Cargo.toml --bin export-sign-info -- jsesh-js/packages/glyphs/data
+
+# 2. Fixtures and pictures, from the Java sources
 ./gradlew :jseshJsExport:exportAll
 
-# 2. The JavaScript side (in jsesh-js/)
+# 3. The JavaScript side (in jsesh-js/)
 npm install
 npm test
 npm run build
@@ -214,12 +218,12 @@ npm run build
 
 | Task | Writes |
 |---|---|
-| `exportGlyphData` | `packages/glyphs/data/glyph-index.json`, `glyphs/*.json`, `fonts/` |
-| `exportSignInfo` | `packages/glyphs/data/sign-info.json` |
 | `exportFixtures` | `fixtures/generated/`: `parser-cases.json`, `layout-cases.json`, `corpus/`, `layout/` |
 | `exportPictures` | `fixtures/generated/pictures/`: JSesh's own PNGs of the test texts (for the `compare` example) |
 
 The corpus is the set of `.gly` files in `jsesh-rust/assets/jsesh-texts` (about 200 real documents), plus the snippets listed in `ParserCases.java`.
+
+The Rust crate ports these exporters as `export-fixtures`, `export-pictures`, `export-glyph-data` and `export-sign-info`. `export-fixtures` only writes `parser-cases.json`; the other fixtures stay Java-only, and `export-pictures` writes where you point it (it never overwrites `fixtures/generated/pictures` unless you ask it to).
 
 ### npm scripts
 

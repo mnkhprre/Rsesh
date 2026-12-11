@@ -27,6 +27,7 @@ pub mod mdcreader;
 pub mod model;
 pub mod palette;
 pub mod parser;
+pub mod pictures_export;
 pub mod render;
 pub mod search;
 pub mod shared_vocabulary;

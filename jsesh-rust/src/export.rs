@@ -145,6 +145,12 @@ pub struct PngExportOptions {
     pub padding: f64,
     pub style: Option<JSeshStyle>,
     pub font_preferences: Option<FontPreferences>,
+    /// Safety cap on the image width in pixels, as
+    /// `jsesh.render.draw.MDCDrawingFacade.setMaxSize`. The picture is cropped
+    /// when it is wider.
+    pub max_width: Option<usize>,
+    /// Safety cap on the image height in pixels; see [`PngExportOptions::max_width`].
+    pub max_height: Option<usize>,
 }
 
 impl Default for PngExportOptions {
@@ -156,6 +162,8 @@ impl Default for PngExportOptions {
             padding: 2.0,
             style: None,
             font_preferences: None,
+            max_width: None,
+            max_height: None,
         }
     }
 }
@@ -1730,8 +1738,14 @@ fn render_laid_out_to_png(
     }
     .max(0.05);
 
-    let px_w = ((scene.width * scale).ceil() as usize).clamp(1, 16384);
-    let px_h = ((scene.height * scale).ceil() as usize).clamp(1, 16384);
+    let mut px_w = ((scene.width * scale).ceil() as usize).clamp(1, 16384);
+    let mut px_h = ((scene.height * scale).ceil() as usize).clamp(1, 16384);
+    if let Some(max) = options.max_width {
+        px_w = px_w.min(max.max(1));
+    }
+    if let Some(max) = options.max_height {
+        px_h = px_h.min(max.max(1));
+    }
     let bg = options
         .background
         .as_deref()
@@ -1975,24 +1989,30 @@ impl RasterCanvas {
                 }
                 if let Some((on, off)) = dashed {
                     let period = (on + off).max(1e-3);
-                    let mut dist = 0.0;
-                    while dist < len {
-                        let phase = dash_pos.rem_euclid(period);
-                        if phase < on {
-                            let step = (on - phase).min(len - dist);
-                            let t0 = dist / len;
-                            let t1 = (dist + step) / len;
+                    let mut pos = 0.0;
+                    while pos < len {
+                        let phase = (dash_pos + pos).rem_euclid(period);
+                        // A phase within rounding distance of the end of an
+                        // "on" span is treated as the start of the "off"
+                        // span: adding the tiny remaining step would not
+                        // change `pos` and the loop would never advance.
+                        let on_span = phase < on && on - phase > 1e-9;
+                        let remaining = if on_span { on - phase } else { period - phase };
+                        let step = if remaining > 1e-9 { remaining } else { period };
+                        let end = (pos + step).min(len);
+                        if end <= pos {
+                            break;
+                        }
+                        if on_span {
+                            let t0 = pos / len;
+                            let t1 = end / len;
                             let p0 = (a.0 + dx * t0, a.1 + dy * t0);
                             let p1 = (a.0 + dx * t1, a.1 + dy * t1);
                             quads.push(stroke_segment_quad(p0, p1, half, false));
-                            dist += step;
-                            dash_pos += step;
-                        } else {
-                            let step = (period - phase).min(len - dist);
-                            dist += step;
-                            dash_pos += step;
                         }
+                        pos = end;
                     }
+                    dash_pos += len;
                 } else {
                     let extend = cap_square || sp.closed || (i > 0 && i + 1 < seg_count);
                     quads.push(stroke_segment_quad(a, b, half, extend));
@@ -2976,6 +2996,8 @@ fn render_model_to_rtf(
                 padding: 2.0,
                 style: options.style.clone(),
                 font_preferences: options.font_preferences.clone(),
+                max_width: None,
+                max_height: None,
             };
             let png = export_model_to_png_with_glyphs(text, &png_opts, glyphs)?;
             append_rtf_png(&mut rtf, &png, options.png_scale);
@@ -3086,6 +3108,8 @@ fn flush_rtf_items(
         padding: 2.0,
         style: options.style.clone(),
         font_preferences: options.font_preferences.clone(),
+        max_width: None,
+        max_height: None,
     };
     let png = export_model_to_png_with_glyphs(&chunk_model, &png_opts, glyphs)?;
     append_rtf_png(rtf, &png, options.png_scale);

@@ -86,28 +86,22 @@ impl ApproximateTextMeasurer {
     fn width(&self, font: &FontDescription, text: &str) -> f64 {
         let mut w = 0.0;
         for c in text.chars() {
-            // Use proportional widths for Latin characters (approximate em-units)
-            let factor = if c.is_ascii_alphabetic() || c.is_ascii_digit() || " \t
-".contains(c) {
-                // Rough proportional factors for Latin letters/digits/space
-                match c {
-                    ' ' | '\t' | '\n' => 0.25,
-                    'i' | 'l' => 0.30,
-                    'I' | 'I' => 0.40,
-                    'a' | 'c' | 'e' | 'm' | 'n' | 'o' | 's' | 'u' => 0.50,
-                    'b' | 'd' | 'h' | 'k' | 'p' => 0.55,
-                    'g' => 0.60,
-                    'w' => 0.85,
-                    'm' => 1.00,
-                    'W' => 1.20,
-                    '0' | '1' | '.' | ',' => 0.30,
-                    '2' | '3' | '9' => 0.45,
-                    '4' | '5' | '6' | '7' | '8' => 0.50,
-                    _ if c.is_ascii_uppercase() => 0.55,
-                    _ => 0.5,
-                }
-            } else {
-                0.5 // fallback for non-Latin
+            // Proportional factors for Latin characters (approximate em-units).
+            let factor = match c {
+                ' ' | '\t' | '\n' => 0.25,
+                'i' | 'l' => 0.30,
+                'I' => 0.40,
+                'a' | 'c' | 'e' | 'n' | 'o' | 's' | 'u' => 0.50,
+                'b' | 'd' | 'h' | 'k' | 'p' => 0.55,
+                'g' => 0.60,
+                'w' => 0.85,
+                'm' => 1.00,
+                'W' => 1.20,
+                '0' | '1' | '.' | ',' => 0.30,
+                '2' | '3' | '9' => 0.45,
+                '4' | '5' | '6' | '7' | '8' => 0.50,
+                _ if c.is_ascii_uppercase() => 0.55,
+                _ => 0.5,
             };
             w += font.size * factor;
         }
