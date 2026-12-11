@@ -14,9 +14,9 @@
 //! subviews). The measures are the `char`, `run` and `small` entries the Java
 //! exporter records, measured here with the Rust measurer.
 //!
-//! The `embedded-signs.json` fixture is not produced: its layout half would
-//! go through [`export_layout_with_glyphs`], but its source document is
-//! written by the Java `ExportFixtures` only.
+//! `embedded-signs.json` can be written as a comparison copy by
+//! [`export_embedded_signs`] or `export-embedded-signs`, but the protected
+//! Java-generated fixture stays authoritative.
 
 use std::collections::{BTreeMap, HashSet};
 use std::path::Path;
@@ -24,6 +24,7 @@ use std::path::Path;
 use serde::Serialize;
 
 use crate::document_preferences::document_preferences_from_map;
+use crate::embedded_signs::{embedded_signs_to_map, EmbeddedSigns};
 use crate::fixtures_export::{corpus_file_names, PARSER_CASES};
 use crate::glyphs::GlyphProvider;
 use crate::io::read_gly;
@@ -31,7 +32,7 @@ use crate::java_json;
 use crate::mdcreader::parse_mdc_structural;
 use crate::model::{HieroglyphicText, TextDirection, TextOrientation};
 use crate::render::default_glyph_provider;
-use crate::render::glyph_drawer::HieroglyphDrawer;
+use crate::render::glyph_drawer::{EmbeddedGlyphOverlay, HieroglyphDrawer};
 use crate::render::layout::{build_view, LayoutContext};
 use crate::render::style::{
     apply_document_preferences, symbol_codes, JSeshStyle, PageSpecification, ScriptCode,
@@ -312,6 +313,72 @@ pub fn export_layout_fixtures(
     Ok((cases.len(), corpus.len()))
 }
 
+/// Text used by the embedded-signs comparison fixture.
+pub const EMBEDDED_SIGNS_TEXT: &str = "sign1-A1:sign2-sign1*sign2-sign1&&A1-w&&&sign2-G17";
+
+/// Two user drawings, 1800 units high as in the user sign folder: a triangle
+/// and a narrow sign with a hole.
+pub const EMBEDDED_SIGNS_SVG: [&str; 2] = [
+    "<svg xmlns='http://www.w3.org/2000/svg' width='1600' height='1800'><path d='M 0 1800 L 800 0 L 1600 1800 Z'/></svg>",
+    "<svg xmlns='http://www.w3.org/2000/svg' width='500' height='1200'><path d='M 0 0 L 500 0 L 500 1200 L 0 1200 Z M 100 100 L 100 1100 L 400 1100 L 400 100 Z'/></svg>",
+];
+
+/// The `embedded-signs.json` fixture, or a comparison copy of it.
+#[derive(Debug, Clone, PartialEq, Serialize)]
+pub struct EmbeddedSignsLayout {
+    pub source: String,
+    pub variants: BTreeMap<String, LayoutExport>,
+}
+
+/// Builds a document with two embedded signs and lays it out in `default`,
+/// `columnsRtl`, `retrograde`, as `ExportFixtures.exportEmbeddedSigns` does.
+pub fn export_embedded_signs() -> Result<EmbeddedSignsLayout, String> {
+    let mut embedded = EmbeddedSigns::default();
+    for svg in EMBEDDED_SIGNS_SVG {
+        embedded.add_sign_from_svg(svg.as_bytes(), Some("A1"), "Fixture sign")?;
+    }
+
+    let mut text = parse_mdc_structural(EMBEDDED_SIGNS_TEXT)
+        .map_err(|error| format!("parse embedded-signs MdC: {error:?}"))?;
+    let header_properties = embedded_signs_to_map(&embedded);
+    let mut source_text = text.clone();
+    source_text.metadata.header_properties = header_properties.clone();
+    let source = crate::writer::to_mdc_document(&source_text);
+
+    text.metadata.header_properties = header_properties;
+    let default_style = style_for_text(&text);
+    let provider = default_glyph_provider();
+    let overlay = EmbeddedGlyphOverlay::new(provider, Some(&embedded));
+    let mut variants = BTreeMap::new();
+
+    for name in ["default", "columnsRtl", "retrograde"] {
+        let style = if name == "default" {
+            default_style.clone()
+        } else {
+            layout_variant_style(name)
+        };
+        variants.insert(
+            name.to_string(),
+            export_layout_with_glyphs(&text, &style, &overlay)?,
+        );
+    }
+
+    Ok(EmbeddedSignsLayout { source, variants })
+}
+
+/// Writes `embedded-signs.json` into `output_dir`, without touching Java's
+/// protected generated fixture.
+pub fn export_embedded_signs_to(output_dir: &Path) -> Result<EmbeddedSignsLayout, String> {
+    std::fs::create_dir_all(output_dir)
+        .map_err(|error| format!("create {}: {error}", output_dir.display()))?;
+    let export = export_embedded_signs()?;
+    let json_value = serde_json::to_value(&export).map_err(|error| error.to_string())?;
+    let json = java_json::serde_to_json(&json_value);
+    std::fs::write(output_dir.join("embedded-signs.json"), json)
+        .map_err(|error| format!("write embedded-signs.json: {error}"))?;
+    Ok(export)
+}
+
 struct MeasureRecorder<'a> {
     style: &'a JSeshStyle,
     measurer: &'a dyn TextMeasurer,
@@ -476,6 +543,18 @@ mod tests {
         assert_eq!(paginated.geometry.page.page_width, 200.0);
         assert_eq!(paginated.geometry.page.page_height, 120.0);
         assert_eq!(paginated.geometry.page.margin_right, 30.0);
+    }
+
+    #[test]
+    fn embedded_signs_comparison_uses_the_three_java_variants() {
+        let export = export_embedded_signs().expect("embedded signs");
+        let mut names = export.variants.keys().cloned().collect::<Vec<_>>();
+        names.sort();
+        assert_eq!(names, vec!["columnsRtl", "default", "retrograde"]);
+        let body = export.source.lines().last().unwrap_or_default();
+        assert_eq!(body, "sign1-A1:sign2-sign1*sign2-sign1**A1-w&&&sign2-G17");
+        assert!(export.source.contains("++JSesh_embedded_sign_sign1"));
+        assert!(export.source.contains("++JSesh_embedded_sign_sign2"));
     }
 
     #[test]
