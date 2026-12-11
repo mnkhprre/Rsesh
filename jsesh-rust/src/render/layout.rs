@@ -2993,12 +2993,31 @@ impl<'a> LineLayout<'a> {
                 if b.spacing != 100 {
                     vertical_skip = (vertical_skip * b.spacing as f64) / 100.0;
                 }
-                self.zone.add(&mut v.subviews, idx);
+                let trailing_justify =
+                    idx + 1 == v.subviews.len() && b.alignment == LineAlignment::Justify;
+                let trailing_position = trailing_justify.then(|| {
+                    let view = &v.subviews[idx];
+                    Point::new(
+                        self.zone.current_point.x + view.delta_base_x,
+                        self.zone.current_point.y + view.delta_base_y,
+                    )
+                });
+                if !trailing_justify {
+                    self.zone.add(&mut v.subviews, idx);
+                }
                 self.flush_zone(&mut v.subviews, true);
+                if let Some(position) = trailing_position {
+                    v.subviews[idx].position = Point::new(
+                        position.x + self.zone_origin_position.x,
+                        position.y + self.zone_origin_position.y,
+                    );
+                }
                 self.end_logical_line(b.alignment);
                 self.previous_alignment = b.alignment;
                 self.wrapped_logical_line = false;
-                self.start_next_zone(vertical_skip);
+                if !trailing_justify {
+                    self.start_next_zone(vertical_skip);
+                }
             }
             ViewModel::PageBreak(b) => {
                 self.kerning.reset();

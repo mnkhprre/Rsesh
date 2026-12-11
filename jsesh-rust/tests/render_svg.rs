@@ -30,6 +30,39 @@ fn renders_svg_for_simple_text() {
 }
 
 #[test]
+fn trailing_alignment_marker_does_not_add_an_extra_visual_line() {
+    let mdc = "A1-![align=justify]";
+    let mut style = jsesh_rust::render::style::JSeshStyle::default();
+    style.geometry.wrap_width = 200.0;
+    let justify = jsesh_rust::mdcreader::parse_mdc_structural(mdc).expect("parse justification");
+    let plain = jsesh_rust::mdcreader::parse_mdc_structural("A1").expect("parse plain line");
+    let provider = jsesh_rust::render::default_glyph_provider();
+    let measurer = jsesh_rust::render::text::ApproximateTextMeasurer;
+    let justified = jsesh_rust::render::lay_out_model(
+        &justify,
+        style.clone(),
+        provider,
+        &measurer,
+    )
+    .expect("layout trailing justification");
+    let plain = jsesh_rust::render::lay_out_model(
+        &plain,
+        style,
+        jsesh_rust::render::default_glyph_provider(),
+        &measurer,
+    )
+    .expect("layout plain line");
+
+    assert_eq!(justified.view.height, plain.view.height);
+    assert_eq!(justified.view.width, plain.view.width);
+    assert!(justified.view.subviews.iter().any(|view| matches!(
+        view.model,
+        jsesh_rust::render::view::ViewModel::LineBreak(ref line_break)
+            if line_break.alignment == jsesh_rust::LineAlignment::Justify
+    )));
+}
+
+#[test]
 fn renders_linebreak_and_cartouche() {
     let doc = parse_mdc("A1 - N35").expect("parse");
     let svg = render_to_svg(&doc);
