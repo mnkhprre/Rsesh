@@ -24,6 +24,7 @@ pub mod io;
 pub mod java_number_formatter;
 pub mod java_json;
 pub mod layout_export;
+pub mod ligature_zone_builder;
 pub mod layout_settings;
 pub mod mdcreader;
 pub mod model;

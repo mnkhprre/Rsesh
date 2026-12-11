@@ -1,6 +1,7 @@
 //! Phase 4 rendering, layout, optical insertion, and SVG output.
 
 pub mod cartouches;
+pub mod geometry;
 pub mod glyph_drawer;
 pub mod insert;
 pub mod layout;

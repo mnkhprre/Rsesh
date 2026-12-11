@@ -56,6 +56,22 @@ pub struct EmbeddedSignRendering {
     pub zones: Vec<Option<(f64, f64, f64, f64, String)>>,
 }
 
+/// Convert a `LigatureZone` to the embedded-sign `[x, y, w, h, gravity]` tuple.
+fn embedded_zone(zone: crate::glyphs::LigatureZone) -> (f64, f64, f64, f64, String) {
+    let horizontal = match zone.horizontal_gravity {
+        crate::glyphs::HorizontalGravity::Start => 's',
+        crate::glyphs::HorizontalGravity::Center => 'c',
+        crate::glyphs::HorizontalGravity::End => 'e',
+    };
+    let vertical = match zone.vertical_gravity {
+        crate::glyphs::VerticalGravity::Top => 't',
+        crate::glyphs::VerticalGravity::Center => 'c',
+        crate::glyphs::VerticalGravity::Bottom => 'b',
+    };
+    let gravity = [horizontal, vertical].into_iter().collect();
+    (zone.x, zone.y, zone.width, zone.height, gravity)
+}
+
 /// The number of an embedded sign code (`12` for `sign12`), if it is one.
 pub fn embedded_sign_id(code: &str) -> Option<u32> {
     let num = code.strip_prefix(CODE_PREFIX)?;
@@ -195,11 +211,22 @@ impl EmbeddedSigns {
         let (shape, w, h) = crate::sign_import::svg_bytes_to_shape_and_size(svg_bytes)?;
         let code = next_embedded_sign_code(self);
         self.max_id += 1;
+        let contours = crate::render::geometry::contours_from_path(&shape.d);
+        let fill_rule = if shape.even_odd {
+            i_overlay::core::fill_rule::FillRule::EvenOdd
+        } else {
+            i_overlay::core::fill_rule::FillRule::NonZero
+        };
+        let zone_builder =
+            crate::ligature_zone_builder::LigatureZoneBuilder::new(contours, w, h, fill_rule);
+        let zones = (0..3)
+            .map(|index| zone_builder.get_ligature_area(index).map(embedded_zone))
+            .collect();
         let rendering = EmbeddedSignRendering {
             w,
             h,
             d: shape.d,
-            zones: Vec::new(),
+            zones,
         };
         let rendering_json = serde_json::to_string(&rendering)
             .map_err(|e| format!("Failed to encode embedded sign rendering: {e}"))?;

@@ -67,29 +67,29 @@ pub const LAYOUT_VARIANT_NAMES: &[&str] = &[
 ];
 
 /// One exported view node.
-#[derive(Debug, Clone, PartialEq, Serialize)]
+#[derive(Debug, Clone, PartialEq, Serialize, serde::Deserialize)]
 pub struct LayoutView {
     pub t: String,
     pub x: f64,
     pub y: f64,
     pub w: f64,
     pub h: f64,
-    #[serde(skip_serializing_if = "Option::is_none")]
+    #[serde(default, skip_serializing_if = "Option::is_none")]
     pub sx: Option<f64>,
-    #[serde(skip_serializing_if = "Option::is_none")]
+    #[serde(default, skip_serializing_if = "Option::is_none")]
     pub sy: Option<f64>,
-    #[serde(skip_serializing_if = "Option::is_none")]
+    #[serde(default, skip_serializing_if = "Option::is_none")]
     pub dx: Option<f64>,
-    #[serde(skip_serializing_if = "Option::is_none")]
+    #[serde(default, skip_serializing_if = "Option::is_none")]
     pub dy: Option<f64>,
-    #[serde(skip_serializing_if = "Option::is_none")]
+    #[serde(default, skip_serializing_if = "Option::is_none")]
     pub rtl: Option<bool>,
-    #[serde(skip_serializing_if = "Vec::is_empty")]
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub c: Vec<LayoutView>,
 }
 
 /// One text measure recorded by the layout export.
-#[derive(Debug, Clone, PartialEq, Serialize)]
+#[derive(Debug, Clone, PartialEq, Serialize, serde::Deserialize)]
 #[serde(tag = "kind", rename_all = "lowercase")]
 pub enum LayoutMeasure {
     Char {
@@ -226,20 +226,141 @@ pub fn export_layout_with_glyphs(
     style: &JSeshStyle,
     glyphs: &dyn GlyphProvider,
 ) -> Result<LayoutExport, String> {
-    let drawer = HieroglyphDrawer::new(glyphs)?;
     let measurer = ApproximateTextMeasurer;
+    export_layout_with_measurer(text, style, glyphs, &measurer)
+}
+
+/// Same as [`export_layout_with_glyphs`], with caller-supplied text measures
+/// (for example Java AWT measures recorded by `LayoutExporter`, or
+/// [`ReplayTextMeasurer`]).
+pub fn export_layout_with_measurer(
+    text: &HieroglyphicText,
+    style: &JSeshStyle,
+    glyphs: &dyn GlyphProvider,
+    measurer: &dyn TextMeasurer,
+) -> Result<LayoutExport, String> {
+    let drawer = HieroglyphDrawer::new(glyphs)?;
     let context = LayoutContext {
         style,
         drawer: &drawer,
-        measurer: &measurer,
+        measurer,
     };
     let view = build_view(text, &context);
-    let mut recorder = MeasureRecorder::new(style, &measurer);
+    let mut recorder = MeasureRecorder::new(style, measurer);
     let view = recorder.export_view(&view, &drawer);
     Ok(LayoutExport {
         view,
         measures: recorder.measures,
     })
+}
+
+/// A text measurer which replays recorded `char`, `run`, `small` measures.
+///
+/// Keys match the Java `LayoutExporter` deduplication keys. Unknown keys are
+/// reported instead of silently falling back to approximate metrics.
+#[derive(Debug, Default, Clone)]
+pub struct ReplayTextMeasurer {
+    runs: std::collections::HashMap<(String, bool, Vec<String>), crate::render::text::RunMeasure>,
+    chars: std::collections::HashMap<(String, String), crate::render::text::CharacterMetrics>,
+    small: std::collections::HashMap<String, crate::render::text::SmallTextDimensions>,
+}
+
+impl ReplayTextMeasurer {
+    pub fn new(measures: Vec<LayoutMeasure>) -> Self {
+        let mut replay = Self::default();
+        for measure in measures {
+            match measure {
+                LayoutMeasure::Run {
+                    script,
+                    right_to_left,
+                    pieces,
+                    offsets,
+                    widths,
+                    width,
+                } => {
+                    replay.runs.insert(
+                        (script, right_to_left, pieces),
+                        crate::render::text::RunMeasure {
+                            offsets,
+                            widths,
+                            width,
+                        },
+                    );
+                }
+                LayoutMeasure::Char {
+                    script,
+                    text,
+                    advance,
+                    ascent,
+                    descent,
+                } => {
+                    replay.chars.insert(
+                        (script, text),
+                        crate::render::text::CharacterMetrics {
+                            advance,
+                            ascent,
+                            descent,
+                        },
+                    );
+                }
+                LayoutMeasure::Small {
+                    text,
+                    width,
+                    height,
+                } => {
+                    replay.small.insert(
+                        text,
+                        crate::render::text::SmallTextDimensions {
+                            width,
+                            height,
+                            ascent: None,
+                        },
+                    );
+                }
+            }
+        }
+        replay
+    }
+}
+
+impl TextMeasurer for ReplayTextMeasurer {
+    fn measure_run(
+        &self,
+        _fonts: &crate::render::style::FontSpecification,
+        script: ScriptCode,
+        pieces: &[String],
+        right_to_left: bool,
+    ) -> crate::render::text::RunMeasure {
+        let key = (script.name().to_string(), right_to_left, pieces.to_vec());
+        self.runs
+            .get(&key)
+            .cloned()
+            .unwrap_or_else(|| panic!("No recorded measure for run {key:?}"))
+    }
+
+    fn character_metrics(
+        &self,
+        _fonts: &crate::render::style::FontSpecification,
+        script: ScriptCode,
+        text: &str,
+    ) -> crate::render::text::CharacterMetrics {
+        let key = (script.name().to_string(), text.to_string());
+        self.chars
+            .get(&key)
+            .copied()
+            .unwrap_or_else(|| panic!("No recorded measure for char {key:?}"))
+    }
+
+    fn small_text_dimensions(
+        &self,
+        _font: &crate::render::style::FontDescription,
+        text: &str,
+    ) -> crate::render::text::SmallTextDimensions {
+        self.small
+            .get(text)
+            .copied()
+            .unwrap_or_else(|| panic!("No recorded measure for small {text:?}"))
+    }
 }
 
 /// Exports the parseable snippets, with every style variant.
@@ -377,6 +498,144 @@ pub fn export_embedded_signs_to(output_dir: &Path) -> Result<EmbeddedSignsLayout
     std::fs::write(output_dir.join("embedded-signs.json"), json)
         .map_err(|error| format!("write embedded-signs.json: {error}"))?;
     Ok(export)
+}
+
+/// One numeric difference between Java's recorded view and Rust replay.
+#[derive(Debug, Clone, PartialEq, Serialize)]
+pub struct LayoutReplayDifference {
+    pub path: String,
+    pub field: String,
+    pub java: f64,
+    pub rust: f64,
+}
+
+/// Numeric/topology comparison between recorded Java layout and Rust replay.
+#[derive(Debug, Clone, Default, PartialEq, Serialize)]
+pub struct LayoutReplayReport {
+    pub cases: usize,
+    pub variants: usize,
+    pub numeric_fields: usize,
+    pub exact_fields: usize,
+    pub within_1e3_percent: f64,
+    pub max_abs_diff: f64,
+    pub worst: Option<LayoutReplayDifference>,
+    pub type_mismatches: usize,
+    pub child_mismatches: usize,
+    pub rtl_mismatches: usize,
+    #[serde(skip)]
+    within_1e3: usize,
+}
+
+/// A Java `LayoutExporter` case with `{view, measures}` per variant.
+#[derive(Debug, Clone, serde::Deserialize)]
+pub struct RecordedLayoutCase {
+    pub input: String,
+    pub variants: BTreeMap<String, RecordedLayoutVariant>,
+}
+
+#[derive(Debug, Clone, serde::Deserialize)]
+pub struct RecordedLayoutVariant {
+    pub view: LayoutView,
+    pub measures: Vec<LayoutMeasure>,
+}
+
+/// Replays recorded Java text measures and compares views with Java.
+///
+/// Input is `layout-cases.json`. Nothing is written; this only returns a
+/// report. `glyphs` should be the same glyph data Java used when feasible.
+pub fn check_layout_cases_replay(
+    recorded_json: &str,
+    glyphs: &dyn GlyphProvider,
+) -> Result<LayoutReplayReport, String> {
+    let recorded: Vec<RecordedLayoutCase> =
+        serde_json::from_str(recorded_json).map_err(|error| error.to_string())?;
+    let mut report = LayoutReplayReport::default();
+    for case in recorded {
+        let text = parse_mdc_structural(&case.input)
+            .map_err(|error| format!("parse {:?}: {error:?}", case.input))?;
+        let variants = case.variants;
+        for (name, variant) in variants {
+            let style = layout_variant_style(&name);
+            let measurer = ReplayTextMeasurer::new(variant.measures);
+            let actual = export_layout_with_measurer(&text, &style, glyphs, &measurer)?;
+            let path = format!("{}:{name}", case.input);
+            check_replay_view(&actual.view, &variant.view, &path, &mut report);
+            report.variants += 1;
+        }
+        report.cases += 1;
+    }
+    report.within_1e3_percent = if report.numeric_fields == 0 {
+        100.0
+    } else {
+        100.0 * report.within_1e3 as f64 / report.numeric_fields as f64
+    };
+    Ok(report)
+}
+
+fn check_replay_view(
+    actual: &LayoutView,
+    expected: &LayoutView,
+    path: &str,
+    report: &mut LayoutReplayReport,
+) {
+    let here = format!("{path}/{}", expected.t);
+    if actual.t != expected.t {
+        report.type_mismatches += 1;
+    }
+    if actual.direction_rtl() != expected.direction_rtl() {
+        report.rtl_mismatches += 1;
+    }
+
+    let fields = [
+        ("x", actual.x, expected.x),
+        ("y", actual.y, expected.y),
+        ("w", actual.w, expected.w),
+        ("h", actual.h, expected.h),
+        ("sx", actual.sx.unwrap_or(1.0), expected.sx.unwrap_or(1.0)),
+        ("sy", actual.sy.unwrap_or(1.0), expected.sy.unwrap_or(1.0)),
+        ("dx", actual.dx.unwrap_or(0.0), expected.dx.unwrap_or(0.0)),
+        ("dy", actual.dy.unwrap_or(0.0), expected.dy.unwrap_or(0.0)),
+    ];
+    for (field, rust, java) in fields {
+        let diff = (rust - java).abs();
+        report.numeric_fields += 1;
+        if diff == 0.0 {
+            report.exact_fields += 1;
+        }
+        if diff <= 1e-3 {
+            report.within_1e3 += 1;
+        }
+        if diff > report.max_abs_diff {
+            report.max_abs_diff = diff;
+            report.worst = Some(LayoutReplayDifference {
+                path: here.clone(),
+                field: field.to_string(),
+                java,
+                rust,
+            });
+        }
+    }
+
+    if actual.c.len() != expected.c.len() {
+        report.child_mismatches += 1;
+        return;
+    }
+    for (index, (actual_child, expected_child)) in
+        actual.c.iter().zip(expected.c.iter()).enumerate()
+    {
+        check_replay_view(
+            actual_child,
+            expected_child,
+            &format!("{here}[{index}]"),
+            report,
+        );
+    }
+}
+
+impl LayoutView {
+    fn direction_rtl(&self) -> bool {
+        self.rtl.unwrap_or(false)
+    }
 }
 
 struct MeasureRecorder<'a> {
@@ -543,6 +802,74 @@ mod tests {
         assert_eq!(paginated.geometry.page.page_width, 200.0);
         assert_eq!(paginated.geometry.page.page_height, 120.0);
         assert_eq!(paginated.geometry.page.margin_right, 30.0);
+    }
+
+    #[test]
+    fn replay_diff_counts_exact_and_type_differences() {
+        let view = LayoutView {
+            t: "A1".to_string(),
+            x: 1.0,
+            y: 2.0,
+            w: 3.0,
+            h: 4.0,
+            sx: None,
+            sy: None,
+            dx: None,
+            dy: None,
+            rtl: None,
+            c: Vec::new(),
+        };
+        let mut report = LayoutReplayReport::default();
+        check_replay_view(&view, &view, "test", &mut report);
+        assert_eq!(report.numeric_fields, 8);
+        assert_eq!(report.exact_fields, 8);
+        assert_eq!(report.type_mismatches, 0);
+        assert_eq!(report.child_mismatches, 0);
+        assert_eq!(report.max_abs_diff, 0.0);
+
+        let mut other = view.clone();
+        other.t = "B1".to_string();
+        other.x += 0.5;
+        let mut report = LayoutReplayReport::default();
+        check_replay_view(&other, &view, "test", &mut report);
+        assert_eq!(report.type_mismatches, 1);
+        assert_eq!(report.exact_fields, 7);
+        assert_eq!(report.max_abs_diff, 0.5);
+    }
+
+    #[test]
+    fn replay_text_measurer_returns_recorded_measures() {
+        let measurer = ReplayTextMeasurer::new(vec![
+            LayoutMeasure::Char {
+                script: "LATIN".to_string(),
+                text: "a".to_string(),
+                advance: 4.0,
+                ascent: 8.0,
+                descent: 2.0,
+            },
+            LayoutMeasure::Run {
+                script: "LATIN".to_string(),
+                right_to_left: false,
+                pieces: vec!["a".to_string()],
+                offsets: vec![0.0],
+                widths: vec![4.0],
+                width: 4.0,
+            },
+            LayoutMeasure::Small {
+                text: "s".to_string(),
+                width: 3.0,
+                height: 5.0,
+            },
+        ]);
+        let fonts = JSeshStyle::default().fonts;
+        let metrics = measurer.character_metrics(&fonts, ScriptCode::Latin, "a");
+        assert_eq!(metrics.advance, 4.0);
+        assert_eq!(metrics.ascent, 8.0);
+        let run = measurer.measure_run(&fonts, ScriptCode::Latin, &["a".to_string()], false);
+        assert_eq!(run.width, 4.0);
+        let small = measurer.small_text_dimensions(&JSeshStyle::default().small_text_font(), "s");
+        assert_eq!(small.width, 3.0);
+        assert_eq!(small.height, 5.0);
     }
 
     #[test]
