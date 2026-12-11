@@ -454,7 +454,8 @@ pub fn export_corpus(output_dir: &Path, corpus_dir: &Path) -> Result<Vec<String>
     let names = corpus_file_names(corpus_dir)?;
     for name in &names {
         let path = corpus_dir.join(name);
-        let json = serde_json::to_string(&export_corpus_case(&path)?)?;
+        let json_value = serde_json::to_value(export_corpus_case(&path)?)?;
+        let json = crate::java_json::serde_to_json(&json_value);
         let json_name = format!("{}.json", name.trim_end_matches(".gly"));
         std::fs::write(corpus_out.join(json_name), json)?;
     }
