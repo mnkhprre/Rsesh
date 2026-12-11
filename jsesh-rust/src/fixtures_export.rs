@@ -498,3 +498,35 @@ fn export_corpus_case(path: &Path) -> Result<CorpusCaseOut, FixturesExportError>
         written_error,
     })
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn exports_corpus_json_and_index() {
+        let root =
+            std::env::temp_dir().join(format!("jsesh-corpus-export-{}", uuid::Uuid::new_v4()));
+        let input = root.join("input");
+        let output = root.join("output");
+        std::fs::create_dir_all(&input).expect("mkdir input");
+        std::fs::write(input.join("demo.gly"), "A1-G17").expect("write gly");
+        std::fs::write(input.join("notes.txt"), "not a sign").expect("write txt");
+
+        let names = export_corpus(&output, &input).expect("export corpus");
+        assert_eq!(names, vec!["demo.gly".to_string()]);
+        assert!(output.join("corpus").join("demo.json").is_file());
+        assert_eq!(
+            std::fs::read_to_string(output.join("corpus").join("index.json")).expect("read index"),
+            r#"["demo.gly"]"#
+        );
+        let demo: Value = serde_json::from_str(
+            &std::fs::read_to_string(output.join("corpus").join("demo.json")).expect("read demo"),
+        )
+        .expect("demo json");
+        assert_eq!(demo["file"], "demo.gly");
+        assert_eq!(demo["written"], "A1-G17");
+
+        let _ = std::fs::remove_dir_all(root);
+    }
+}
