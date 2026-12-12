@@ -4,7 +4,7 @@ use std::sync::Arc;
 
 use serde::{Deserialize, Serialize};
 
-use crate::editor::arrows::{ArrowContext, ArrowKeyPolicy};
+use crate::editor::arrows::{ArrowCommand, ArrowContext, ArrowKeyPolicy};
 use crate::editor::tabs::{edit_tab_line, line_bounds, move_tab_in_line, set_tab_alignment_in_line};
 use crate::mdcreader::parse_mdc_structural;
 use crate::model::{
@@ -1078,29 +1078,79 @@ impl EditorSession {
     // ---- Moving
 
     pub fn move_key(&mut self, key: &str, extend: bool) -> Option<EditorChange> {
-        let target_path = if key.starts_with("Arrow") {
-            let step = self.arrow_policy.step(key, &self.arrow_context())?;
-            let stops = collect_all_stops(&self.text, self.granularity);
-            let cur_pos = stops
-                .iter()
-                .position(|s| s == &self.caret_path)
-                .unwrap_or_else(|| {
-                    stops
-                        .iter()
-                        .position(|s| s > &self.caret_path)
-                        .unwrap_or(stops.len().saturating_sub(1))
-                });
-            let next_pos =
-                (cur_pos as isize + step as isize).clamp(0, stops.len().saturating_sub(1) as isize);
-            stops[next_pos as usize].clone()
-        } else if key == "Home" {
-            vec![0]
-        } else if key == "End" {
-            vec![self.text.top_items.len()]
-        } else {
-            return None;
+        if key.starts_with("Arrow") {
+            let command = self.arrow_policy.resolve(key, &self.arrow_context())?;
+            let target_path = match command {
+                ArrowCommand::Next => self.adjacent_stop_path(1),
+                ArrowCommand::Previous => self.adjacent_stop_path(-1),
+                ArrowCommand::NextLine => self.vertical_position(true),
+                ArrowCommand::PreviousLine => self.vertical_position(false),
+            };
+            return Some(self.move_caret_path(target_path, extend));
+        }
+        let target_path = match key {
+            "Home" => vec![0],
+            "End" => vec![self.text.top_items.len()],
+            _ => return None,
         };
         Some(self.move_caret_path(target_path, extend))
+    }
+
+    /// The stop `delta` places from the caret, in text order.
+    fn adjacent_stop_path(&self, delta: i32) -> Vec<usize> {
+        let stops = collect_all_stops(&self.text, self.granularity);
+        let cur_pos = stops
+            .iter()
+            .position(|s| s == &self.caret_path)
+            .unwrap_or_else(|| {
+                stops
+                    .iter()
+                    .position(|s| s > &self.caret_path)
+                    .unwrap_or(stops.len().saturating_sub(1))
+            });
+        let next_pos =
+            (cur_pos as isize + delta as isize).clamp(0, stops.len().saturating_sub(1) as isize);
+        stops[next_pos as usize].clone()
+    }
+
+    /// The position above (`down == false`) or below the caret
+    /// (`JMDCEditorWorkflow.verticalPosition`): the first stop of the previous
+    /// or next line, in the nearest enclosing zone, or in the text itself.
+    ///
+    /// At the first line of a zone, going up continues in the text around the
+    /// zone; at its last line, going down does the same.
+    fn vertical_position(&self, down: bool) -> Vec<usize> {
+        let mut position = self.caret_path.clone();
+        let mut scope = nearest_zone_scope(&self.text, &position);
+        loop {
+            let items = resolve_scope_items(&self.text, &scope).unwrap_or(&self.text.top_items);
+            let local = position
+                .get(scope.len())
+                .copied()
+                .unwrap_or(items.len())
+                .min(items.len());
+            let line_start = scope_line_start(items, local);
+            let line_end = scope_line_end(items, local);
+            let target = if down {
+                (line_end < items.len()).then_some(line_end + 1)
+            } else if line_start > 0 {
+                Some(scope_line_start(items, line_start - 1))
+            } else {
+                None
+            };
+            if let Some(target) = target {
+                let mut path = scope.clone();
+                path.push(target);
+                return path;
+            }
+            if scope.is_empty() {
+                return vec![if down { items.len() } else { line_start }];
+            }
+            // First or last line of a zone: go on from the zone itself, in the
+            // text which encloses it.
+            position = scope[..scope.len() - 1].to_vec();
+            scope = nearest_zone_scope(&self.text, &position);
+        }
     }
 
     pub fn move_caret(&mut self, position: usize, extend: bool) -> EditorChange {
@@ -2000,6 +2050,139 @@ pub fn active_scope_prefix(text: &HieroglyphicText, path: &[usize]) -> Vec<usize
         }
     }
     best
+}
+
+/// The first gap of the line containing `local` in `items`.
+fn scope_line_start(items: &[TopItem], local: usize) -> usize {
+    let mut i = local.min(items.len());
+    while i > 0 && !items[i - 1].is_break() {
+        i -= 1;
+    }
+    i
+}
+
+/// The gap just after the last item of the line containing `local`: the index
+/// of the line break, or the length of `items`.
+fn scope_line_end(items: &[TopItem], local: usize) -> usize {
+    let mut i = local.min(items.len());
+    while i < items.len() && !items[i].is_break() {
+        i += 1;
+    }
+    i
+}
+
+/// The content path of the innermost zone which contains `path`, or the empty
+/// path (the text itself) outside any zone.
+///
+/// Other editing scopes (cartouches, sub-quadrats, inserts...) are skipped:
+/// vertical moves only follow the lines of zones and of the text.
+fn nearest_zone_scope(text: &HieroglyphicText, path: &[usize]) -> Vec<usize> {
+    let mut deepest: Vec<usize> = Vec::new();
+    let mut prefix: Vec<usize> = Vec::new();
+    let mut current: &[TopItem] = &text.top_items;
+    let mut idx = 0usize;
+    while idx + 1 < path.len() {
+        let item_idx = path[idx];
+        let Some(item) = current.get(item_idx) else {
+            break;
+        };
+        match item {
+            TopItem::Zone(z) if path.get(idx + 1) == Some(&0) => {
+                prefix.push(item_idx);
+                prefix.push(0);
+                deepest = prefix.clone();
+                current = &z.content.items;
+                idx += 2;
+            }
+            TopItem::Cartouche(c) if path.get(idx + 1) == Some(&0) => {
+                prefix.extend_from_slice(&[item_idx, 0]);
+                current = &c.text.top_items;
+                idx += 2;
+            }
+            TopItem::SubCadrat(s) if path.get(idx + 1) == Some(&0) => {
+                prefix.extend_from_slice(&[item_idx, 0]);
+                current = &s.content;
+                idx += 2;
+            }
+            TopItem::Philology(p) if path.get(idx + 1) == Some(&0) => {
+                prefix.extend_from_slice(&[item_idx, 0]);
+                current = &p.content;
+                idx += 2;
+            }
+            TopItem::Insert(ins) if idx + 2 < path.len() => {
+                let slot = path[idx + 1];
+                prefix.extend_from_slice(&[item_idx, slot]);
+                current = if slot == 0 {
+                    &ins.first_items
+                } else if slot == 1 {
+                    &ins.second_items
+                } else {
+                    break;
+                };
+                idx += 2;
+            }
+            TopItem::Stack(st) if idx + 2 < path.len() => {
+                let slot = path[idx + 1];
+                prefix.extend_from_slice(&[item_idx, slot]);
+                current = if slot == 0 {
+                    &st.first_items
+                } else if slot == 1 {
+                    &st.second_items
+                } else {
+                    break;
+                };
+                idx += 2;
+            }
+            TopItem::Cadrat(c) if idx + 4 < path.len() => {
+                let r = path[idx + 1];
+                let e = path[idx + 2];
+                let slot = path[idx + 3];
+                let Some(el) = (if !c.h_boxes.is_empty() {
+                    c.h_boxes.get(r).and_then(|hb| hb.elements.get(e))
+                } else if r == 0 {
+                    c.children.get(e)
+                } else {
+                    None
+                }) else {
+                    break;
+                };
+                match el {
+                    TopItem::Cartouche(cart) if slot == 0 => {
+                        prefix.extend_from_slice(&[item_idx, r, e, 0]);
+                        current = &cart.text.top_items;
+                    }
+                    TopItem::SubCadrat(sub) if slot == 0 => {
+                        prefix.extend_from_slice(&[item_idx, r, e, 0]);
+                        current = &sub.content;
+                    }
+                    TopItem::Philology(p) if slot == 0 => {
+                        prefix.extend_from_slice(&[item_idx, r, e, 0]);
+                        current = &p.content;
+                    }
+                    TopItem::Insert(ins) if slot <= 1 => {
+                        prefix.extend_from_slice(&[item_idx, r, e, slot]);
+                        current = if slot == 0 {
+                            &ins.first_items
+                        } else {
+                            &ins.second_items
+                        };
+                    }
+                    TopItem::Stack(st) if slot <= 1 => {
+                        prefix.extend_from_slice(&[item_idx, r, e, slot]);
+                        current = if slot == 0 {
+                            &st.first_items
+                        } else {
+                            &st.second_items
+                        };
+                    }
+                    _ => break,
+                }
+                idx += 4;
+            }
+            _ => break,
+        }
+    }
+    deepest
 }
 
 fn innermost_zone_prefix(text: &HieroglyphicText, path: &[usize]) -> Option<Vec<usize>> {

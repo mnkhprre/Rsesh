@@ -38,12 +38,14 @@
       :wysiwyg-state="wysiwygState"
       :arrow-key-policy="appPreferences.other.arrowKeyPolicy"
       :editor-arrow-direction="editorArrowDirection"
+      :editor-arrow-orientation="editorArrowOrientation"
       :zoom="zoom"
       :show-palette="showPalette"
       @set-input-mode="setEditorInputMode"
       @line-number-click="handleLineNumberToolbarClick"
       @execute-command="executeCommand"
       @toggle-arrow-direction="toggleEditorArrowDirection"
+      @toggle-arrow-orientation="toggleEditorArrowOrientation"
       @zoom-out="zoomOut"
       @zoom-reset="zoomReset"
       @zoom-in="zoomIn"
@@ -104,6 +106,7 @@
             :show-page-limits="showPageLimits"
             :arrow-policy="appPreferences.other.arrowKeyPolicy"
             :arrow-direction="editorArrowDirection"
+            :arrow-orientation="editorArrowOrientation"
             :glyph-folder="appPreferences.fonts.glyphFolder"
             :font-preferences="fontPreferencesPayload"
             @jsesh-change="onWysiwygChange"
@@ -611,6 +614,7 @@ const wysiwygState = ref({
 })
 const selectedItemCount = ref(0)
 const editorArrowDirection = ref('LEFT_TO_RIGHT')
+const editorArrowOrientation = ref('HORIZONTAL')
 const lineMdcInputRef = ref(null)
 const lineMdcInput = ref('')
 const lineMdcFocused = ref(false)
@@ -879,6 +883,7 @@ const savePreferences = (updated) => {
   applyLiveUiPreferences(appPreferences.value)
   showPreferences.value = false
   editorArrowDirection.value = appPreferences.value.other.arrowKeyDirection
+  editorArrowOrientation.value = appPreferences.value.other.arrowKeyOrientation || 'HORIZONTAL'
   applyEditorArrowPolicy()
   parseResult.value = 'Application preferences saved'
   refreshFontMetrics().then(() => {
@@ -892,6 +897,7 @@ const applyEditorArrowPolicy = async () => {
   await editor.setOptions({
     arrowPolicy: appPreferences.value.other.arrowKeyPolicy,
     arrowDirection: editorArrowDirection.value,
+    arrowOrientation: editorArrowOrientation.value,
   })
 }
 
@@ -907,6 +913,14 @@ const toggleEditorArrowDirection = () => {
   if (appPreferences.value.other.arrowKeyPolicy !== 'LOGICAL_SWITCHABLE') return
   editorArrowDirection.value = editorArrowDirection.value === 'LEFT_TO_RIGHT' ? 'RIGHT_TO_LEFT' : 'LEFT_TO_RIGHT'
   appPreferences.value.other.arrowKeyDirection = editorArrowDirection.value
+  persistArrowPreferences()
+  applyEditorArrowPolicy()
+}
+
+const toggleEditorArrowOrientation = () => {
+  if (appPreferences.value.other.arrowKeyPolicy !== 'LOGICAL_SWITCHABLE') return
+  editorArrowOrientation.value = editorArrowOrientation.value === 'HORIZONTAL' ? 'VERTICAL' : 'HORIZONTAL'
+  appPreferences.value.other.arrowKeyOrientation = editorArrowOrientation.value
   persistArrowPreferences()
   applyEditorArrowPolicy()
 }
@@ -2643,6 +2657,7 @@ onMounted(async () => {
   updateNativeWindowTitle()
 
   editorArrowDirection.value = appPreferences.value.other.arrowKeyDirection
+  editorArrowOrientation.value = appPreferences.value.other.arrowKeyOrientation || 'HORIZONTAL'
   applyEditorArrowPolicy()
   loadGlossary()
   loadSignPalette()

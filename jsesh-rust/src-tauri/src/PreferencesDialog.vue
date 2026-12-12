@@ -137,6 +137,12 @@
             <option value="RIGHT_TO_LEFT">Right to left</option>
           </select>
         </label>
+        <label>Initial logical orientation
+          <select v-model="preferencesDraft.other.arrowKeyOrientation">
+            <option value="HORIZONTAL">Lines</option>
+            <option value="VERTICAL">Columns</option>
+          </select>
+        </label>
       </div>
 
       <p v-if="preferencesError" class="preferences-error" role="alert">{{ preferencesError }}</p>

@@ -862,6 +862,8 @@ How an editor interprets the arrow keys (`jsesh.ui.editor.arrows.ArrowKeyPolicy`
 - **Visual arrows** (`VisualArrowKeyPolicy`): the arrows follow the screen. Right moves to the right: forward in left-to-right text, backward in right-to-left text, to the next column on the right in columns. At the boundary of a zone with another direction, the move follows what is seen on screen. Behaviour of JSesh up to 9.0.
 - **Logical arrows** (`LogicalArrowKeyPolicy`): the arrows never depend on the text under the cursor. They follow an **arrow key mode** (`ArrowKeyMode`: a *direction*, LTR or RTL, and an *orientation*, lines or columns), never changed automatically. LTR + lines (the default): Right = forward, Left = backward, Down/Up = next/previous line. RTL swaps Left and Right. In columns mode, Down/Up move forward/backward in the column and Right/Left change column (side given by the direction). Word moves (Ctrl/Alt + Left/Right) follow the direction only. The mode is either *fixed* (from the preferences) or *switchable* (two selectors in the document toolbar). Home and End are logical too (start and end of the line).
 
+The Rust port implements the four commands (`ArrowCommand`, resolved by `ArrowKeyPolicy::resolve`) and the line/column move (`EditorSession::vertical_position`, which follows the lines of the nearest zone). Two Java refinements are not ported there: the direction/orientation are the document's, not the zone's at the caret, and visual arrows have no zone-boundary correction. Word moves are still missing.
+
 ### Modules
 
 `jsesh` (the library), `jseshAppli` (the application, entry point `jsesh.jhotdraw.Main`),

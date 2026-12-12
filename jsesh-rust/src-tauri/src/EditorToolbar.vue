@@ -115,6 +115,15 @@
       title="Switch logical arrow-key direction"
     >Arrows: {{ editorArrowDirection === 'LEFT_TO_RIGHT' ? 'LTR' : 'RTL' }}</button>
 
+    <button
+      v-if="arrowKeyPolicy === 'LOGICAL_SWITCHABLE'"
+      type="button"
+      class="tb tb-compact"
+      @mousedown.prevent
+      @click="$emit('toggle-arrow-orientation')"
+      title="Switch logical arrow-key orientation"
+    >{{ editorArrowOrientation === 'HORIZONTAL' ? 'Lines' : 'Columns' }}</button>
+
     <div class="zoom-controls" role="group" aria-label="Zoom">
       <button type="button" class="tb tb-zoom-step" @mousedown.prevent @click="$emit('zoom-out')" title="Zoom Out (Ctrl/Cmd+-)">−</button>
       <button type="button" class="tb zoom-label" @mousedown.prevent @click="$emit('zoom-reset')" title="Actual Size (Ctrl/Cmd+0)">{{ Math.round(zoom * 100) }}%</button>
@@ -141,6 +150,7 @@ defineProps({
   wysiwygState: { type: Object, required: true },
   arrowKeyPolicy: { type: String, default: 'VISUAL' },
   editorArrowDirection: { type: String, default: 'LEFT_TO_RIGHT' },
+  editorArrowOrientation: { type: String, default: 'HORIZONTAL' },
   zoom: { type: Number, default: 1.0 },
   showPalette: { type: Boolean, default: false },
 })
@@ -150,6 +160,7 @@ defineEmits([
   'line-number-click',
   'execute-command',
   'toggle-arrow-direction',
+  'toggle-arrow-orientation',
   'zoom-out',
   'zoom-reset',
   'zoom-in',

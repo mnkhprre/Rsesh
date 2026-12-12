@@ -51,6 +51,7 @@ const props = defineProps({
   showPageLimits: { type: Boolean, default: false },
   arrowPolicy: { type: String, default: 'LOGICAL_FIXED' },
   arrowDirection: { type: String, default: 'LEFT_TO_RIGHT' },
+  arrowOrientation: { type: String, default: 'HORIZONTAL' },
   glyphFolder: { type: String, default: '' },
   fontPreferences: { type: Object, default: null },
 })
@@ -386,9 +387,15 @@ watch(
 )
 
 watch(
-  () => [props.arrowPolicy, props.arrowDirection, props.glyphFolder, props.fontPreferences],
-  ([arrowPolicy, arrowDirection, glyphFolder, fontPreferences]) => {
-    setOptions({ arrowPolicy, arrowDirection, glyphFolder, fontPreferences })
+  () => [
+    props.arrowPolicy,
+    props.arrowDirection,
+    props.arrowOrientation,
+    props.glyphFolder,
+    props.fontPreferences,
+  ],
+  ([arrowPolicy, arrowDirection, arrowOrientation, glyphFolder, fontPreferences]) => {
+    setOptions({ arrowPolicy, arrowDirection, arrowOrientation, glyphFolder, fontPreferences })
   },
   { deep: true },
 )
@@ -397,6 +404,7 @@ onMounted(() => {
   setOptions({
     arrowPolicy: props.arrowPolicy,
     arrowDirection: props.arrowDirection,
+    arrowOrientation: props.arrowOrientation,
     glyphFolder: props.glyphFolder,
     fontPreferences: props.fontPreferences,
   })

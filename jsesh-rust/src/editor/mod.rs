@@ -6,7 +6,9 @@ pub mod mutations;
 pub mod session;
 pub mod tabs;
 
-pub use arrows::{ArrowContext, ArrowDirection, ArrowKeyPolicy, ArrowOrientation};
+pub use arrows::{
+    ArrowCommand, ArrowContext, ArrowDirection, ArrowKeyPolicy, ArrowOrientation,
+};
 pub use geometry::{
     caret_area, caret_area_for_path, caret_area_for_path_with_view, item_areas,
     item_areas_for_scope, item_areas_for_scope_with_view, item_areas_for_text, position_at,

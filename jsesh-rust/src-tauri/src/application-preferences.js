@@ -37,6 +37,7 @@ export const defaultApplicationPreferences = () => ({
     locale: '',
     arrowKeyPolicy: 'LOGICAL_SWITCHABLE',
     arrowKeyDirection: 'LEFT_TO_RIGHT',
+    arrowKeyOrientation: 'HORIZONTAL',
   },
 })
 

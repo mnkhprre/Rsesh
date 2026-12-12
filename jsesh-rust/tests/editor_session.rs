@@ -68,7 +68,7 @@ fn logical_arrows_move_logically_regardless_of_text_direction() {
 }
 
 #[test]
-fn logical_arrows_swap_horizontal_when_rtl_and_use_up_down_in_column_mode() {
+fn logical_arrows_swap_horizontal_when_rtl_and_change_line_or_column_in_vertical_mode() {
     let mut s = EditorSession::new();
     s.set_mdc("n-p-d", false);
     s.move_caret(1, false);
@@ -78,13 +78,83 @@ fn logical_arrows_swap_horizontal_when_rtl_and_use_up_down_in_column_mode() {
     s.handle_key(&key("ArrowLeft"));
     assert_eq!(s.state().caret, 1);
 
+    // Vertical mode: Up/Down move in the column, Left/Right change column.
     s.arrow_policy = ArrowKeyPolicy::logical(ArrowDirection::Ltr, ArrowOrientation::Vertical);
     s.handle_key(&key("ArrowDown"));
     assert_eq!(s.state().caret, 2);
     s.handle_key(&key("ArrowUp"));
     assert_eq!(s.state().caret, 1);
     s.handle_key(&key("ArrowRight"));
-    assert_eq!(s.state().caret, 1);
+    assert_eq!(s.state().caret, 3);
+    s.handle_key(&key("ArrowLeft"));
+    assert_eq!(s.state().caret, 0);
+}
+
+#[test]
+fn logical_arrows_change_line_with_up_and_down() {
+    let mut s = EditorSession::new();
+    s.set_mdc("A1-A2-!B1-B2-!C1", false);
+    for policy in [
+        ArrowKeyPolicy::logical(ArrowDirection::Ltr, ArrowOrientation::Horizontal),
+        ArrowKeyPolicy::logical(ArrowDirection::Rtl, ArrowOrientation::Horizontal),
+        ArrowKeyPolicy::visual(),
+    ] {
+        s.arrow_policy = policy;
+        s.move_caret(1, false);
+        s.handle_key(&key("ArrowDown"));
+        assert_eq!(s.state().caret, 3, "{policy:?}");
+        s.handle_key(&key("ArrowDown"));
+        assert_eq!(s.state().caret, 6, "{policy:?}");
+        s.handle_key(&key("ArrowDown"));
+        assert_eq!(s.state().caret, 7, "{policy:?}");
+        s.handle_key(&key("ArrowUp"));
+        assert_eq!(s.state().caret, 3, "{policy:?}");
+        s.handle_key(&key("ArrowUp"));
+        assert_eq!(s.state().caret, 0, "{policy:?}");
+        s.handle_key(&key("ArrowUp"));
+        assert_eq!(s.state().caret, 0, "{policy:?}");
+    }
+}
+
+#[test]
+fn vertical_arrows_follow_the_lines_of_a_zone_and_leave_it() {
+    let mut s = EditorSession::new();
+    s.set_mdc("A1-%zone(B1!B2!B3)-A2!C1", false);
+    s.move_caret_path(vec![1, 0, 3], false);
+    s.handle_key(&key("ArrowDown"));
+    assert_eq!(s.state().caret_path, vec![1, 0, 4]);
+    s.handle_key(&key("ArrowUp"));
+    assert_eq!(s.state().caret_path, vec![1, 0, 2]);
+    s.handle_key(&key("ArrowUp"));
+    assert_eq!(s.state().caret_path, vec![1, 0, 0]);
+
+    // Last line of the zone: down continues in the text around it.
+    s.set_mdc("A1-%zone(B1!B2)-A2!C1", false);
+    s.move_caret_path(vec![1, 0, 3], false);
+    s.handle_key(&key("ArrowDown"));
+    assert_eq!(s.state().caret_path, vec![4]);
+    // First line of the zone, on the first line of the text: up goes before it.
+    s.set_mdc("A1-%zone(B1!B2)-A2!C1", false);
+    s.move_caret_path(vec![1, 0, 1], false);
+    s.handle_key(&key("ArrowUp"));
+    assert_eq!(s.state().caret_path, vec![0]);
+}
+
+#[test]
+fn shift_down_extends_the_selection_to_the_next_line() {
+    let mut s = EditorSession::new();
+    s.set_mdc("A1-A2-!B1", false);
+    s.move_caret(1, false);
+    s.handle_key(&shift_key("ArrowDown"));
+    assert_eq!(s.state().caret_path, vec![3]);
+    assert_eq!(s.state().selection, 2);
+    assert_eq!(s.state().selection_start, 1);
+    assert_eq!(s.state().selection_end, 3);
+
+    // Shift+Up goes back to the marked position, then deselects.
+    s.handle_key(&shift_key("ArrowUp"));
+    assert_eq!(s.state().caret_path, vec![0]);
+    assert_eq!(s.state().selection, 1);
 }
 
 #[test]

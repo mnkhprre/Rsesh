@@ -195,6 +195,7 @@ pub(crate) struct EditorSetOptionsPayload {
     pub(crate) text_orientation: Option<String>,
     pub(crate) arrow_policy: Option<String>,
     pub(crate) arrow_direction: Option<String>,
+    pub(crate) arrow_orientation: Option<String>,
     pub(crate) glyph_folder: Option<String>,
     pub(crate) font_preferences: Option<jsesh_rust::render::style::FontPreferences>,
 }
@@ -553,7 +554,10 @@ pub(crate) fn editor_set_options(
             });
         layout_needed = true;
     }
-    if options.arrow_policy.is_some() || options.arrow_direction.is_some() {
+    if options.arrow_policy.is_some()
+        || options.arrow_direction.is_some()
+        || options.arrow_orientation.is_some()
+    {
         let policy_str = options
             .arrow_policy
             .as_deref()
@@ -574,9 +578,20 @@ pub(crate) fn editor_set_options(
                 "RIGHT_TO_LEFT" | "RTL" => jsesh_rust::editor::ArrowDirection::Rtl,
                 _ => jsesh_rust::editor::ArrowDirection::Ltr,
             };
+            let orientation = match options
+                .arrow_orientation
+                .as_deref()
+                .unwrap_or("HORIZONTAL")
+                .trim()
+                .to_ascii_uppercase()
+                .as_str()
+            {
+                "VERTICAL" | "COLUMNS" => jsesh_rust::editor::ArrowOrientation::Vertical,
+                _ => jsesh_rust::editor::ArrowOrientation::Horizontal,
+            };
             win_state.session.arrow_policy = jsesh_rust::editor::ArrowKeyPolicy::logical(
                 dir,
-                jsesh_rust::editor::ArrowOrientation::Horizontal,
+                orientation,
             );
         }
     }
