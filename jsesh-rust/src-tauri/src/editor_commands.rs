@@ -367,7 +367,7 @@ pub(crate) fn build_editor_snapshot(
             win_state.session.text(),
             style,
             &overlay,
-            &jsesh_rust::render::text::ApproximateTextMeasurer,
+            &jsesh_rust::render::text::InstalledTextMeasurer,
         )?;
         let svg_text = jsesh_rust::draw_laid_out_text(
             &laid_out,

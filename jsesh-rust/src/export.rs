@@ -32,7 +32,7 @@ use crate::render::style::{
 use crate::render::svg::SignAnnotations;
 use crate::render::symbols::special_symbol_strokes;
 use crate::render::text::{
-    alphabetic_chars_from_mdc, display_string, layout_page_decorations, ApproximateTextMeasurer,
+    alphabetic_chars_from_mdc, display_string, layout_page_decorations, InstalledTextMeasurer,
     TextMeasurer,
 };
 use crate::render::view::{MDCView, Rect, ViewModel};
@@ -749,7 +749,7 @@ where
         apply_font_preferences(fp, &mut style);
     }
     update_style(&mut style);
-    let measurer = ApproximateTextMeasurer;
+    let measurer = InstalledTextMeasurer;
     let laid_out = lay_out_model(text, style, &overlay, &measurer)?;
     f(&laid_out)
 }

@@ -31,7 +31,7 @@ use crate::render::style::{
     apply_document_preferences, apply_font_preferences, FontPreferences, JSeshStyle,
 };
 use crate::render::svg::{draw_svg, DrawContext, SignAnnotations, SvgOptions};
-use crate::render::text::{ApproximateTextMeasurer, TextMeasurer};
+use crate::render::text::{InstalledTextMeasurer, TextMeasurer};
 use crate::render::view::MDCView;
 
 pub struct RenderOptions<'a> {
@@ -244,7 +244,7 @@ pub fn render_hieroglyphic_text_to_svg(
     if let Some(fp) = &options.font_preferences {
         apply_font_preferences(fp, &mut style);
     }
-    let default_measurer = ApproximateTextMeasurer;
+    let default_measurer = InstalledTextMeasurer;
     let measurer = options.measurer.unwrap_or(&default_measurer);
     let laid_out = lay_out_model(text, style, &overlay, measurer)?;
     Ok(draw_laid_out_text(&laid_out, options))
@@ -295,7 +295,7 @@ pub fn render_mdc_to_svg(source: &str, options: &RenderOptions<'_>) -> Result<St
     if let Some(fp) = &opts_with_defaults.font_preferences {
         apply_font_preferences(fp, &mut style);
     }
-    let default_measurer = ApproximateTextMeasurer;
+    let default_measurer = InstalledTextMeasurer;
     let measurer = opts_with_defaults.measurer.unwrap_or(&default_measurer);
     let laid_out = lay_out_model(&text, style, &overlay, measurer)?;
     Ok(draw_laid_out_text(&laid_out, &opts_with_defaults))
@@ -304,7 +304,7 @@ pub fn render_mdc_to_svg(source: &str, options: &RenderOptions<'_>) -> Result<St
 /// Renders a parsed `HieroglyphicText` into an SVG string with `data-jsesh-code` sign annotations.
 pub fn render_to_svg(text: &HieroglyphicText) -> String {
     let glyphs = default_glyph_provider();
-    let measurer = ApproximateTextMeasurer;
+    let measurer = InstalledTextMeasurer;
     let style = JSeshStyle::default();
     let Ok(laid_out) = lay_out_model(text, style, glyphs, &measurer) else {
         return String::new();
@@ -321,7 +321,7 @@ pub fn render_to_svg_with_annotator(
     annotator: &dyn SignAnnotator,
 ) -> String {
     let glyphs = default_glyph_provider();
-    let measurer = ApproximateTextMeasurer;
+    let measurer = InstalledTextMeasurer;
     let style = JSeshStyle::default();
     let Ok(laid_out) = lay_out_model(text, style, glyphs, &measurer) else {
         return String::new();

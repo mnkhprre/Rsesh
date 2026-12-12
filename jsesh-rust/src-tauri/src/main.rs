@@ -3,6 +3,7 @@
 mod documents;
 mod editor_commands;
 mod export_commands;
+mod font_metrics;
 mod menu;
 mod palette_commands;
 mod signs;
@@ -196,6 +197,8 @@ fn main() {
             editor_commands::editor_reset_find,
             documents::export_text_library_command,
             export_commands::copy_formatted_to_clipboard_command,
+            font_metrics::font_metrics_targets,
+            font_metrics::set_font_metrics,
             state::open_external_url_command,
             state::get_startup_file_command,
             state::sync_recent_files_command,

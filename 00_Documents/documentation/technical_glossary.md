@@ -843,6 +843,18 @@ instance-per-caller objects.
 model, writer, layout and drawing (to SVG), with the Java names. See `jsesh-js/README.md`
 and `jsesh-js/documentation/`.
 
+### Rust port text metrics
+
+`jsesh-rust/` cannot call AWT, and alphabetic text must be measured before it can be placed.
+Its layout therefore asks the *host* text engine (the webview) for advances: the frontend
+measures each font once with a canvas at a 100 px reference size and installs the result
+(`render::text::install_font_metrics`), where advances are fractions of the font size
+(`FontMetricsTable`). `InstalledTextMeasurer` uses that table when present and the crude
+per-character table (`ApproximateTextMeasurer`) otherwise. Measuring one font means
+family + style + weight; the font *size* only scales the advances, so it needs no new
+measurement. A character or font missing from the table falls back to the crude table, not
+to zero.
+
 ### Arrow key policy
 
 How an editor interprets the arrow keys (`jsesh.ui.editor.arrows.ArrowKeyPolicy`, one per editor, chosen in the preferences among `ArrowKeyPolicies`). The choice between policies is still open; all their code lives in `jsesh.ui.editor.arrows` (and `ArrowKeyControls` for the toolbar, `jsesh-js/packages/editor/src/arrows.ts` for the JS port), so one can be dropped without touching the rest of the editor.

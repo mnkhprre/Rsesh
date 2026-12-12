@@ -339,6 +339,7 @@ import { listen } from '@tauri-apps/api/event'
 import { getCurrentWindow } from '@tauri-apps/api/window'
 import JSeshEditor from './JSeshEditor.vue'
 import FallbackMenuBar from './FallbackMenuBar.vue'
+import { installFontMetrics } from './font-metrics.js'
 import EditorToolbar from './EditorToolbar.vue'
 import SignPalettePane from './SignPalettePane.vue'
 import EditorContextMenu from './EditorContextMenu.vue'
@@ -880,6 +881,9 @@ const savePreferences = (updated) => {
   editorArrowDirection.value = appPreferences.value.other.arrowKeyDirection
   applyEditorArrowPolicy()
   parseResult.value = 'Application preferences saved'
+  refreshFontMetrics().then(() => {
+    wysiwygEditor.value?.render()
+  })
 }
 
 const applyEditorArrowPolicy = async () => {
@@ -2615,6 +2619,24 @@ if (isTauri()) {
   )
 }
 
+// Alphabetic text is measured by the webview, so layout and drawing agree.
+// Must run before the first render with text, and again when the font family,
+// style or embedding changes (a size change needs nothing: advances scale).
+const refreshFontMetrics = async () => {
+  if (!isTauri()) return 0
+  try {
+    if (document.fonts?.ready) await document.fonts.ready
+  } catch (error) {
+    console.warn('Unable to wait for the fonts:', error)
+  }
+  try {
+    return await installFontMetrics(invoke, fontPreferencesPayload.value)
+  } catch (error) {
+    console.error('Unable to measure fonts, layout uses approximate widths:', error)
+    return 0
+  }
+}
+
 onMounted(async () => {
   window.addEventListener('keydown', handleKeydown)
   setupWindowCloseGuard()
@@ -2624,6 +2646,7 @@ onMounted(async () => {
   applyEditorArrowPolicy()
   loadGlossary()
   loadSignPalette()
+  await refreshFontMetrics()
 
   let openedStartupFile = false
   if (isTauri()) {

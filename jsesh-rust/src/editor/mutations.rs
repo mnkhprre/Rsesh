@@ -17,7 +17,7 @@ use crate::render::insert::{
     enlarged_frame, fit_insertion, FitRequest, HorizontalSide, VerticalSide, ViewOutlineExtractor,
 };
 use crate::render::style::JSeshStyle;
-use crate::render::text::ApproximateTextMeasurer;
+use crate::render::text::InstalledTextMeasurer;
 use crate::render::view::Rect;
 use crate::render::{default_glyph_provider, lay_out_model};
 use crate::shared_vocabulary::{InsertionDirection, WordEnding};
@@ -1128,7 +1128,7 @@ pub fn group_as_insertion_with_glyphs(
     let is_red = slice[0].state().is_red;
 
     let style = JSeshStyle::default();
-    let measurer = ApproximateTextMeasurer;
+    let measurer = InstalledTextMeasurer;
     let first_model = HieroglyphicText {
         top_items: first_items.clone(),
         ..Default::default()
@@ -1650,7 +1650,7 @@ pub fn parse_group_for_visual_editor(
 
     let style = crate::render::style::JSeshStyle::default();
     let gscale = (style.geometry.standard_sign_height / 1000.0).max(1e-6);
-    let measurer = crate::render::text::ApproximateTextMeasurer;
+    let measurer = crate::render::text::InstalledTextMeasurer;
     let laid_out = crate::render::lay_out_model(&text, style, glyphs, &measurer)?;
 
     fn collect_leaf_signs(
