@@ -307,15 +307,6 @@ public class MDCCaret {
 		setMark(new MDCMark(getModel(), p));
 	}
 
-	/*
-	 * (non-Javadoc)
-	 * 
-	 * @see jsesh.model.MDCMarkChangeListener#markChanged(jsesh.model.MDCMark)
-	 *
-	public void markChanged(MDCMark mark) {
-		notifyCaretListeners();
-	}*/
-
 	private void notifyCaretListeners() {
 		for (Iterator<MDCCaretChangeListener> i = listeners.iterator(); i.hasNext();) {
 			MDCCaretChangeListener l = i.next();

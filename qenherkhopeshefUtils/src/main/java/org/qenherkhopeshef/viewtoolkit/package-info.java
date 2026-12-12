@@ -31,7 +31,6 @@
 /// 
 /// | Drawing | Use |
 /// |---|---|
-/// | [org.qenherkhopeshef.viewtoolkit.drawing.PlainDrawing] | quick experiments, very small drawings |
 /// | [org.qenherkhopeshef.viewtoolkit.drawing.GridDrawing] | free placement, spatially indexed (many elements) |
 /// | [org.qenherkhopeshef.viewtoolkit.drawing.diagram.DiagramDrawing] | nodes and connectors which follow them |
 /// | [org.qenherkhopeshef.viewtoolkit.drawing.tabularDrawing.TabularDrawing] | elements in cells, with a very large number of columns |
