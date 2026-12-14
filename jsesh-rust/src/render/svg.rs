@@ -998,11 +998,18 @@ impl<'a> SvgViewDrawer<'a> {
         if let Some(next) = next_sibling {
             if shaded
                 && orientation == TextOrientation::Horizontal
+                && !matches!(next.model, ViewModel::LineBreak(_) | ViewModel::PageBreak(_))
+                && next.model.state().is_shaded
                 && next.position.y < v.position.y + v.height
+                && v.position.y < next.position.y + next.height
             {
                 let outer_width = next.position.x - v.position.x - v.width;
                 if outer_width > 0.0 {
-                    areas.push(Rect::new(v.width, 0.0, outer_width / v.x_scale, v.height));
+                    if parent_direction == Some(TextDirection::RightToLeft) {
+                        areas.push(Rect::new(-outer_width, 0.0, outer_width, v.height));
+                    } else {
+                        areas.push(Rect::new(v.width, 0.0, outer_width, v.height));
+                    }
                 }
             }
         }

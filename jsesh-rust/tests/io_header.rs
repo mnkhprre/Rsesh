@@ -4,7 +4,7 @@ use jsesh_rust::io::{parse_jsesh_header, write_jsesh_header, HEADER_VERSION, JSE
 use jsesh_rust::{parse_mdc, read_gly, write_gly, TopItem};
 
 #[test]
-fn write_jsesh_header_emits_info_first_and_skips_duplicate() {
+fn write_jsesh_header_emits_info_first_and_preserves_version_until_changed() {
     let props = vec![
         (
             "JSesh_page_direction".to_string(),
@@ -13,10 +13,16 @@ fn write_jsesh_header_emits_info_first_and_skips_duplicate() {
         ("JSesh_Info".to_string(), "1.0".to_string()),
     ];
     let header = write_jsesh_header(&props);
-    assert!(header.starts_with(&format!("{JSESH_INFO_PREFIX}Info {HEADER_VERSION} +s\n")));
+    assert!(header.starts_with(&format!("{JSESH_INFO_PREFIX}Info 1.0 +s\n")));
     assert!(header.contains("++JSesh_page_direction LEFTTORIGHT +s\n"));
     // a provided JSesh_Info is not duplicated
     assert_eq!(header.matches("JSesh_Info").count(), 1);
+
+    let default_header = write_jsesh_header(&[(
+        "JSesh_page_direction".to_string(),
+        "LEFTTORIGHT".to_string(),
+    )]);
+    assert!(default_header.starts_with(&format!("{JSESH_INFO_PREFIX}Info {HEADER_VERSION} +s\n")));
 }
 
 #[test]

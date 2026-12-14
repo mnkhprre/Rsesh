@@ -2080,6 +2080,41 @@ impl LineAccumulator {
         }
     }
 
+    fn justify_view_to(
+        &self,
+        subviews: &mut [MDCView],
+        vertical: bool,
+        start: f64,
+        length: f64,
+    ) {
+        let mut minimal_length = 0.0;
+        let mut non_empty: Vec<&[usize]> = Vec::new();
+        for unit in &self.units {
+            let l = unit_length(subviews, unit, vertical);
+            minimal_length += l;
+            if l != 0.0 {
+                non_empty.push(unit);
+            }
+        }
+        if non_empty.is_empty() {
+            return;
+        }
+        let space = length - minimal_length;
+        if space <= 0.0 {
+            return;
+        }
+        if non_empty.len() == 1 || space > 0.5 * minimal_length {
+            self.center_in(subviews, vertical, start, length);
+        } else {
+            let skip = space / (non_empty.len() - 1) as f64;
+            let mut pos = start;
+            for unit in non_empty {
+                move_unit_to(subviews, unit, pos, vertical);
+                pos += unit_length(subviews, unit, vertical) + skip;
+            }
+        }
+    }
+
     fn visible_extent(&self, subviews: &[MDCView], vertical: bool) -> Option<(f64, f64)> {
         let mut current_start = f64::INFINITY;
         let mut current_end = f64::NEG_INFINITY;
@@ -2735,6 +2770,7 @@ struct PlacedLine {
     line: LineAccumulator,
     top: f64,
     height: f64,
+    soft_wrapped: bool,
 }
 
 struct LineLayout<'a> {
@@ -2809,7 +2845,7 @@ impl<'a> LineLayout<'a> {
         self.wrapped_logical_line = true;
         let vertical_skip =
             self.zone.height() + self.zone.min_y() + self.style.geometry.line_skip;
-        self.flush_zone(subviews, true);
+        self.flush_zone(subviews, true, true);
         self.start_next_zone(vertical_skip);
     }
 
@@ -2832,7 +2868,7 @@ impl<'a> LineLayout<'a> {
         }
     }
 
-    fn flush_zone(&mut self, subviews: &mut [MDCView], text_line: bool) {
+    fn flush_zone(&mut self, subviews: &mut [MDCView], text_line: bool, soft_wrapped: bool) {
         let max_cadrat_height = self.style.geometry.max_cadrat_height;
         let top_margin = self.style.geometry.top_margin;
         let paginated = self.style.geometry.page.is_paginated();
@@ -2864,6 +2900,7 @@ impl<'a> LineLayout<'a> {
                 line: finished_zone,
                 top,
                 height: h,
+                soft_wrapped,
             });
         }
     }
@@ -2994,7 +3031,7 @@ impl<'a> LineLayout<'a> {
                     vertical_skip = (vertical_skip * b.spacing as f64) / 100.0;
                 }
                 self.zone.add(&mut v.subviews, idx);
-                self.flush_zone(&mut v.subviews, true);
+                self.flush_zone(&mut v.subviews, true, false);
                 self.end_logical_line(b.alignment);
                 self.previous_alignment = b.alignment;
                 self.wrapped_logical_line = false;
@@ -3007,7 +3044,7 @@ impl<'a> LineLayout<'a> {
                 if g.page.is_paginated() {
                     self.zone.add(&mut v.subviews, idx);
                 }
-                self.flush_zone(&mut v.subviews, true);
+                self.flush_zone(&mut v.subviews, true, false);
                 self.end_logical_line(b.alignment);
                 self.previous_alignment = b.alignment;
                 self.wrapped_logical_line = false;
@@ -3021,7 +3058,7 @@ impl<'a> LineLayout<'a> {
                     v.subviews[idx].width = 32.0;
                     v.subviews[idx].height = g.line_skip;
                     self.zone.add(&mut v.subviews, idx);
-                    self.flush_zone(&mut v.subviews, false);
+                    self.flush_zone(&mut v.subviews, false, false);
                     self.zone = LineAccumulator::new(0.0, g.max_cadrat_height);
                 } else {
                     self.zone = LineAccumulator::new(0.0, g.max_cadrat_height);
@@ -3074,7 +3111,7 @@ impl<'a> LineLayout<'a> {
 
     fn end_layout(&mut self, v: &mut MDCView, layout: &mut Layout<'_>) {
         if !self.zone.is_empty() {
-            self.flush_zone(&mut v.subviews, true);
+            self.flush_zone(&mut v.subviews, true, false);
         }
         self.end_logical_line(self.previous_alignment);
         self.tabbed_lines = vec![false; self.aligned_lines.len()];
@@ -3225,12 +3262,14 @@ impl<'a> LineLayout<'a> {
     }
 
     fn align_lines(&mut self, subviews: &mut [MDCView]) {
-        if !self.alignments.iter().any(|&a| a != LineAlignment::Start) {
+        let auto_justify = self.style.options.justified;
+        if !auto_justify && !self.alignments.iter().any(|&a| a != LineAlignment::Start) {
             return;
         }
         let margin = self.start_margin();
+        let wrapping = self.style.geometry.is_wrapping();
         let mut width = 0.0f64;
-        if self.style.geometry.is_wrapping() {
+        if wrapping {
             width = self.max_line_width();
         } else {
             for l in &self.aligned_lines {
@@ -3239,12 +3278,33 @@ impl<'a> LineLayout<'a> {
                 }
             }
         }
+        let line_count = self.aligned_lines.len();
         for (i, l) in self.aligned_lines.iter().enumerate() {
-            let alignment = self.alignments[i];
-            if alignment == LineAlignment::Start || self.tabbed_lines[i] {
+            if self.tabbed_lines[i] {
                 continue;
             }
-            l.line.align_to(subviews, alignment, margin, width);
+            let alignment = self.alignments[i];
+            if alignment != LineAlignment::Start {
+                l.line.align_to(subviews, alignment, margin, width);
+            } else if auto_justify {
+                let line_width = l
+                    .line
+                    .visible_bounds(subviews, 0.0, 0.0)
+                    .map(|b| b.max_x() - margin)
+                    .unwrap_or(0.0);
+                let should_justify = if wrapping {
+                    l.soft_wrapped
+                } else {
+                    i + 1 < line_count || line_width >= 0.75 * width
+                };
+                if should_justify {
+                    l.line.justify_view_to(subviews, false, margin, width);
+                } else {
+                    continue;
+                }
+            } else {
+                continue;
+            }
             if let Some(bounds) = l.line.visible_bounds(subviews, l.top, l.height) {
                 self.document_area.add(bounds);
             }
@@ -3502,7 +3562,9 @@ impl<'a> ColumnLayout<'a> {
     }
 
     fn align_columns(&mut self, subviews: &mut [MDCView]) {
-        if self.alignments.iter().all(|&a| a == LineAlignment::Start) {
+        let auto_justify =
+            self.style.options.justified && !self.style.options.ignore_line_alignment;
+        if !auto_justify && self.alignments.iter().all(|&a| a == LineAlignment::Start) {
             return;
         }
         let mut height = self.style.geometry.max_column_height();
@@ -3513,13 +3575,29 @@ impl<'a> ColumnLayout<'a> {
                 }
             }
         }
+        let col_count = self.placed_columns.len();
         for (i, c) in self.placed_columns.iter().enumerate() {
-            let alignment = self.alignments[i];
-            if alignment == LineAlignment::Start || self.tabbed_columns[i] {
+            if self.tabbed_columns[i] {
                 continue;
             }
-            c.column
-                .align_vertically_to(subviews, alignment, c.top, height);
+            let alignment = self.alignments[i];
+            if alignment != LineAlignment::Start {
+                c.column
+                    .align_vertically_to(subviews, alignment, c.top, height);
+            } else if auto_justify {
+                let col_height = c
+                    .column
+                    .visible_vertical_bounds(subviews, 0.0, 0.0)
+                    .map(|b| b.max_y() - c.top)
+                    .unwrap_or(0.0);
+                if i + 1 < col_count || col_height >= 0.75 * height {
+                    c.column.justify_view_to(subviews, true, c.top, height);
+                } else {
+                    continue;
+                }
+            } else {
+                continue;
+            }
             if let Some(bounds) = c.column.visible_vertical_bounds(subviews, c.left, c.width) {
                 self.document_area.add(bounds);
             }

@@ -52,6 +52,7 @@ pub struct RenderOptions<'a> {
     pub sign_annotations: Option<SignAnnotations<'a>>,
     pub mdc_metadata: Option<String>,
     pub font_preferences: Option<FontPreferences>,
+    pub justified: Option<bool>,
 }
 
 impl<'a> Default for RenderOptions<'a> {
@@ -74,6 +75,7 @@ impl<'a> Default for RenderOptions<'a> {
             sign_annotations: None,
             mdc_metadata: None,
             font_preferences: None,
+            justified: None,
         }
     }
 }
@@ -244,6 +246,9 @@ pub fn render_hieroglyphic_text_to_svg(
     if let Some(fp) = &options.font_preferences {
         apply_font_preferences(fp, &mut style);
     }
+    if let Some(justified) = options.justified {
+        style.options.justified = justified;
+    }
     let default_measurer = InstalledTextMeasurer;
     let measurer = options.measurer.unwrap_or(&default_measurer);
     let laid_out = lay_out_model(text, style, &overlay, measurer)?;
@@ -276,6 +281,7 @@ pub fn render_mdc_to_svg(source: &str, options: &RenderOptions<'_>) -> Result<St
         }),
         mdc_metadata: options.mdc_metadata.clone(),
         font_preferences: options.font_preferences.clone(),
+        justified: options.justified,
     };
     let base_glyphs: &dyn GlyphProvider = match options.glyphs {
         Some(g) => g,
@@ -294,6 +300,9 @@ pub fn render_mdc_to_svg(source: &str, options: &RenderOptions<'_>) -> Result<St
     }
     if let Some(fp) = &opts_with_defaults.font_preferences {
         apply_font_preferences(fp, &mut style);
+    }
+    if let Some(justified) = opts_with_defaults.justified {
+        style.options.justified = justified;
     }
     let default_measurer = InstalledTextMeasurer;
     let measurer = opts_with_defaults.measurer.unwrap_or(&default_measurer);

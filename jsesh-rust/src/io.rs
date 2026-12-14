@@ -65,7 +65,12 @@ pub fn parse_jsesh_header(source: &str) -> (Vec<(String, String)>, &str) {
 /// Write a JSesh header for `properties` (the `JSesh_Info` line first).
 /// Mirrors `writeJSeshHeader`.
 pub fn write_jsesh_header(properties: &[(String, String)]) -> String {
-    let mut result = format!("++JSesh_Info {HEADER_VERSION} +s\n");
+    let version = properties
+        .iter()
+        .find(|(k, v)| k == "JSesh_Info" && !v.trim().is_empty())
+        .map(|(_, v)| v.trim())
+        .unwrap_or(HEADER_VERSION);
+    let mut result = format!("++JSesh_Info {version} +s\n");
     for (key, value) in properties {
         if key != "JSesh_Info" {
             result.push_str(&format!("++{key} {value} +s\n"));

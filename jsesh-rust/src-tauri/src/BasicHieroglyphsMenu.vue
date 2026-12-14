@@ -33,8 +33,8 @@
             :class="{ active: activeGroupId === group.id }"
             role="menuitem"
             aria-haspopup="menu"
-            @mouseenter="openSubmenu(group, $event)"
-            @click="openSubmenu(group, $event)"
+            @mouseenter="handleGroupMouseEnter(group, $event)"
+            @click="openSubmenuImmediate(group, $event)"
           >
             <span class="basic-hiero-family-label">{{ group.label }}</span>
             <span class="basic-hiero-arrow" aria-hidden="true">▸</span>
@@ -50,6 +50,7 @@
         :style="submenuStyle"
         role="menu"
         :aria-label="activeGroup.label"
+        @mouseenter="cancelPendingSwitch"
         @click.stop
         @mousedown.prevent
       >
@@ -104,6 +105,94 @@ const popupStyle = ref({})
 const submenuStyle = ref({})
 const glyphSvgs = ref({})
 const renderedGroups = new Set()
+
+const POINTER_HISTORY_MS = 140
+const HOVER_INTENT_DELAY_MS = 260
+const pointerHistory = []
+let pendingSwitchTimer = null
+
+const cancelPendingSwitch = () => {
+  if (pendingSwitchTimer !== null) {
+    clearTimeout(pendingSwitchTimer)
+    pendingSwitchTimer = null
+  }
+}
+
+const recordPointer = (x, y) => {
+  const now = performance.now()
+  pointerHistory.push({ x, y, t: now })
+  while (pointerHistory.length > 1 && now - pointerHistory[0].t > POINTER_HISTORY_MS) {
+    pointerHistory.shift()
+  }
+  if (pointerHistory.length > 8) {
+    pointerHistory.shift()
+  }
+}
+
+const onWindowMouseMove = (event) => {
+  if (!menuOpen.value) return
+  recordPointer(event.clientX, event.clientY)
+}
+
+const sign = (p1, p2, p3) =>
+  (p1.x - p3.x) * (p2.y - p3.y) - (p2.x - p3.x) * (p1.y - p3.y)
+
+const pointInTriangle = (pt, a, b, c) => {
+  const d1 = sign(pt, a, b)
+  const d2 = sign(pt, b, c)
+  const d3 = sign(pt, c, a)
+  const hasNeg = d1 < 0 || d2 < 0 || d3 < 0
+  const hasPos = d1 > 0 || d2 > 0 || d3 > 0
+  return !(hasNeg && hasPos)
+}
+
+const isMovingTowardSubmenu = (event) => {
+  const subEl = submenuRef.value
+  const popEl = popupRef.value
+  if (!subEl || !popEl || !activeGroupId.value) return false
+
+  const curr = { x: event.clientX, y: event.clientY }
+  const now = performance.now()
+  let origin = null
+  for (let i = pointerHistory.length - 1; i >= 0; i--) {
+    const p = pointerHistory[i]
+    if (now - p.t > 220) break
+    if (Math.hypot(curr.x - p.x, curr.y - p.y) >= 6) {
+      origin = p
+      break
+    }
+  }
+  if (!origin) {
+    origin = pointerHistory[pointerHistory.length - 1]
+  }
+  if (!origin || now - origin.t > 220) return false
+  if (curr.x === origin.x && curr.y === origin.y) return false
+
+  const subRect = subEl.getBoundingClientRect()
+  const popRect = popEl.getBoundingClientRect()
+  const pad = 14
+
+  let cornerA
+  let cornerB
+  if (subRect.bottom <= popRect.top + 4) {
+    // Submenu opened above the category grid: protect upward travel into the submenu.
+    if (curr.y >= origin.y) return false
+    cornerA = { x: subRect.left - pad, y: subRect.bottom }
+    cornerB = { x: subRect.right + pad, y: subRect.bottom }
+  } else if (subRect.right <= popRect.left + 4) {
+    if (curr.x >= origin.x) return false
+    cornerA = { x: subRect.right, y: subRect.top - pad }
+    cornerB = { x: subRect.right, y: subRect.bottom + pad }
+  } else if (subRect.left >= popRect.right - 4) {
+    if (curr.x <= origin.x) return false
+    cornerA = { x: subRect.left, y: subRect.top - pad }
+    cornerB = { x: subRect.left, y: subRect.bottom + pad }
+  } else {
+    return false
+  }
+
+  return pointInTriangle(curr, origin, cornerA, cornerB)
+}
 
 const signLookup = computed(() => {
   const map = new Map()
@@ -240,7 +329,8 @@ const positionSubmenu = async (anchorEl) => {
   }
 }
 
-const openSubmenu = async (group, event) => {
+const openSubmenuImmediate = async (group, event) => {
+  cancelPendingSwitch()
   if (!group) return
   const anchor = event?.currentTarget
   const changed = activeGroupId.value !== group.id
@@ -250,6 +340,24 @@ const openSubmenu = async (group, event) => {
   }
   ensureGroupGlyphs(group)
   await positionSubmenu(anchor)
+}
+
+const handleGroupMouseEnter = (group, event) => {
+  if (!group) return
+  if (activeGroupId.value === group.id) {
+    cancelPendingSwitch()
+    return
+  }
+  const anchor = event?.currentTarget
+  if (!activeGroupId.value || !submenuRef.value || !isMovingTowardSubmenu(event)) {
+    openSubmenuImmediate(group, event)
+    return
+  }
+  cancelPendingSwitch()
+  pendingSwitchTimer = setTimeout(() => {
+    pendingSwitchTimer = null
+    openSubmenuImmediate(group, { currentTarget: anchor })
+  }, HOVER_INTENT_DELAY_MS)
 }
 
 const selectSign = (code) => {
@@ -280,20 +388,26 @@ const onWindowResize = () => {
 
 const open = async () => {
   await loadGroups()
+  cancelPendingSwitch()
+  pointerHistory.length = 0
   menuOpen.value = true
   activeGroupId.value = ''
   window.addEventListener('keydown', onWindowKeydown, true)
   window.addEventListener('resize', onWindowResize)
+  window.addEventListener('mousemove', onWindowMouseMove, true)
   await positionPopup()
 }
 
 const close = () => {
+  cancelPendingSwitch()
+  pointerHistory.length = 0
   if (!menuOpen.value) return
   menuOpen.value = false
   activeGroupId.value = ''
   emit('hover-sign', '')
   window.removeEventListener('keydown', onWindowKeydown, true)
   window.removeEventListener('resize', onWindowResize)
+  window.removeEventListener('mousemove', onWindowMouseMove, true)
 }
 
 const toggle = () => {
@@ -310,8 +424,10 @@ watch(
 )
 
 onUnmounted(() => {
+  cancelPendingSwitch()
   window.removeEventListener('keydown', onWindowKeydown, true)
   window.removeEventListener('resize', onWindowResize)
+  window.removeEventListener('mousemove', onWindowMouseMove, true)
 })
 
 defineExpose({ open, close, toggle })

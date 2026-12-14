@@ -115,6 +115,7 @@ pub struct SvgExportOptions {
     pub annotate_signs: bool,
     pub style: Option<JSeshStyle>,
     pub font_preferences: Option<FontPreferences>,
+    pub justified: Option<bool>,
 }
 
 impl Default for SvgExportOptions {
@@ -134,6 +135,7 @@ impl Default for SvgExportOptions {
             annotate_signs: false,
             style: None,
             font_preferences: None,
+            justified: None,
         }
     }
 }
@@ -146,6 +148,7 @@ pub struct PngExportOptions {
     pub padding: f64,
     pub style: Option<JSeshStyle>,
     pub font_preferences: Option<FontPreferences>,
+    pub justified: Option<bool>,
     /// Safety cap on the image width in pixels, as
     /// `jsesh.render.draw.MDCDrawingFacade.setMaxSize`. The picture is cropped
     /// when it is wider.
@@ -163,6 +166,7 @@ impl Default for PngExportOptions {
             padding: 2.0,
             style: None,
             font_preferences: None,
+            justified: None,
             max_width: None,
             max_height: None,
         }
@@ -224,6 +228,7 @@ pub struct PdfExportOptions {
     pub padding: f64,
     pub style: Option<JSeshStyle>,
     pub font_preferences: Option<FontPreferences>,
+    pub justified: Option<bool>,
     /// Embed original MdC source in the PDF `/Subject` metadata (`Content-type: application/jsesh2007\n\n...`).
     pub embed_mdc: bool,
     /// Optional explicit MdC override for `/Subject` metadata (falls back to input MdC when `None`).
@@ -246,6 +251,7 @@ impl Default for PdfExportOptions {
             padding: 2.0,
             style: None,
             font_preferences: None,
+            justified: None,
             embed_mdc: true,
             mdc_source: None,
         }
@@ -261,6 +267,7 @@ pub struct EpsExportOptions {
     pub padding: f64,
     pub style: Option<JSeshStyle>,
     pub font_preferences: Option<FontPreferences>,
+    pub justified: Option<bool>,
 }
 
 impl Default for EpsExportOptions {
@@ -273,6 +280,7 @@ impl Default for EpsExportOptions {
             padding: 2.0,
             style: None,
             font_preferences: None,
+            justified: None,
         }
     }
 }
@@ -291,6 +299,7 @@ pub struct RtfExportOptions {
     pub png_scale: f64,
     pub style: Option<JSeshStyle>,
     pub font_preferences: Option<FontPreferences>,
+    pub justified: Option<bool>,
 }
 
 impl Default for RtfExportOptions {
@@ -301,6 +310,7 @@ impl Default for RtfExportOptions {
             png_scale: 2.0,
             style: None,
             font_preferences: None,
+            justified: None,
         }
     }
 }
@@ -332,6 +342,7 @@ pub fn export_to_svg_with_glyphs(
         glyphs,
         style: options.style.clone(),
         font_preferences: options.font_preferences.clone(),
+        justified: options.justified,
         scale: options.scale,
         cadrat_height: options.cadrat_height,
         title: options.title.clone(),
@@ -370,6 +381,7 @@ pub fn export_model_to_svg_with_glyphs(
         glyphs,
         style: options.style.clone(),
         font_preferences: options.font_preferences.clone(),
+        justified: options.justified,
         scale: options.scale,
         cadrat_height: options.cadrat_height,
         title: options.title.clone(),
@@ -400,12 +412,17 @@ pub fn export_to_png_with_glyphs(
 ) -> Result<Vec<u8>, String> {
     let (properties, _) = parse_jsesh_header(mdc);
     let text = parse_mdc_structural(mdc).map_err(|e| format!("{e:?}"))?;
-    with_laid_out_text_with_glyphs(
+    with_laid_out_text_with_glyphs_and_style(
         &text,
         &properties,
         options.style.as_ref(),
         options.font_preferences.as_ref(),
         glyphs,
+        |style| {
+            if let Some(j) = options.justified {
+                style.options.justified = j;
+            }
+        },
         |laid_out| render_laid_out_to_png(laid_out, options),
     )
 }
@@ -422,12 +439,17 @@ pub fn export_model_to_png_with_glyphs(
     options: &PngExportOptions,
     glyphs: Option<&dyn GlyphProvider>,
 ) -> Result<Vec<u8>, String> {
-    with_laid_out_text_with_glyphs(
+    with_laid_out_text_with_glyphs_and_style(
         text,
         &text.metadata.header_properties,
         options.style.as_ref(),
         options.font_preferences.as_ref(),
         glyphs,
+        |style| {
+            if let Some(j) = options.justified {
+                style.options.justified = j;
+            }
+        },
         |laid_out| render_laid_out_to_png(laid_out, options),
     )
 }
@@ -463,6 +485,9 @@ pub fn export_to_pdf_with_glyphs(
         options.font_preferences.as_ref(),
         glyphs,
         |style| {
+            if let Some(j) = options.justified {
+                style.options.justified = j;
+            }
             if options.encapsulated {
                 style.geometry.page = NO_PAGE;
                 style.options.paged = false;
@@ -505,6 +530,9 @@ pub fn export_model_to_pdf_with_glyphs(
         options.font_preferences.as_ref(),
         glyphs,
         |style| {
+            if let Some(j) = options.justified {
+                style.options.justified = j;
+            }
             if options.encapsulated {
                 style.geometry.page = NO_PAGE;
                 style.options.paged = false;
@@ -525,12 +553,17 @@ pub fn export_to_eps_with_glyphs(
 ) -> Result<String, String> {
     let (properties, _) = parse_jsesh_header(mdc);
     let text = parse_mdc_structural(mdc).map_err(|e| format!("{e:?}"))?;
-    with_laid_out_text_with_glyphs(
+    with_laid_out_text_with_glyphs_and_style(
         &text,
         &properties,
         options.style.as_ref(),
         options.font_preferences.as_ref(),
         glyphs,
+        |style| {
+            if let Some(j) = options.justified {
+                style.options.justified = j;
+            }
+        },
         |laid_out| Ok(render_laid_out_to_eps(laid_out, options)),
     )
 }
@@ -547,12 +580,17 @@ pub fn export_model_to_eps_with_glyphs(
     options: &EpsExportOptions,
     glyphs: Option<&dyn GlyphProvider>,
 ) -> Result<String, String> {
-    with_laid_out_text_with_glyphs(
+    with_laid_out_text_with_glyphs_and_style(
         text,
         &text.metadata.header_properties,
         options.style.as_ref(),
         options.font_preferences.as_ref(),
         glyphs,
+        |style| {
+            if let Some(j) = options.justified {
+                style.options.justified = j;
+            }
+        },
         |laid_out| Ok(render_laid_out_to_eps(laid_out, options)),
     )
 }
@@ -1656,10 +1694,19 @@ impl<'a> SceneCollector<'a> {
         if let Some(next) = next_sibling {
             if shaded
                 && orientation == TextOrientation::Horizontal
+                && !matches!(next.model, ViewModel::LineBreak(_) | ViewModel::PageBreak(_))
+                && next.model.state().is_shaded
                 && next.position.y < v.position.y + v.height
+                && v.position.y < next.position.y + next.height
             {
                 let outer_width = next.position.x - v.position.x - v.width;
-                areas.push(Rect::new(v.width, 0.0, outer_width / v.x_scale, v.height));
+                if outer_width > 0.0 {
+                    if parent_direction == Some(TextDirection::RightToLeft) {
+                        areas.push(Rect::new(-outer_width, 0.0, outer_width, v.height));
+                    } else {
+                        areas.push(Rect::new(v.width, 0.0, outer_width, v.height));
+                    }
+                }
             }
         }
         self.shade_area(&areas, ctm);
@@ -3440,6 +3487,7 @@ fn render_model_to_rtf(
                 padding: 2.0,
                 style: options.style.clone(),
                 font_preferences: options.font_preferences.clone(),
+                justified: options.justified,
                 max_width: None,
                 max_height: None,
             };
@@ -3552,6 +3600,7 @@ fn flush_rtf_items(
         padding: 2.0,
         style: options.style.clone(),
         font_preferences: options.font_preferences.clone(),
+        justified: options.justified,
         max_width: None,
         max_height: None,
     };

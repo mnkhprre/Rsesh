@@ -109,6 +109,67 @@ pub(crate) fn parse_document_settings_helper(
     jsesh_rust::document_preferences::document_preferences_from_map(&properties)
 }
 
+fn is_managed_header_key(key: &str) -> bool {
+    if key == "JSesh_Info"
+        || key == "JSesh_max_embedded_sign_id"
+        || key.starts_with("JSesh_embedded_sign_")
+    {
+        return true;
+    }
+    if matches!(
+        key,
+        "JSesh_unit"
+            | "JSesh_smallbodylimit"
+            | "JSesh_small_body_scale_limit"
+            | "JSesh_shading"
+            | "JSesh_use_lines_for_shading"
+            | "JSesh_redsigns"
+            | "JSesh_page_width"
+            | "JSesh_page_height"
+            | "JSesh_page_margin_left"
+            | "JSesh_page_margin_right"
+            | "JSesh_page_margin_top"
+            | "JSesh_page_margin_bottom"
+            | "JSesh_margin_left"
+            | "JSesh_margin_right"
+            | "JSesh_margin_top"
+            | "JSesh_margin_bottom"
+            | "JSesh_page_number_position"
+            | "JSesh_page_title_position"
+            | "JSesh_page_texts_alternate"
+            | "JSesh_page_title"
+            | "JSesh_page_orientation"
+            | "JSesh_page_direction"
+            | "JSesh_max_quadrantHeight"
+            | "JSesh_max_quadrant_width"
+            | "JSesh_standard_sign_height"
+            | "JSesh_line_skip"
+            | "JSesh_column_skip"
+            | "JSesh_small_skip"
+            | "JSesh_cartouche_line_width"
+            | "JSesh_alphabetic_text_baseline"
+            | "JSesh_fit_lone_signs"
+            | "JSesh_limit_quadrat_width_in_lines"
+            | "JSesh_small_sign_centered"
+    ) {
+        return true;
+    }
+    key.strip_prefix("JSesh_")
+        .and_then(jsesh_rust::layout_settings::layout_setting)
+        .is_some()
+}
+
+fn append_unmanaged_header_properties(
+    merged: &mut Vec<(String, String)>,
+    existing: &[(String, String)],
+) {
+    for (key, value) in existing {
+        if !is_managed_header_key(key) && !merged.iter().any(|(k, _)| k == key) {
+            merged.push((key.clone(), value.clone()));
+        }
+    }
+}
+
 pub(crate) fn apply_document_settings_helper(
     mdc: &str,
     prefs: &jsesh_rust::document_preferences::DocumentPreferences,
@@ -117,6 +178,7 @@ pub(crate) fn apply_document_settings_helper(
     let embedded = jsesh_rust::embedded_signs::embedded_signs_from_map(&existing);
     let mut merged = jsesh_rust::embedded_signs::embedded_signs_to_map(&embedded);
     merged.extend(jsesh_rust::document_preferences::document_preferences_to_map(prefs));
+    append_unmanaged_header_properties(&mut merged, &existing);
     let header = jsesh_rust::write_jsesh_header(&merged);
     format!("{header}{body}")
 }
@@ -155,6 +217,7 @@ pub(crate) fn rewrite_document_embedded_signs(
     let prefs = jsesh_rust::document_preferences::document_preferences_from_map(&existing);
     let mut merged = jsesh_rust::embedded_signs::embedded_signs_to_map(embedded);
     merged.extend(jsesh_rust::document_preferences::document_preferences_to_map(&prefs));
+    append_unmanaged_header_properties(&mut merged, &existing);
     let header = jsesh_rust::write_jsesh_header(&merged);
     format!("{header}{body}")
 }
