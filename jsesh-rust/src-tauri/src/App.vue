@@ -451,29 +451,39 @@ const loadExportPreferences = (appPrefs) => {
 
 const builtinDefaultDocumentSettings = () => ({
   unit: 18,
+  small_body_scale_limit: 12,
   use_lines_for_shading: false,
   use_underline_for_red: false,
   page_width: 0,
   page_height: 0,
-  margin_left: 10,
-  margin_right: 10,
-  margin_top: 10,
-  margin_bottom: 10,
+  margin_left: 0,
+  margin_right: 0,
+  margin_top: 0,
+  margin_bottom: 0,
   page_number_position: 'NONE',
   page_title_position: 'NONE',
-  page_title: '',
   page_texts_alternate: false,
+  page_title: '',
   settings: {
     layout: 'Horizontal',
     dir: 'LeftToRight',
+    quadratheight: 100,
+    quadratwidth: +((22 / 18) * 100).toFixed(6),
     signheight: 100,
-    linegap: 40,
-    columngap: 40,
-    quadratgap: 15,
-    innerquadratgap: 8,
-    centresmallsigns: true,
-    fitsigns: false,
+    linegap: +((6 / 18) * 100).toFixed(6),
+    columngap: +((8 / 18) * 100).toFixed(6),
+    quadratgap: +((2 / 18) * 100).toFixed(6),
+    innerquadratgap: +((2 / 18) * 100).toFixed(6),
+    columnquadratgap: +((2 / 18) * 100).toFixed(6),
+    cartouchelinewidth: +((1 / 18) * 100).toFixed(6),
+    textbaseline: +((4 / 18) * 100).toFixed(6),
+    underlinegap: +((2 / 18) * 100).toFixed(6),
+    smalltextsize: +((7.2 / 18) * 100).toFixed(6),
+    fitsigns: true,
     honourmaxquadratwidth: true,
+    uniformquadratscaling: false,
+    centresmallsigns: false,
+    retrograde: false,
   },
 })
 
@@ -637,6 +647,9 @@ const wysiwygState = ref({
   lineAlignment: 'START',
   caretRightToLeft: false,
   caretVertical: false,
+  signIdsNumbered: false,
+  maxSignId: 0,
+  philologyIsSign: true,
 })
 const selectedItemCount = ref(0)
 const editorArrowDirection = ref('LEFT_TO_RIGHT')
@@ -766,14 +779,41 @@ const onWysiwygChange = (event) => {
   }
 }
 
-const setEditorBodyMdc = async (body, { undoable = false, dirty = false, header = null, clearHeader = false } = {}) => {
+const setEditorBodyMdc = async (
+  body,
+  {
+    undoable = false,
+    dirty = false,
+    header = null,
+    clearHeader = false,
+    dialect = null,
+    philologyIsSign = null,
+    recoverOnError = null,
+  } = {},
+) => {
   const editor = wysiwygEditor.value
   suppressNextDirty = true
   try {
+    let res = null
     if (editor) {
-      const res = await editor.setMdc(body, { undoable, header, clearHeader })
-      if (res && !res.parsedOk) {
-        parseResult.value = 'Warning: some MdC constructs could not be opened in WYSIWYG mode'
+      res = await editor.setMdc(body, {
+        undoable,
+        header,
+        clearHeader,
+        dialect,
+        philologyIsSign,
+        recoverOnError,
+      })
+      if (res && !res.parsedOk && !recoverOnError) {
+        parseResult.value = res.parseErrors?.[0] || 'Invalid MdC syntax'
+        return res
+      }
+      if (typeof res?.header === 'string') {
+        documentHeader.value = res.header
+      }
+      if (res?.hadParseErrors) {
+        const msg = res.parseErrors?.[0] || 'Syntax error(s) recovered'
+        parseResult.value = `Warning: recovered from syntax error(s): ${msg}`
       }
       wysiwygState.value = { ...editor.state }
       isJustified.value = !!editor.isJustified
@@ -784,6 +824,7 @@ const setEditorBodyMdc = async (body, { undoable = false, dirty = false, header 
     }
     mdcInput.value = documentHeader.value + (editor?.state?.mdc ?? body)
     isDirty.value = dirty
+    return res
   } finally {
     suppressNextDirty = false
   }
@@ -988,6 +1029,10 @@ const runEditorMutation = async (action, arg = null) => {
   const editor = wysiwygEditor.value
   if (!editor) return false
   const res = await editor.mutate(action, arg)
+  if (typeof res?.header === 'string') {
+    documentHeader.value = res.header
+    mdcInput.value = documentHeader.value + (wysiwygState.value.mdc || '')
+  }
   editor.focus()
   if (res?.message) parseResult.value = res.message
   return !!res?.applied
@@ -1511,6 +1556,39 @@ const clearRecentFiles = () => {
   parseResult.value = 'Recent files cleared'
 }
 
+const openGlyPayload = async (payload, name, path = '') => {
+  if (!payload || typeof payload !== 'object') return false
+  if (!(await confirmDiscardChanges())) return false
+  const header = payload.header || ''
+  const body = payload.body ?? ''
+  documentHeader.value = header
+  docName.value = (name || 'document').replace(/\.[^.]+$/, '')
+  currentFilePath.value = path
+  lastFoundIndex.value = -1
+
+  const res = await setEditorBodyMdc(body, {
+    undoable: false,
+    dirty: false,
+    header,
+    clearHeader: !header.trim(),
+    dialect: payload.dialect ?? null,
+    philologyIsSign: typeof payload.philology_is_sign === 'boolean' ? payload.philology_is_sign : null,
+    recoverOnError: true,
+  })
+
+  if (path) {
+    recordRecentFile(path)
+    if (isTauri()) await rememberWorkingDirectory(path)
+  }
+  const errors = payload.parse_errors?.length ? payload.parse_errors : (res?.parseErrors || [])
+  if (payload.had_parse_errors || res?.hadParseErrors) {
+    parseResult.value = `Opened with syntax error recovery (${errors.length}): ${errors[0] || 'Check document'}`
+  } else {
+    parseResult.value = `Opened: ${name || 'document'} (${body.length} chars)`
+  }
+  return true
+}
+
 const openMdcText = async (rawText, name, path = '') => {
   if (!(await confirmDiscardChanges())) return false
   const { header, body } = await splitJSeshHeader(rawText || '')
@@ -1519,11 +1597,15 @@ const openMdcText = async (rawText, name, path = '') => {
   currentFilePath.value = path
   lastFoundIndex.value = -1
 
+  const isHie = typeof name === 'string' && name.toLowerCase().endsWith('.hie')
   await setEditorBodyMdc(body, {
     undoable: false,
     dirty: false,
     header: documentHeader.value,
     clearHeader: !documentHeader.value.trim(),
+    dialect: isHie ? 'TKSESH' : null,
+    philologyIsSign: isHie ? false : null,
+    recoverOnError: true,
   })
 
   if (path) {
@@ -1541,7 +1623,7 @@ const openRecentFile = async (path) => {
   }
   try {
     const payload = await invoke('read_gly_file_content', { path })
-    await openMdcText(payload.raw_text, recentFileLabel(path), path)
+    await openGlyPayload(payload, recentFileLabel(path), path)
   } catch (error) {
     console.error('Unable to open recent file:', error)
     parseResult.value = 'Unable to open recent file: ' + (error.message || error)
@@ -1560,7 +1642,7 @@ const openGlyFile = async () => {
       if (!selected) return
       const path = typeof selected === 'string' ? selected : selected.path
       const payload = await invoke('read_gly_file_content', { path })
-      await openMdcText(payload.raw_text, recentFileLabel(path), path)
+      await openGlyPayload(payload, recentFileLabel(path), path)
       return
     } catch (e) {
       console.error('Tauri open failed:', e)
@@ -1622,9 +1704,16 @@ const onDrop = async (event) => {
   try {
     if (/\.(pdf|rtf)$/i.test(file.name || '')) {
       await importBrowserFile(file)
+    } else if (isTauri()) {
+      const bytes = Array.from(new Uint8Array(await file.arrayBuffer()))
+      const payload = await invoke('open_gly_bytes_command', {
+        bytes,
+        fileName: file.name || null,
+      })
+      await openGlyPayload(payload, file.name, '')
     } else {
       const buffer = await file.arrayBuffer()
-      await openMdcText(decodeTextFile(buffer), file.name)
+      await openMdcText(decodeTextFile(buffer, file.name), file.name)
     }
   } catch (e) {
     parseResult.value = 'Error opening dropped file: ' + (e.message || e)
@@ -1636,7 +1725,16 @@ const onGlyFileSelected = async (event) => {
   if (!file) return
   try {
     const buffer = await file.arrayBuffer()
-    await openMdcText(decodeTextFile(buffer), file.name)
+    if (isTauri()) {
+      const bytes = Array.from(new Uint8Array(buffer))
+      const payload = await invoke('open_gly_bytes_command', {
+        bytes,
+        fileName: file.name || null,
+      })
+      await openGlyPayload(payload, file.name, '')
+    } else {
+      await openMdcText(decodeTextFile(buffer, file.name), file.name)
+    }
   } catch (e) {
     parseResult.value = 'Error opening file: ' + (e.message || e)
   } finally {
@@ -1683,33 +1781,51 @@ const newDocument = async () => {
   parseResult.value = 'New document'
 }
 
+const applySavedGlyResult = async (saved, { updateWorkingDir = false } = {}) => {
+  currentFilePath.value = saved.path
+  if (updateWorkingDir) {
+    await rememberWorkingDirectory(saved.path)
+  }
+  docName.value = saved.file_name.replace(/\.[^.]+$/, '') || docName.value
+  documentHeader.value = saved.header
+  mdcInput.value = saved.raw_text
+  isDirty.value = false
+  recordRecentFile(saved.path)
+  await wysiwygEditor.value?.render()
+  parseResult.value = 'Saved: ' + saved.path
+}
+
 const saveGlyFile = async () => {
-  const text = fullDocumentMdc()
   if (isTauri()) {
     try {
       const { save } = await import('@tauri-apps/plugin-dialog')
-      const { writeTextFile } = await import('@tauri-apps/plugin-fs')
       const { join } = await import('@tauri-apps/api/path')
+      const preview = await invoke('prepare_gly_save_command', {
+        headerOverride: documentHeader.value,
+      })
+      const targetExt = preview.extension || 'gly'
       const directory = await getWorkingDirectoryForDialog()
-      const defaultPath = currentFilePath.value || await join(directory, (docName.value || 'document') + '.gly')
+      const basePath = currentFilePath.value
+        ? currentFilePath.value.replace(/\.[^./\\]+$/, '') + '.' + targetExt
+        : await join(directory, (docName.value || 'document') + '.' + targetExt)
+      const extensions = targetExt === 'hie' ? ['hie', 'gly', 'txt', 'mdc'] : ['gly', 'hie', 'txt', 'mdc']
       const path = await save({
-        defaultPath,
-        filters: [{ name: 'JSesh / MDC', extensions: ['gly', 'hie', 'txt', 'mdc'] }],
+        defaultPath: basePath,
+        filters: [{ name: 'JSesh / MDC', extensions }],
       })
       if (!path) return
-      await writeTextFile(path, text)
-      currentFilePath.value = path
-      await rememberWorkingDirectory(path)
-      docName.value = recentFileLabel(path).replace(/\.[^.]+$/, '') || docName.value
-      isDirty.value = false
-      recordRecentFile(path)
-      parseResult.value = 'Saved: ' + path
+      const saved = await invoke('save_gly_file_command', {
+        path,
+        headerOverride: documentHeader.value,
+      })
+      await applySavedGlyResult(saved, { updateWorkingDir: true })
       return
     } catch (e) {
       parseResult.value = 'Unable to save file: ' + (e.message || e)
       return
     }
   }
+  const text = fullDocumentMdc()
   const blob = new Blob([text], { type: 'text/plain;charset=utf-8' })
   const a = document.createElement('a')
   a.href = URL.createObjectURL(blob)
@@ -1726,11 +1842,11 @@ const saveCurrentFile = async () => {
     return
   }
   try {
-    const { writeTextFile } = await import('@tauri-apps/plugin-fs')
-    await writeTextFile(currentFilePath.value, fullDocumentMdc())
-    isDirty.value = false
-    recordRecentFile(currentFilePath.value)
-    parseResult.value = 'Saved: ' + currentFilePath.value
+    const saved = await invoke('save_gly_file_command', {
+      path: currentFilePath.value,
+      headerOverride: documentHeader.value,
+    })
+    await applySavedGlyResult(saved)
   } catch (error) {
     parseResult.value = 'Unable to save file: ' + (error.message || error)
   }
@@ -2181,7 +2297,7 @@ const openPathFromLibrary = async (path, name) => {
   if (!isTauri()) return
   try {
     const payload = await invoke('read_gly_file_content', { path })
-    const opened = await openMdcText(payload.raw_text, name || recentFileLabel(path), path)
+    const opened = await openGlyPayload(payload, name || recentFileLabel(path), path)
     if (opened) libraryDialogMode.value = ''
   } catch (error) {
     parseResult.value = 'Unable to open file: ' + (error.message || error)
@@ -2225,13 +2341,16 @@ const searchMdcInFolder = async ({ folder, query, mode }) => {
 const applyMdcInputToEditor = async () => {
   const raw = mdcInput.value || ''
   const { header, body } = await splitJSeshHeader(raw)
-  documentHeader.value = header
-  await setEditorBodyMdc(body, {
+  const res = await setEditorBodyMdc(body, {
     undoable: true,
     dirty: true,
     header,
     clearHeader: !header.trim(),
+    recoverOnError: false,
   })
+  if (res && !res.parsedOk) {
+    return
+  }
   parseResult.value = 'Applied MdC to editor'
 }
 
@@ -2710,10 +2829,18 @@ onMounted(async () => {
   let openedStartupFile = false
   if (isTauri()) {
     try {
+      if (!localStorage.getItem(defaultDocSettingsStorageKey)) {
+        const rustDefaults = await invoke('default_document_settings_command')
+        if (rustDefaults && typeof rustDefaults === 'object') {
+          defaultDocumentSettings.value = rustDefaults
+        }
+      }
+    } catch {}
+    try {
       const startupPath = await invoke('get_startup_file_command')
       if (typeof startupPath === 'string' && startupPath.trim()) {
         const payload = await invoke('read_gly_file_content', { path: startupPath })
-        await openMdcText(payload.raw_text, recentFileLabel(startupPath), startupPath)
+        await openGlyPayload(payload, recentFileLabel(startupPath), startupPath)
         openedStartupFile = true
       }
     } catch (error) {

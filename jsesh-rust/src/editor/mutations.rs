@@ -21,7 +21,7 @@ use crate::render::text::InstalledTextMeasurer;
 use crate::render::view::Rect;
 use crate::render::{default_glyph_provider, lay_out_model};
 use crate::shared_vocabulary::{InsertionDirection, WordEnding};
-use crate::writer::{to_mdc, to_mdc_with_options};
+use crate::writer::to_mdc_with_options;
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct MutationOutcome {
@@ -798,10 +798,13 @@ pub fn wrap_selection_in_cartouche(
     let items = resolve_scope_items(session.text(), &scope_path)
         .map(|s| s[start..end].to_vec())
         .unwrap_or_default();
-    let inner = to_mdc(&HieroglyphicText {
-        top_items: items,
-        ..Default::default()
-    })
+    let inner = to_mdc_with_options(
+        &HieroglyphicText {
+            top_items: items,
+            ..Default::default()
+        },
+        session.philology_is_sign(),
+    )
     .trim_end_matches('-')
     .trim()
     .to_string();
@@ -844,10 +847,13 @@ pub fn wrap_selection_in_philology(session: &mut EditorSession, kind: &str) -> M
     let items = resolve_scope_items(session.text(), &scope_path)
         .map(|s| s[start..end].to_vec())
         .unwrap_or_default();
-    let raw_inner = to_mdc(&HieroglyphicText {
-        top_items: items,
-        ..Default::default()
-    });
+    let raw_inner = to_mdc_with_options(
+        &HieroglyphicText {
+            top_items: items,
+            ..Default::default()
+        },
+        session.philology_is_sign(),
+    );
     let inner = raw_inner.trim_end_matches('-').trim();
     let inner = if inner.is_empty() { ".." } else { inner };
     session.select_range_in_scope(&scope_path, start, end);
@@ -966,17 +972,23 @@ pub fn stack_target_group(session: &mut EditorSession) -> MutationOutcome {
     let items = resolve_scope_items(session.text(), &scope_path)
         .map(|s| s[start..end].to_vec())
         .unwrap_or_default();
-    let first_mdc = to_mdc(&HieroglyphicText {
-        top_items: vec![items[0].clone()],
-        ..Default::default()
-    })
+    let first_mdc = to_mdc_with_options(
+        &HieroglyphicText {
+            top_items: vec![items[0].clone()],
+            ..Default::default()
+        },
+        session.philology_is_sign(),
+    )
     .trim_end_matches('-')
     .trim()
     .to_string();
-    let second_mdc = to_mdc(&HieroglyphicText {
-        top_items: items[1..].to_vec(),
-        ..Default::default()
-    })
+    let second_mdc = to_mdc_with_options(
+        &HieroglyphicText {
+            top_items: items[1..].to_vec(),
+            ..Default::default()
+        },
+        session.philology_is_sign(),
+    )
     .trim_end_matches('-')
     .trim()
     .to_string();

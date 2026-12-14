@@ -3,13 +3,34 @@ use tauri::Manager;
 
 use jsesh_rust::SignDatabase;
 
-use crate::state::{GlyphProviderState, SignDatabaseState};
+use crate::state::{EditorManagerState, GlyphProviderState, SignDatabaseState};
 
 #[derive(Debug, Clone, serde::Serialize)]
 pub(crate) struct GlyFileContentPayload {
     pub(crate) raw_text: String,
+    pub(crate) header: String,
     pub(crate) body: String,
     pub(crate) properties: Vec<(String, String)>,
+    pub(crate) dialect: jsesh_rust::MdcDialect,
+    pub(crate) philology_is_sign: bool,
+    pub(crate) encoding: String,
+    pub(crate) suggested_extension: String,
+    pub(crate) had_parse_errors: bool,
+    pub(crate) parse_errors: Vec<String>,
+}
+
+#[derive(Debug, Clone, serde::Serialize)]
+pub(crate) struct SaveGlyResult {
+    pub(crate) path: String,
+    pub(crate) file_name: String,
+    pub(crate) extension: String,
+    pub(crate) dialect: jsesh_rust::MdcDialect,
+    pub(crate) encoding: String,
+    pub(crate) header: String,
+    pub(crate) body: String,
+    pub(crate) raw_text: String,
+    pub(crate) properties: Vec<(String, String)>,
+    pub(crate) philology_is_sign: bool,
 }
 
 #[derive(Debug, Clone, serde::Serialize)]
@@ -51,16 +72,41 @@ pub(crate) struct AddedEmbeddedSignPayload {
     pub(crate) sign: jsesh_rust::embedded_signs::EmbeddedSign,
 }
 
+fn loaded_gly_to_payload(
+    loaded: jsesh_rust::LoadedGlyDocument,
+    file_name: Option<&str>,
+) -> GlyFileContentPayload {
+    let is_hie = loaded.dialect == jsesh_rust::MdcDialect::Tksesh
+        || file_name.is_some_and(|name| name.to_ascii_lowercase().ends_with(".hie"));
+    let suggested_extension = if is_hie { "hie" } else { "gly" }.to_string();
+    GlyFileContentPayload {
+        raw_text: loaded.raw_text,
+        header: loaded.header,
+        body: loaded.body,
+        properties: loaded.properties,
+        dialect: loaded.dialect,
+        philology_is_sign: loaded.philology_is_sign,
+        encoding: loaded.encoding,
+        suggested_extension,
+        had_parse_errors: loaded.had_parse_errors,
+        parse_errors: loaded.parse_errors,
+    }
+}
+
 #[tauri::command]
 pub(crate) fn read_gly_file_content(path: String) -> Result<GlyFileContentPayload, String> {
     let bytes = std::fs::read(&path).map_err(|e| format!("read {path}: {e}"))?;
-    let raw_text = jsesh_rust::decode_gly_bytes(&bytes);
-    let (properties, body) = jsesh_rust::parse_jsesh_header(&raw_text);
-    Ok(GlyFileContentPayload {
-        raw_text: raw_text.clone(),
-        body: body.to_string(),
-        properties,
-    })
+    let loaded = jsesh_rust::read_gly_bytes_with_name(&bytes, Some(&path));
+    Ok(loaded_gly_to_payload(loaded, Some(&path)))
+}
+
+#[tauri::command]
+pub(crate) fn open_gly_bytes_command(
+    bytes: Vec<u8>,
+    file_name: Option<String>,
+) -> Result<GlyFileContentPayload, String> {
+    let loaded = jsesh_rust::read_gly_bytes_with_name(&bytes, file_name.as_deref());
+    Ok(loaded_gly_to_payload(loaded, file_name.as_deref()))
 }
 
 pub(crate) fn imported_document_to_payload(
@@ -109,64 +155,34 @@ pub(crate) fn parse_document_settings_helper(
     jsesh_rust::document_preferences::document_preferences_from_map(&properties)
 }
 
-fn is_managed_header_key(key: &str) -> bool {
-    if key == "JSesh_Info"
-        || key == "JSesh_max_embedded_sign_id"
-        || key.starts_with("JSesh_embedded_sign_")
-    {
-        return true;
-    }
-    if matches!(
-        key,
-        "JSesh_unit"
-            | "JSesh_smallbodylimit"
-            | "JSesh_small_body_scale_limit"
-            | "JSesh_shading"
-            | "JSesh_use_lines_for_shading"
-            | "JSesh_redsigns"
-            | "JSesh_page_width"
-            | "JSesh_page_height"
-            | "JSesh_page_margin_left"
-            | "JSesh_page_margin_right"
-            | "JSesh_page_margin_top"
-            | "JSesh_page_margin_bottom"
-            | "JSesh_margin_left"
-            | "JSesh_margin_right"
-            | "JSesh_margin_top"
-            | "JSesh_margin_bottom"
-            | "JSesh_page_number_position"
-            | "JSesh_page_title_position"
-            | "JSesh_page_texts_alternate"
-            | "JSesh_page_title"
-            | "JSesh_page_orientation"
-            | "JSesh_page_direction"
-            | "JSesh_max_quadrantHeight"
-            | "JSesh_max_quadrant_width"
-            | "JSesh_standard_sign_height"
-            | "JSesh_line_skip"
-            | "JSesh_column_skip"
-            | "JSesh_small_skip"
-            | "JSesh_cartouche_line_width"
-            | "JSesh_alphabetic_text_baseline"
-            | "JSesh_fit_lone_signs"
-            | "JSesh_limit_quadrat_width_in_lines"
-            | "JSesh_small_sign_centered"
-    ) {
-        return true;
-    }
-    key.strip_prefix("JSesh_")
-        .is_some_and(jsesh_rust::layout_settings::is_layout_setting_name)
-}
-
 fn append_unmanaged_header_properties(
     merged: &mut Vec<(String, String)>,
     existing: &[(String, String)],
 ) {
     for (key, value) in existing {
-        if !is_managed_header_key(key) && !merged.iter().any(|(k, _)| k == key) {
+        if !jsesh_rust::is_managed_header_key(key) && !merged.iter().any(|(k, _)| k == key) {
             merged.push((key.clone(), value.clone()));
         }
     }
+}
+
+fn merge_header_properties(
+    existing: &[(String, String)],
+    prefs: &jsesh_rust::document_preferences::DocumentPreferences,
+    embedded: &jsesh_rust::embedded_signs::EmbeddedSigns,
+) -> Vec<(String, String)> {
+    let mut sign_ids = jsesh_rust::SignIdManager::new(jsesh_rust::SignIdPolicy::Strip);
+    jsesh_rust::sign_ids_from_map(existing, &mut sign_ids);
+    if existing.iter().any(|(k, v)| {
+        k == jsesh_rust::SIGN_ID_MAX_KEY && v.trim().parse::<i32>().is_ok_and(|n| n >= 0)
+    }) {
+        sign_ids.set_policy(jsesh_rust::SignIdPolicy::Numbered);
+    }
+    let mut merged = jsesh_rust::embedded_signs::embedded_signs_to_map(embedded);
+    merged.extend(jsesh_rust::sign_ids_to_map(&sign_ids));
+    merged.extend(jsesh_rust::document_preferences::document_preferences_to_map(prefs));
+    append_unmanaged_header_properties(&mut merged, existing);
+    merged
 }
 
 pub(crate) fn apply_document_settings_helper(
@@ -175,11 +191,117 @@ pub(crate) fn apply_document_settings_helper(
 ) -> String {
     let (existing, body) = jsesh_rust::parse_jsesh_header(mdc);
     let embedded = jsesh_rust::embedded_signs::embedded_signs_from_map(&existing);
-    let mut merged = jsesh_rust::embedded_signs::embedded_signs_to_map(&embedded);
-    merged.extend(jsesh_rust::document_preferences::document_preferences_to_map(prefs));
-    append_unmanaged_header_properties(&mut merged, &existing);
+    let merged = merge_header_properties(&existing, prefs, &embedded);
     let header = jsesh_rust::write_jsesh_header(&merged);
     format!("{header}{body}")
+}
+
+#[tauri::command]
+pub(crate) fn default_document_settings_command(
+) -> jsesh_rust::document_preferences::DocumentPreferences {
+    jsesh_rust::document_preferences::DocumentPreferences::default()
+}
+
+pub(crate) fn prepare_gly_save_helper(
+    win_state: &crate::state::EditorWindowState,
+    header_override: Option<&str>,
+) -> jsesh_rust::PreparedGlySave {
+    let existing_props = match header_override {
+        Some(h) => jsesh_rust::parse_jsesh_header(h).0,
+        None => win_state.header_properties.clone(),
+    };
+    let prefs = jsesh_rust::document_preferences::document_preferences_from_map(&existing_props);
+    let embedded = jsesh_rust::embedded_signs::embedded_signs_from_map(&existing_props);
+    jsesh_rust::prepare_gly_save(
+        win_state.session.text(),
+        &prefs,
+        &embedded,
+        win_state.session.sign_ids(),
+        win_state.session.philology_is_sign(),
+        &existing_props,
+    )
+}
+
+pub(crate) fn save_gly_file_helper(
+    win_state: &mut crate::state::EditorWindowState,
+    path: &str,
+    header_override: Option<&str>,
+) -> Result<SaveGlyResult, String> {
+    let prepared = prepare_gly_save_helper(win_state, header_override);
+    let target_path = jsesh_rust::path_with_extension(path, &prepared.extension);
+    if target_path.is_empty() {
+        return Err("Target file path is empty".to_string());
+    }
+    std::fs::write(&target_path, &prepared.bytes)
+        .map_err(|e| format!("Unable to write '{target_path}': {e}"))?;
+    win_state.header_properties = prepared.properties.clone();
+    win_state.dialect = prepared.dialect;
+    win_state.philology_is_sign = prepared.philology_is_sign;
+    win_state
+        .session
+        .set_philology_is_sign(prepared.philology_is_sign);
+    let file_name = Path::new(&target_path)
+        .file_name()
+        .and_then(|n| n.to_str())
+        .unwrap_or(&target_path)
+        .to_string();
+    Ok(SaveGlyResult {
+        path: target_path,
+        file_name,
+        extension: prepared.extension,
+        dialect: prepared.dialect,
+        encoding: prepared.encoding,
+        header: prepared.header,
+        body: prepared.body,
+        raw_text: prepared.raw_text,
+        properties: prepared.properties,
+        philology_is_sign: prepared.philology_is_sign,
+    })
+}
+
+#[tauri::command]
+pub(crate) fn prepare_gly_save_command(
+    window: tauri::Window,
+    editor_mgr: tauri::State<EditorManagerState>,
+    header_override: Option<String>,
+) -> Result<SaveGlyResult, String> {
+    let guard = editor_mgr
+        .0
+        .lock()
+        .map_err(|e| format!("Editor lock error: {e}"))?;
+    let win_state = guard
+        .get(window.label())
+        .ok_or_else(|| "Editor window is not initialized".to_string())?;
+    let prepared = prepare_gly_save_helper(win_state, header_override.as_deref());
+    Ok(SaveGlyResult {
+        path: String::new(),
+        file_name: String::new(),
+        extension: prepared.extension,
+        dialect: prepared.dialect,
+        encoding: prepared.encoding,
+        header: prepared.header,
+        body: prepared.body,
+        raw_text: prepared.raw_text,
+        properties: prepared.properties,
+        philology_is_sign: prepared.philology_is_sign,
+    })
+}
+
+#[tauri::command]
+pub(crate) fn save_gly_file_command(
+    window: tauri::Window,
+    editor_mgr: tauri::State<EditorManagerState>,
+    path: String,
+    header_override: Option<String>,
+) -> Result<SaveGlyResult, String> {
+    let mut guard = editor_mgr
+        .0
+        .lock()
+        .map_err(|e| format!("Editor lock error: {e}"))?;
+    let win_state = guard
+        .get_mut(window.label())
+        .ok_or_else(|| "Editor window is not initialized".to_string())?;
+    save_gly_file_helper(win_state, &path, header_override.as_deref())
 }
 
 #[tauri::command]
@@ -214,9 +336,7 @@ pub(crate) fn rewrite_document_embedded_signs(
 ) -> String {
     let (existing, body) = jsesh_rust::parse_jsesh_header(mdc);
     let prefs = jsesh_rust::document_preferences::document_preferences_from_map(&existing);
-    let mut merged = jsesh_rust::embedded_signs::embedded_signs_to_map(embedded);
-    merged.extend(jsesh_rust::document_preferences::document_preferences_to_map(&prefs));
-    append_unmanaged_header_properties(&mut merged, &existing);
+    let merged = merge_header_properties(&existing, &prefs, embedded);
     let header = jsesh_rust::write_jsesh_header(&merged);
     format!("{header}{body}")
 }

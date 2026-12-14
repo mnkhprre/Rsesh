@@ -9,6 +9,13 @@ const MAC_ROMAN_HI = [
   0xF8FF, 0x00D2, 0x00DA, 0x00DB, 0x00D9, 0x0131, 0x02C6, 0x02DC, 0x00AF, 0x02D8, 0x02D9, 0x02DA, 0x00B8, 0x02DD, 0x02DB, 0x02C7,
 ]
 
+const WINDOWS_1252_80_9F = [
+  0x20AC, 0x0081, 0x201A, 0x0192, 0x201E, 0x2026, 0x2020, 0x2021,
+  0x02C6, 0x2030, 0x0160, 0x2039, 0x0152, 0x008D, 0x017D, 0x008F,
+  0x0090, 0x2018, 0x2019, 0x201C, 0x201D, 0x2022, 0x2013, 0x2014,
+  0x02DC, 0x2122, 0x0161, 0x203A, 0x0153, 0x009D, 0x017E, 0x0178,
+]
+
 export function decodeMacRoman(bytes) {
   let out = ''
   for (let i = 0; i < bytes.length; i++) {
@@ -18,26 +25,94 @@ export function decodeMacRoman(bytes) {
   return out
 }
 
-export function decodeTextFile(buffer) {
+export function decodeIso88591(bytes) {
+  let out = ''
+  for (let i = 0; i < bytes.length; i++) {
+    out += String.fromCharCode(bytes[i])
+  }
+  return out
+}
+
+export function decodeWindows1252(bytes) {
+  let out = ''
+  for (let i = 0; i < bytes.length; i++) {
+    const b = bytes[i]
+    if (b >= 0x80 && b <= 0x9F) {
+      out += String.fromCharCode(WINDOWS_1252_80_9F[b - 0x80])
+    } else {
+      out += String.fromCharCode(b)
+    }
+  }
+  return out
+}
+
+function startsWithAscii(bytes, prefix) {
+  if (bytes.length < prefix.length) return false
+  for (let i = 0; i < prefix.length; i++) {
+    if (bytes[i] !== prefix.charCodeAt(i)) return false
+  }
+  return true
+}
+
+export function decodeTextFile(buffer, fileName = '') {
+  let bytes = new Uint8Array(buffer)
+  const hasBom = bytes.length >= 3 && bytes[0] === 0xEF && bytes[1] === 0xBB && bytes[2] === 0xBF
+  if (hasBom) {
+    bytes = bytes.slice(3)
+    return new TextDecoder('utf-8').decode(bytes)
+  }
+  if (typeof fileName === 'string' && fileName.toLowerCase().endsWith('.hie')) {
+    return decodeIso88591(bytes)
+  }
+  if (bytes.length > 0 && bytes[0] === 0x40) {
+    return decodeWindows1252(bytes)
+  }
+  if (startsWithAscii(bytes, '++Created by: MacScribe')) {
+    return decodeMacRoman(bytes)
+  }
+  if (startsWithAscii(bytes, '++JSesh_Info')) {
+    try {
+      return new TextDecoder('utf-8', { fatal: true }).decode(bytes)
+    } catch {}
+  }
   try {
-    return new TextDecoder('utf-8', { fatal: true }).decode(buffer)
+    return new TextDecoder('utf-8', { fatal: true }).decode(bytes)
   } catch {}
-  try {
-    return decodeMacRoman(new Uint8Array(buffer))
-  } catch {}
-  return new TextDecoder('utf-8').decode(buffer)
+  let highC0Ff = 0
+  let high809F = 0
+  for (let i = 0; i < bytes.length; i++) {
+    const b = bytes[i]
+    if (b >= 0xC0) highC0Ff++
+    else if (b >= 0x80 && b <= 0x9F) high809F++
+  }
+  return highC0Ff > high809F ? decodeWindows1252(bytes) : decodeMacRoman(bytes)
+}
+
+function nextLineStart(text, idx) {
+  const cr = text.indexOf('\r', idx)
+  const lf = text.indexOf('\n', idx)
+  let end = -1
+  if (cr !== -1 && lf !== -1) end = Math.min(cr, lf)
+  else end = cr !== -1 ? cr : lf
+  if (end === -1) return text.length
+  if (text[end] === '\r' && text[end + 1] === '\n') return end + 2
+  return end + 1
 }
 
 export function splitJSeshHeaderFallback(rawText) {
   const source = rawText || ''
   const normalized = source.startsWith('\uFEFF') ? source.slice(1) : source
   let idx = 0
-  while (idx < normalized.length) {
-    const nl = normalized.indexOf('\n', idx)
-    const lineEnd = nl === -1 ? normalized.length : nl + 1
-    const line = normalized.slice(idx, lineEnd)
-    if (!line.startsWith('++')) break
-    idx = lineEnd
+  if (normalized.startsWith('++Created by: MacScribe')) {
+    while (idx < normalized.length && (normalized.startsWith('++', idx) || normalized.startsWith('+O', idx))) {
+      idx = nextLineStart(normalized, idx)
+    }
+  } else if (normalized.startsWith('@')) {
+    idx = nextLineStart(normalized, 0)
+  } else {
+    while (idx < normalized.length && normalized.startsWith('++JSesh_', idx)) {
+      idx = nextLineStart(normalized, idx)
+    }
   }
   return {
     header: normalized.slice(0, idx),

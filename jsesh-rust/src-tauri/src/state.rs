@@ -48,6 +48,8 @@ pub(crate) struct EditorWindowState {
     pub(crate) window_id: String,
     pub(crate) session: jsesh_rust::editor::EditorSession,
     pub(crate) header_properties: Vec<(String, String)>,
+    pub(crate) philology_is_sign: bool,
+    pub(crate) dialect: jsesh_rust::MdcDialect,
     pub(crate) cached_areas: Vec<jsesh_rust::editor::Area>,
     pub(crate) cached_layout: Option<(jsesh_rust::render::view::MDCView, f64)>,
     pub(crate) cached_origin: f64,

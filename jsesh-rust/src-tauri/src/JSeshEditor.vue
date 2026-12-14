@@ -92,6 +92,9 @@ const state = ref({
   lineAlignment: 'START',
   caretRightToLeft: false,
   caretVertical: false,
+  signIdsNumbered: false,
+  maxSignId: 0,
+  philologyIsSign: true,
 })
 
 let queue = Promise.resolve()
@@ -292,7 +295,17 @@ const focus = () => {
   surfaceRef.value?.focus()
 }
 
-const setMdc = (mdc, { undoable = false, header = null, clearHeader = false } = {}) => {
+const setMdc = (
+  mdc,
+  {
+    undoable = false,
+    header = null,
+    clearHeader = false,
+    dialect = null,
+    philologyIsSign = null,
+    recoverOnError = null,
+  } = {},
+) => {
   if (!isTauri()) return Promise.resolve({ parsedOk: false, snapshot: null })
   return enqueue(async () => {
     const res = await invoke('editor_set_mdc', {
@@ -300,6 +313,9 @@ const setMdc = (mdc, { undoable = false, header = null, clearHeader = false } = 
       undoable: !!undoable,
       header,
       clearHeader,
+      dialect,
+      philologyIsSign,
+      recoverOnError,
     })
     applySnapshot(res?.snapshot, { silent: true })
     return res

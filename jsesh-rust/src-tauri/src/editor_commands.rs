@@ -152,6 +152,9 @@ pub(crate) struct EditorSnapshot {
 #[serde(rename_all = "camelCase")]
 pub(crate) struct EditorSetMdcResponse {
     pub(crate) parsed_ok: bool,
+    pub(crate) had_parse_errors: bool,
+    pub(crate) parse_errors: Vec<String>,
+    pub(crate) header: String,
     pub(crate) snapshot: EditorSnapshot,
 }
 
@@ -174,6 +177,7 @@ pub(crate) struct EditorCommandResponse {
 pub(crate) struct EditorMutateResponse {
     pub(crate) applied: bool,
     pub(crate) message: String,
+    pub(crate) header: String,
     pub(crate) snapshot: EditorSnapshot,
 }
 
@@ -258,6 +262,62 @@ pub(crate) fn parse_text_orientation(value: &str) -> Option<jsesh_rust::TextOrie
     }
 }
 
+pub(crate) fn parse_dialect_str(value: Option<&str>, has_header: bool) -> jsesh_rust::MdcDialect {
+    match value.map(|s| s.trim().to_ascii_uppercase()).as_deref() {
+        Some("TKSESH" | "HIE") => jsesh_rust::MdcDialect::Tksesh,
+        Some("WINGLYPH") => jsesh_rust::MdcDialect::Winglyph,
+        Some("MACSCRIBE") => jsesh_rust::MdcDialect::Macscribe,
+        Some("JSESH1") => jsesh_rust::MdcDialect::Jsesh1,
+        Some("JSESH") => jsesh_rust::MdcDialect::Jsesh,
+        Some("OTHER") => jsesh_rust::MdcDialect::Other,
+        _ => {
+            if has_header {
+                jsesh_rust::MdcDialect::Jsesh1
+            } else {
+                jsesh_rust::MdcDialect::Jsesh
+            }
+        }
+    }
+}
+
+pub(crate) fn header_string_from_properties(props: &[(String, String)]) -> String {
+    if props.is_empty() {
+        String::new()
+    } else {
+        jsesh_rust::write_jsesh_header(props)
+    }
+}
+
+pub(crate) fn sync_header_sign_id_property(win_state: &mut EditorWindowState) {
+    let had_key = win_state
+        .header_properties
+        .iter()
+        .any(|(k, _)| k == jsesh_rust::SIGN_ID_MAX_KEY);
+    if !win_state.session.sign_ids().is_numbered() {
+        if had_key {
+            win_state
+                .header_properties
+                .retain(|(k, _)| k != jsesh_rust::SIGN_ID_MAX_KEY);
+        }
+        return;
+    }
+    win_state
+        .header_properties
+        .retain(|(k, _)| k != jsesh_rust::SIGN_ID_MAX_KEY);
+    win_state.header_properties.push((
+        jsesh_rust::SIGN_ID_MAX_KEY.to_string(),
+        win_state.session.sign_ids().max_id().to_string(),
+    ));
+}
+
+pub(crate) fn extract_max_sign_id_from_properties(props: &[(String, String)]) -> Option<i32> {
+    props
+        .iter()
+        .find(|(k, _)| k == jsesh_rust::SIGN_ID_MAX_KEY)
+        .and_then(|(_, v)| v.trim().parse::<i32>().ok())
+        .filter(|&n| n >= 0)
+}
+
 pub(crate) fn apply_header_properties(win_state: &mut EditorWindowState, header_raw: &str) {
     let (props, _) = jsesh_rust::parse_jsesh_header(header_raw);
     win_state.header_properties = props.clone();
@@ -304,6 +364,8 @@ pub(crate) fn ensure_editor_window<'a>(
             window_id: window_id.to_string(),
             session,
             header_properties: Vec::new(),
+            philology_is_sign: true,
+            dialect: jsesh_rust::MdcDialect::Jsesh,
             cached_areas: Vec::new(),
             cached_layout: None,
             cached_origin: EDITOR_MARGIN,
@@ -485,6 +547,9 @@ pub(crate) fn editor_set_mdc(
     undoable: Option<bool>,
     header: Option<String>,
     clear_header: Option<bool>,
+    dialect: Option<String>,
+    philology_is_sign: Option<bool>,
+    recover_on_error: Option<bool>,
 ) -> Result<EditorSetMdcResponse, String> {
     let glossary = app
         .try_state::<GlossaryState>()
@@ -500,21 +565,73 @@ pub(crate) fn editor_set_mdc(
         Arc::clone(&sign_db_state.0),
         glossary,
     );
-    if let Some(h) = header {
-        apply_header_properties(win_state, &h);
-    } else if clear_header == Some(true) {
-        apply_header_properties(win_state, "");
-    }
     let undo = undoable.unwrap_or(false);
-    let parsed_ok = win_state.session.set_mdc(&mdc, undo);
-    if !parsed_ok {
-        win_state.session.set_mdc("", undo);
-    }
+    let has_doc_metadata = header.is_some()
+        || clear_header == Some(true)
+        || dialect.is_some()
+        || philology_is_sign.is_some()
+        || recover_on_error.is_some();
+
+    let (parsed_ok, had_parse_errors, parse_errors) = if has_doc_metadata {
+        let pending_header = match &header {
+            Some(h) => Some(h.as_str()),
+            None if clear_header == Some(true) => Some(""),
+            None => None,
+        };
+        let next_props = match pending_header {
+            Some(h) => jsesh_rust::parse_jsesh_header(h).0,
+            None => win_state.header_properties.clone(),
+        };
+        let resolved_dialect = parse_dialect_str(dialect.as_deref(), !next_props.is_empty());
+        let resolved_phil =
+            philology_is_sign.unwrap_or_else(|| resolved_dialect.philology_as_signs());
+        let max_from_header = extract_max_sign_id_from_properties(&next_props);
+        let outcome = win_state.session.set_document_mdc(
+            &mdc,
+            resolved_dialect,
+            resolved_phil,
+            max_from_header,
+            recover_on_error.unwrap_or(false),
+            undo,
+        );
+        if outcome.applied {
+            if let Some(h) = pending_header {
+                apply_header_properties(win_state, h);
+            }
+            win_state.dialect = resolved_dialect;
+            win_state.philology_is_sign = outcome.philology_is_sign;
+            sync_header_sign_id_property(win_state);
+        }
+        (
+            outcome.applied && !outcome.had_parse_errors,
+            outcome.had_parse_errors,
+            outcome.parse_errors,
+        )
+    } else {
+        let ok = win_state.session.set_mdc(&mdc, undo);
+        if !ok {
+            win_state
+                .session
+                .set_error(Some("Invalid MdC syntax".to_string()));
+            (
+                false,
+                true,
+                vec!["Invalid MdC syntax".to_string()],
+            )
+        } else {
+            sync_header_sign_id_property(win_state);
+            (true, false, Vec::new())
+        }
+    };
     win_state.last_found_index = None;
     sync_editor_menus(&app, win_state);
+    let header_out = header_string_from_properties(&win_state.header_properties);
     let snapshot = build_editor_snapshot(win_state, true, &glyphs_state.0, data_dir)?;
     Ok(EditorSetMdcResponse {
         parsed_ok,
+        had_parse_errors,
+        parse_errors,
+        header: header_out,
         snapshot,
     })
 }
@@ -546,9 +663,11 @@ pub(crate) fn editor_set_options(
     let mut layout_needed = false;
     if let Some(h) = options.header {
         apply_header_properties(win_state, &h);
+        sync_header_sign_id_property(win_state);
         layout_needed = true;
     } else if options.clear_header == Some(true) {
         apply_header_properties(win_state, "");
+        sync_header_sign_id_property(win_state);
         layout_needed = true;
     }
     let td = options.text_direction.as_deref().and_then(parse_text_direction);
@@ -710,6 +829,7 @@ pub(crate) fn editor_handle_key(
     let (handled, change) = win_state.session.handle_key(&key_input);
     let snapshot = match change {
         Some(ch) => {
+            sync_header_sign_id_property(win_state);
             sync_editor_menus(&app, win_state);
             Some(build_editor_snapshot(
                 win_state,
@@ -916,6 +1036,7 @@ pub(crate) fn editor_command(
         }
         other => return Err(format!("Unknown editor command: {other}")),
     };
+    sync_header_sign_id_property(win_state);
     sync_editor_menus(&app, win_state);
     let snapshot = build_editor_snapshot(win_state, layout, &glyphs_state.0, data_dir)?;
     Ok(EditorCommandResponse { changed, snapshot })
@@ -1067,11 +1188,16 @@ pub(crate) fn editor_mutate(
             other => return Err(format!("Unknown editor mutation: {other}")),
         }
     };
+    if outcome.applied {
+        sync_header_sign_id_property(win_state);
+    }
     sync_editor_menus(&app, win_state);
+    let header_out = header_string_from_properties(&win_state.header_properties);
     let snapshot = build_editor_snapshot(win_state, outcome.applied, &glyphs_state.0, data_dir)?;
     Ok(EditorMutateResponse {
         applied: outcome.applied,
         message: outcome.message,
+        header: header_out,
         snapshot,
     })
 }

@@ -170,6 +170,10 @@ fn main() {
             export_commands::quick_pdf_export_command,
             state::open_new_window,
             documents::read_gly_file_content,
+            documents::open_gly_bytes_command,
+            documents::default_document_settings_command,
+            documents::prepare_gly_save_command,
+            documents::save_gly_file_command,
             documents::import_document_file_command,
             documents::import_document_bytes_command,
             documents::parse_document_settings_command,
@@ -1156,5 +1160,114 @@ mod tests {
         assert!(added.raw_text.contains("++JSesh_Info 2.0 +s"));
         assert!(added.raw_text.contains("++JSesh_custom_prop foo +s"));
         assert!(added.raw_text.contains("++JSesh_embedded_sign_sign1"));
+    }
+
+    #[test]
+    fn tauri_gly_hie_open_recovery_and_save_parity() {
+        let sign_db = shared_sign_database().expect("sign database");
+        let mut windows = HashMap::new();
+        let win = ensure_editor_window(&mut windows, "main", Arc::clone(&sign_db), None);
+
+        let temp_dir =
+            std::env::temp_dir().join(format!("jsesh-gly-ipc-parity-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&temp_dir);
+        std::fs::create_dir_all(&temp_dir).expect("mkdir");
+
+        // 1. Open .hie with ISO-8859-1 and Tksesh philology brackets
+        let hie_path = temp_dir.join("legacy.hie");
+        let hie_bytes = jsesh_rust::encode_iso_8859_1("[[-A1-]]-+lCafé+s\n");
+        std::fs::write(&hie_path, &hie_bytes).expect("write hie");
+        let loaded_hie =
+            read_gly_file_content(hie_path.to_string_lossy().to_string()).expect("read hie");
+        assert_eq!(loaded_hie.dialect, jsesh_rust::MdcDialect::Tksesh);
+        assert!(!loaded_hie.philology_is_sign);
+        assert_eq!(loaded_hie.encoding, "ISO-8859-1");
+        assert_eq!(loaded_hie.suggested_extension, "hie");
+        assert!(loaded_hie.body.contains("Café"));
+
+        let outcome = win.session.set_document_mdc(
+            &loaded_hie.body,
+            loaded_hie.dialect,
+            loaded_hie.philology_is_sign,
+            None,
+            true,
+            false,
+        );
+        assert!(outcome.applied);
+        assert!(!outcome.had_parse_errors);
+        win.dialect = loaded_hie.dialect;
+        win.philology_is_sign = loaded_hie.philology_is_sign;
+        apply_header_properties(win, &loaded_hie.header);
+
+        // Save back as .hie (keeps ISO-8859-1, no header, [[-A1-]] syntax)
+        let saved_hie =
+            save_gly_file_helper(win, &hie_path.to_string_lossy(), None).expect("save hie");
+        assert_eq!(saved_hie.extension, "hie");
+        assert_eq!(saved_hie.encoding, "ISO-8859-1");
+        assert!(saved_hie.header.is_empty());
+        assert!(saved_hie.raw_text.starts_with("[[-A1-]]"));
+
+        // 2. Numbering sign IDs promotes .hie -> .gly with UTF-8 + JSesh_max_sign_id
+        let num_res = jsesh_rust::editor::number_sign_ids(&mut win.session);
+        assert!(num_res.applied);
+        sync_header_sign_id_property(win);
+        let promoted =
+            save_gly_file_helper(win, &hie_path.to_string_lossy(), None).expect("save promoted");
+        assert_eq!(promoted.extension, "gly");
+        assert_eq!(promoted.encoding, "UTF-8");
+        assert!(promoted.path.ends_with("legacy.gly"));
+        assert!(promoted.header.contains("++JSesh_Info 2.0 +s"));
+        assert!(promoted.header.contains("++JSesh_max_sign_id 1 +s"));
+        assert!(promoted.body.contains("([[-A1\\sid1-]])"));
+
+        // 3. Re-open promoted .gly + verify sign IDs & custom prop preservation
+        let mut reloaded =
+            read_gly_file_content(promoted.path.clone()).expect("read promoted gly");
+        assert_eq!(reloaded.dialect, jsesh_rust::MdcDialect::Jsesh1);
+        assert!(reloaded.philology_is_sign);
+        assert!(!reloaded.had_parse_errors);
+        reloaded
+            .properties
+            .push(("JSesh_custom_note".to_string(), "preserved".to_string()));
+        let custom_header = jsesh_rust::write_jsesh_header(&reloaded.properties);
+        apply_header_properties(win, &custom_header);
+        let reload_outcome = win.session.set_document_mdc(
+            &reloaded.body,
+            reloaded.dialect,
+            reloaded.philology_is_sign,
+            extract_max_sign_id_from_properties(&win.header_properties),
+            true,
+            false,
+        );
+        assert!(reload_outcome.sign_ids_numbered);
+        assert_eq!(reload_outcome.max_sign_id, 1);
+
+        let saved_again =
+            save_gly_file_helper(win, &promoted.path, None).expect("save gly again");
+        assert!(saved_again.header.contains("++JSesh_custom_note preserved +s"));
+        assert!(saved_again.header.contains("++JSesh_max_sign_id 1 +s"));
+
+        // 4. Open corrupted .gly bytes with line-by-line error recovery
+        let broken_bytes = b"\xEF\xBB\xBF++JSesh_Info 2.0 +s\nA1-G17-!\n<-unclosed\nN35\n";
+        let broken = open_gly_bytes_command(broken_bytes.to_vec(), Some("broken.gly".into()))
+            .expect("open broken bytes");
+        assert!(broken.had_parse_errors);
+        assert!(!broken.parse_errors.is_empty());
+        let broken_outcome = win.session.set_document_mdc(
+            &broken.body,
+            broken.dialect,
+            broken.philology_is_sign,
+            None,
+            true,
+            false,
+        );
+        assert!(broken_outcome.applied);
+        assert!(broken_outcome.had_parse_errors);
+        let mdc_after_recovery = win.session.state().mdc;
+        assert!(mdc_after_recovery.contains("A1-G17"));
+        assert!(mdc_after_recovery.contains("Error in file"));
+        assert!(mdc_after_recovery.contains("N35"));
+
+        let _ = std::fs::remove_dir_all(&temp_dir);
     }
 }
