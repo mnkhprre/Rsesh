@@ -155,8 +155,7 @@ fn is_managed_header_key(key: &str) -> bool {
         return true;
     }
     key.strip_prefix("JSesh_")
-        .and_then(jsesh_rust::layout_settings::layout_setting)
-        .is_some()
+        .is_some_and(jsesh_rust::layout_settings::is_layout_setting_name)
 }
 
 fn append_unmanaged_header_properties(
