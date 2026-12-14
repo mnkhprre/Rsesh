@@ -5,7 +5,7 @@ use std::sync::Arc;
 use serde::{Deserialize, Serialize};
 
 use crate::editor::arrows::{ArrowCommand, ArrowContext, ArrowKeyPolicy};
-use crate::editor::tabs::{edit_tab_line, line_bounds, move_tab_in_line, set_tab_alignment_in_line};
+use crate::editor::tabs::{edit_tab_line, move_tab_in_line, set_tab_alignment_in_line};
 use crate::mdcreader::parse_mdc_structural;
 use crate::model::{
     AlphabeticText, Cadrat, DynamicTab, HBox, HieroglyphicText, LineAlignment, LineBreak,
@@ -615,63 +615,171 @@ impl EditorSession {
         self.change_tab_line(|line, pos| set_tab_alignment_in_line(line, pos, alignment))
     }
 
+    pub fn get_line_alignment_at_caret(&self) -> Option<LineAlignment> {
+        let lines_scope = self.lines_scope_path();
+        let items = resolve_scope_items(&self.text, &lines_scope)?;
+        let ends = self.selected_line_ends(&lines_scope, items);
+        let mut found: Option<LineAlignment> = None;
+        for end in ends {
+            let alignment = alignment_of_line_ending_at(items, end);
+            match found {
+                None => found = Some(alignment),
+                Some(prev) if prev == alignment => {}
+                Some(_) => return None,
+            }
+        }
+        found
+    }
+
     pub fn set_line_alignment(&mut self, alignment: LineAlignment) -> bool {
         if !self.code.is_empty() {
             self.accept_separator(" ");
         }
-        self.snap_to_scope_after_quadrat_if_inner();
-        let scope_path = self.active_scope_path();
-        let caret = self.caret();
-        let (line_end, replacement) = {
-            let Some(items) = resolve_scope_items(&self.text, &scope_path) else {
+        let lines_scope = self.lines_scope_path();
+        let (first, replaced_end, replacement) = {
+            let Some(items) = resolve_scope_items(&self.text, &lines_scope) else {
                 return false;
             };
-            let (_, line_end) = line_bounds(items, caret);
-            let replacement = match items.get(line_end) {
-                Some(TopItem::LineBreak(b)) if b.alignment != alignment => {
-                    Some(TopItem::LineBreak(LineBreak {
-                        alignment,
-                        ..*b
-                    }))
+            let size = items.len();
+            let ends = self.selected_line_ends(&lines_scope, items);
+            let Some(&first_end) = ends.first() else {
+                return false;
+            };
+            let last_end = *ends.last().unwrap_or(&first_end);
+            let first = scope_line_start(items, first_end);
+            let replaced_end = (last_end + 1).min(size);
+            let mut updated = items[first..replaced_end].to_vec();
+            let mut changed = false;
+            for &end in &ends {
+                if end < size {
+                    let old = &updated[end - first];
+                    if break_alignment(old) != Some(alignment) {
+                        if let Some(next_break) = with_break_alignment(old, alignment) {
+                            updated[end - first] = next_break;
+                            changed = true;
+                        }
+                    }
                 }
-                Some(TopItem::PageBreak(b)) if b.alignment != alignment => {
-                    Some(TopItem::PageBreak(PageBreak {
-                        alignment,
-                        ..*b
-                    }))
-                }
-                Some(TopItem::LineBreak(_) | TopItem::PageBreak(_)) => return false,
-                _ if alignment != LineAlignment::Start => {
-                    Some(TopItem::LineBreak(LineBreak {
+            }
+            if last_end == size {
+                let prev_break = scope_line_start(items, last_end).checked_sub(1);
+                let inherited = match prev_break {
+                    None => LineAlignment::Start,
+                    Some(prev) if prev >= first => {
+                        break_alignment(&updated[prev - first]).unwrap_or(LineAlignment::Start)
+                    }
+                    Some(prev) => break_alignment(&items[prev]).unwrap_or(LineAlignment::Start),
+                };
+                if inherited != alignment {
+                    updated.push(TopItem::LineBreak(LineBreak {
                         alignment,
                         ..LineBreak::default()
-                    }))
+                    }));
+                    changed = true;
                 }
-                _ => return false,
-            };
-            (line_end, replacement)
-        };
-        let Some(replacement) = replacement else {
-            return false;
+            }
+            if !changed {
+                return false;
+            }
+            (first, replaced_end, updated)
         };
 
         self.save_for_undo();
-        let has_break = matches!(
-            resolve_scope_items(&self.text, &scope_path).and_then(|items| items.get(line_end)),
-            Some(TopItem::LineBreak(_) | TopItem::PageBreak(_))
-        );
-        if let Some(items) = resolve_scope_items_mut(&mut self.text, &scope_path) {
-            if has_break {
-                items[line_end] = replacement;
-            } else {
-                items.insert(line_end, replacement);
-                self.caret_path = canonicalize_path(&self.text, &self.caret_path, self.granularity);
-            }
+        if let Some(items) = resolve_scope_items_mut(&mut self.text, &lines_scope) {
+            items.splice(first..replaced_end, replacement);
         }
-        self.mark_path = None;
         self.separator = " ".to_string();
         self.retry = None;
         true
+    }
+
+    pub fn insert_new_line(&mut self) -> EditorChange {
+        if !self.code.is_empty() {
+            self.accept_separator(" ");
+        }
+        let alignment = self.alignment_for_new_break();
+        self.save_for_undo();
+        self.snap_to_scope_after_quadrat_if_inner();
+        self.replace_selection(&[TopItem::LineBreak(LineBreak {
+            alignment,
+            ..LineBreak::default()
+        })]);
+        self.clear_code();
+        self.retry = None;
+        EditorChange { layout: true }
+    }
+
+    pub fn insert_page_break(&mut self) -> EditorChange {
+        if !self.lines_scope_path().is_empty() {
+            return self.insert_new_line();
+        }
+        if !self.code.is_empty() {
+            self.accept_separator(" ");
+        }
+        let alignment = self.alignment_for_new_break();
+        self.save_for_undo();
+        self.snap_to_scope_after_quadrat_if_inner();
+        self.replace_selection(&[TopItem::PageBreak(PageBreak {
+            alignment,
+            ..PageBreak::default()
+        })]);
+        self.clear_code();
+        self.retry = None;
+        EditorChange { layout: true }
+    }
+
+    fn lines_scope_path(&self) -> Vec<usize> {
+        if self.mark_path.is_some() {
+            let (common_scope, _, _) = self.effective_scope_selection();
+            nearest_zone_scope(&self.text, &common_scope)
+        } else {
+            nearest_zone_scope(&self.text, &self.caret_path)
+        }
+    }
+
+    fn selected_line_ends(&self, lines_scope: &[usize], items: &[TopItem]) -> Vec<usize> {
+        let size = items.len();
+        let a = self
+            .caret_path
+            .get(lines_scope.len())
+            .copied()
+            .unwrap_or(0)
+            .min(size);
+        let b = self
+            .mark_path
+            .as_ref()
+            .map(|m| m.get(lines_scope.len()).copied().unwrap_or(0).min(size))
+            .unwrap_or(a);
+        let min = a.min(b);
+        let mut max = a.max(b);
+        if max > min && items[max - 1].is_break() {
+            max -= 1;
+        }
+        let mut ends = Vec::new();
+        let mut gap = min;
+        loop {
+            let end = scope_line_end(items, gap);
+            ends.push(end);
+            if end >= size || end + 1 > max {
+                break;
+            }
+            gap = end + 1;
+        }
+        ends
+    }
+
+    fn alignment_for_new_break(&self) -> LineAlignment {
+        let lines_scope = self.lines_scope_path();
+        let Some(items) = resolve_scope_items(&self.text, &lines_scope) else {
+            return LineAlignment::Start;
+        };
+        let gap = self
+            .caret_path
+            .get(lines_scope.len())
+            .copied()
+            .unwrap_or(0)
+            .min(items.len());
+        alignment_of_line_ending_at(items, scope_line_end(items, gap))
     }
 
     fn change_tab_line<F>(&mut self, change: F) -> bool
@@ -1041,7 +1149,7 @@ impl EditorSession {
                 "Backspace" => return (true, self.backspace()),
                 "Delete" => return (true, self.delete()),
                 "Escape" => return (true, Some(self.escape())),
-                "Enter" => return (true, Some(self.insert_mdc("!"))),
+                "Enter" => return (true, Some(self.insert_new_line())),
                 _ => {}
             }
             if key.chars().count() == 1 && !e.alt_key {
@@ -1066,7 +1174,7 @@ impl EditorSession {
             }
             "-" | "Enter" => return (true, Some(self.accept(" ", true, false))),
             ":" | "*" | "&" => return (true, Some(self.accept_separator(key))),
-            "!" => return (true, Some(self.insert_mdc("!"))),
+            "!" => return (true, Some(self.insert_new_line())),
             _ => {}
         }
         if key.chars().count() == 1 && !e.alt_key {
@@ -2069,6 +2177,33 @@ fn scope_line_end(items: &[TopItem], local: usize) -> usize {
         i += 1;
     }
     i
+}
+
+fn break_alignment(item: &TopItem) -> Option<LineAlignment> {
+    match item {
+        TopItem::LineBreak(b) => Some(b.alignment),
+        TopItem::PageBreak(b) => Some(b.alignment),
+        _ => None,
+    }
+}
+
+fn with_break_alignment(item: &TopItem, alignment: LineAlignment) -> Option<TopItem> {
+    match item {
+        TopItem::LineBreak(b) => Some(TopItem::LineBreak(LineBreak { alignment, ..*b })),
+        TopItem::PageBreak(b) => Some(TopItem::PageBreak(PageBreak { alignment, ..*b })),
+        _ => None,
+    }
+}
+
+fn alignment_of_line_ending_at(items: &[TopItem], end: usize) -> LineAlignment {
+    if let Some(alignment) = items.get(end).and_then(break_alignment) {
+        return alignment;
+    }
+    scope_line_start(items, end)
+        .checked_sub(1)
+        .and_then(|prev| items.get(prev))
+        .and_then(break_alignment)
+        .unwrap_or(LineAlignment::Start)
 }
 
 /// The content path of the innermost zone which contains `path`, or the empty

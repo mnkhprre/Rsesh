@@ -2440,8 +2440,8 @@ const executeCommand = async (id) => {
     case 'insert.mode.line_number': await setEditorInputMode('LINE_NUMBER'); break
     case 'insert.space': insertMdcIntoEditor('..', 'Inserted space'); break
     case 'insert.half_space': insertMdcIntoEditor('.', 'Inserted half space'); break
-    case 'insert.line_break': insertMdcIntoEditor('!', 'Inserted line break'); break
-    case 'insert.page_break': insertMdcIntoEditor('!!', 'Inserted page break'); break
+    case 'insert.line_break': await editor?.insertNewLine(); editor?.focus(); parseResult.value = 'Inserted line break'; break
+    case 'insert.page_break': await editor?.insertPageBreak(); editor?.focus(); parseResult.value = 'Inserted page break'; break
     case 'insert.next_line_number':
       await editor?.insertNextLineNumber()
       editor?.focus()

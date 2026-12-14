@@ -650,3 +650,82 @@ fn sign_flags_center_group_and_legacy_ligature_mutations_work() {
     assert!(legacy_ligature(&mut lig2, false).applied);
     assert_eq!(lig2.state().mdc, "A1&&&G17");
 }
+
+#[test]
+fn line_alignment_matches_java_editor_workflow() {
+    let compact = |s: &EditorSession| s.state().mdc.split_whitespace().collect::<String>();
+
+    // Reading alignment per line, including mixed selection and line-start boundary.
+    let mut s = EditorSession::new();
+    s.set_mdc("A1-![align=center]B1-!C1", false);
+    s.move_caret(0, false);
+    assert_eq!(s.get_line_alignment_at_caret(), Some(LineAlignment::Center));
+    s.move_caret(3, false);
+    assert_eq!(s.get_line_alignment_at_caret(), Some(LineAlignment::Start));
+    s.select_range_in_scope(&[], 0, 3);
+    assert_eq!(s.get_line_alignment_at_caret(), None);
+    s.select_range_in_scope(&[], 0, 2);
+    assert_eq!(s.get_line_alignment_at_caret(), Some(LineAlignment::Center));
+
+    // Multi-line selection updates all touched lines in one undo step and keeps selection.
+    let mut multi = EditorSession::new();
+    multi.set_mdc("A1-!B1-!C1-!", false);
+    multi.select_range_in_scope(&[], 1, 4);
+    assert!(multi.set_line_alignment(LineAlignment::Justify));
+    assert_eq!(compact(&multi), "A1-![align=justify]B1-![align=justify]C1-!");
+    assert_eq!(multi.get_line_alignment_at_caret(), Some(LineAlignment::Justify));
+    assert_eq!(multi.selection_range(), (1, 4));
+    multi.undo();
+    assert_eq!(compact(&multi), "A1-!B1-!C1-!");
+
+    // Last line inherits alignment from previous line: no extra break when matching,
+    // and gets an explicit break when changed back to Start.
+    let mut inherit = EditorSession::new();
+    inherit.set_mdc("A1-!B1", false);
+    inherit.select_range_in_scope(&[], 0, 3);
+    assert!(inherit.set_line_alignment(LineAlignment::Justify));
+    assert_eq!(compact(&inherit), "A1-![align=justify]B1");
+
+    inherit.move_caret(3, false);
+    assert_eq!(inherit.get_line_alignment_at_caret(), Some(LineAlignment::Justify));
+    assert!(!inherit.set_line_alignment(LineAlignment::Justify));
+    assert!(inherit.set_line_alignment(LineAlignment::Start));
+    assert_eq!(compact(&inherit), "A1-![align=justify]B1-!");
+
+    // Inside a zone, alignment edits the zone's lines; inside a cartouche, the enclosing lines.
+    let mut zoned = EditorSession::new();
+    zoned.set_mdc("A1-%zone(B1-!B2)-A2", false);
+    zoned.move_caret_path(vec![1, 0, 0], false);
+    assert!(zoned.set_line_alignment(LineAlignment::End));
+    assert_eq!(compact(&zoned), "A1-%zone(B1-![align=end]B2)-A2");
+    zoned.move_caret(2, false);
+    assert_eq!(zoned.get_line_alignment_at_caret(), Some(LineAlignment::End));
+    zoned.move_caret_path(vec![2], false);
+    assert_eq!(zoned.get_line_alignment_at_caret(), Some(LineAlignment::Start));
+
+    let mut cartouched = EditorSession::new();
+    cartouched.set_mdc("<-A1->-!B1", false);
+    cartouched.move_caret_path(vec![0, 0, 1], false);
+    assert!(cartouched.set_line_alignment(LineAlignment::Justify));
+    assert_eq!(compact(&cartouched), "<-A1->-![align=justify]B1");
+
+    // Inserting a line break keeps the current line's alignment (including inherited alignment).
+    let mut split = EditorSession::new();
+    split.set_mdc("A1-A2-![align=justify]B1", false);
+    split.move_caret(1, false);
+    split.insert_new_line();
+    assert_eq!(compact(&split), "A1-![align=justify]A2-![align=justify]B1");
+
+    let mut end_line = EditorSession::new();
+    end_line.set_mdc("A1-![align=justify]B1", false);
+    end_line.move_caret(3, false);
+    end_line.insert_new_line();
+    assert_eq!(compact(&end_line), "A1-![align=justify]B1-![align=justify]");
+
+    // Page break inside a zone becomes a line break keeping the zone line's alignment.
+    let mut zone_page = EditorSession::new();
+    zone_page.set_mdc("%zone(A1-![align=justify]B1)", false);
+    zone_page.move_caret_path(vec![0, 0, 3], false);
+    zone_page.insert_page_break();
+    assert_eq!(compact(&zone_page), "%zone(A1-![align=justify]B1-![align=justify])");
+}

@@ -799,6 +799,8 @@ pub(crate) fn editor_command(
             .layout,
         "cartouche" => win_state.session.cartouche().layout,
         "toggleRed" => win_state.session.toggle_red().layout,
+        "insertNewLine" => win_state.session.insert_new_line().layout,
+        "insertPageBreak" => win_state.session.insert_page_break().layout,
         "insertTab" => win_state.session.insert_tab().layout,
         "moveTabToNextStop" => {
             changed = win_state.session.move_tab_to_next_stop();

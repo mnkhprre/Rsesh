@@ -35,6 +35,7 @@ fn trailing_alignment_marker_does_not_add_an_extra_visual_line() {
     let mut style = jsesh_rust::render::style::JSeshStyle::default();
     style.geometry.wrap_width = 200.0;
     let justify = jsesh_rust::mdcreader::parse_mdc_structural(mdc).expect("parse justification");
+    let explicit_break = jsesh_rust::mdcreader::parse_mdc_structural("A1-!").expect("parse line break");
     let plain = jsesh_rust::mdcreader::parse_mdc_structural("A1").expect("parse plain line");
     let provider = jsesh_rust::render::default_glyph_provider();
     let measurer = jsesh_rust::render::text::ApproximateTextMeasurer;
@@ -45,6 +46,13 @@ fn trailing_alignment_marker_does_not_add_an_extra_visual_line() {
         &measurer,
     )
     .expect("layout trailing justification");
+    let explicit_break = jsesh_rust::render::lay_out_model(
+        &explicit_break,
+        style.clone(),
+        jsesh_rust::render::default_glyph_provider(),
+        &measurer,
+    )
+    .expect("layout explicit break");
     let plain = jsesh_rust::render::lay_out_model(
         &plain,
         style,
@@ -54,7 +62,8 @@ fn trailing_alignment_marker_does_not_add_an_extra_visual_line() {
     .expect("layout plain line");
 
     assert_eq!(justified.view.height, plain.view.height);
-    assert_eq!(justified.view.width, plain.view.width);
+    assert_eq!(justified.view.height, explicit_break.view.height);
+    assert_eq!(justified.view.width, explicit_break.view.width);
     assert!(justified.view.subviews.iter().any(|view| matches!(
         view.model,
         jsesh_rust::render::view::ViewModel::LineBreak(ref line_break)

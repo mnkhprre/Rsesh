@@ -319,6 +319,8 @@ const insertMdc = (mdc) => runCommand('insertMdc', mdc)
 const group = (separator) => runCommand('group', separator)
 const cartouche = () => runCommand('cartouche')
 const toggleRed = () => runCommand('toggleRed')
+const insertNewLine = () => runCommand('insertNewLine')
+const insertPageBreak = () => runCommand('insertPageBreak')
 const insertTab = () => runCommand('insertTab')
 const moveTabToNextStop = () => runCommand('moveTabToNextStop').then(r => !!r?.changed)
 const moveTabToPreviousStop = () => runCommand('moveTabToPreviousStop').then(r => !!r?.changed)
@@ -428,6 +430,8 @@ defineExpose({
   group,
   cartouche,
   toggleRed,
+  insertNewLine,
+  insertPageBreak,
   insertTab,
   moveTabToNextStop,
   moveTabToPreviousStop,
