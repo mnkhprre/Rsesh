@@ -5,10 +5,18 @@ use tauri::menu::{
 };
 use tauri::{Manager, Wry};
 
+pub struct LineAlignmentMenuItems {
+    pub start: CheckMenuItem<Wry>,
+    pub center: CheckMenuItem<Wry>,
+    pub end: CheckMenuItem<Wry>,
+    pub justify: CheckMenuItem<Wry>,
+}
+
 pub struct AppMenuState {
     pub open_recent: Mutex<Option<Submenu<Wry>>>,
     pub recent_paths: Mutex<Vec<String>>,
     pub inner_cursor_item: Mutex<Option<CheckMenuItem<Wry>>>,
+    pub line_alignment_items: Mutex<Option<LineAlignmentMenuItems>>,
 }
 
 impl Default for AppMenuState {
@@ -17,6 +25,7 @@ impl Default for AppMenuState {
             open_recent: Mutex::new(None),
             recent_paths: Mutex::new(Vec::new()),
             inner_cursor_item: Mutex::new(None),
+            line_alignment_items: Mutex::new(None),
         }
     }
 }
@@ -28,6 +37,31 @@ pub fn sync_inner_cursor_menu(app: &tauri::AppHandle, checked: bool) {
     if let Ok(guard) = state.inner_cursor_item.lock() {
         if let Some(item) = guard.as_ref() {
             let _ = item.set_checked(checked);
+        }
+    };
+}
+
+pub fn sync_line_alignment_menu(
+    app: &tauri::AppHandle,
+    alignment: Option<jsesh_rust::LineAlignment>,
+) {
+    let Some(state) = app.try_state::<AppMenuState>() else {
+        return;
+    };
+    if let Ok(guard) = state.line_alignment_items.lock() {
+        if let Some(items) = guard.as_ref() {
+            let _ = items
+                .start
+                .set_checked(alignment == Some(jsesh_rust::LineAlignment::Start));
+            let _ = items
+                .center
+                .set_checked(alignment == Some(jsesh_rust::LineAlignment::Center));
+            let _ = items
+                .end
+                .set_checked(alignment == Some(jsesh_rust::LineAlignment::End));
+            let _ = items
+                .justify
+                .set_checked(alignment == Some(jsesh_rust::LineAlignment::Justify));
         }
     };
 }
@@ -421,11 +455,33 @@ pub fn build_app_menu(app: &tauri::AppHandle) -> tauri::Result<Menu<Wry>> {
         .item(&MenuItemBuilder::with_id("format.philology.markers", "Start/End Marker & Arrows…").build(app)?)
         .build()?;
 
+    let align_start = CheckMenuItemBuilder::with_id("format.line_alignment.start", "Start")
+        .checked(true)
+        .build(app)?;
+    let align_center = CheckMenuItemBuilder::with_id("format.line_alignment.center", "Centred")
+        .checked(false)
+        .build(app)?;
+    let align_end = CheckMenuItemBuilder::with_id("format.line_alignment.end", "End")
+        .checked(false)
+        .build(app)?;
+    let align_justify = CheckMenuItemBuilder::with_id("format.line_alignment.justify", "Justified")
+        .checked(false)
+        .build(app)?;
+    if let Some(menu_state) = app.try_state::<AppMenuState>() {
+        if let Ok(mut guard) = menu_state.line_alignment_items.lock() {
+            *guard = Some(LineAlignmentMenuItems {
+                start: align_start.clone(),
+                center: align_center.clone(),
+                end: align_end.clone(),
+                justify: align_justify.clone(),
+            });
+        }
+    }
     let line_alignment_menu = SubmenuBuilder::new(app, "Line Alignment")
-        .item(&MenuItemBuilder::with_id("format.line_alignment.start", "Start").build(app)?)
-        .item(&MenuItemBuilder::with_id("format.line_alignment.center", "Center").build(app)?)
-        .item(&MenuItemBuilder::with_id("format.line_alignment.end", "End").build(app)?)
-        .item(&MenuItemBuilder::with_id("format.line_alignment.justify", "Justify").build(app)?)
+        .item(&align_start)
+        .item(&align_center)
+        .item(&align_end)
+        .item(&align_justify)
         .build()?;
 
     let word_menu = SubmenuBuilder::new(app, "Word and Grammar")

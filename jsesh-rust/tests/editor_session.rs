@@ -729,3 +729,37 @@ fn line_alignment_matches_java_editor_workflow() {
     zone_page.insert_page_break();
     assert_eq!(compact(&zone_page), "%zone(A1-![align=justify]B1-![align=justify])");
 }
+
+#[test]
+fn editor_state_exposes_line_alignment_and_zone_flow_at_caret() {
+    let mut session = EditorSession::new();
+    session.set_mdc(
+        "A1-![align=justify]B1-!%zone[layout=columns,dir=rl](C1-![align=center]D1)",
+        false,
+    );
+
+    // Line 1: Justify, document default horizontal LTR.
+    session.move_caret(0, false);
+    let st = session.state();
+    assert_eq!(st.line_alignment, Some(LineAlignment::Justify));
+    assert!(!st.caret_vertical);
+    assert!(!st.caret_right_to_left);
+
+    // Mixed selection spanning line 1 (Justify) and line 2 (Start) -> None.
+    session.move_caret(3, true);
+    assert_eq!(session.state().line_alignment, None);
+
+    // Inside vertical RTL zone: caret flow reflects zone, alignment reflects zone's column.
+    session.move_caret_path(vec![4, 0, 0], false);
+    let zone_st = session.state();
+    assert_eq!(zone_st.line_alignment, Some(LineAlignment::Center));
+    assert!(zone_st.caret_vertical);
+    assert!(zone_st.caret_right_to_left);
+
+    // Back outside the zone: returns to horizontal LTR.
+    session.move_caret_path(vec![5], false);
+    let outside = session.state();
+    assert!(!outside.caret_vertical);
+    assert!(!outside.caret_right_to_left);
+}
+

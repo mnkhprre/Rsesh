@@ -100,6 +100,10 @@ fn main() {
                                 window.app_handle(),
                                 win_state.session.inner_cursor(),
                             );
+                            menu::sync_line_alignment_menu(
+                                window.app_handle(),
+                                win_state.session.get_line_alignment_at_caret(),
+                            );
                         }
                     }
                 }
@@ -145,6 +149,7 @@ fn main() {
             signs::export_sign_info_xml_command,
             signs::search_signs,
             signs::list_sign_families,
+            signs::list_basic_hieroglyph_groups,
             signs::list_signs_for_family,
             signs::get_glyph_shape,
             signs::render_sign_glyphs_batch,
@@ -989,5 +994,29 @@ mod tests {
         assert!(rtf_str.contains("Courier"));
 
         let _ = std::fs::remove_dir_all(&temp_dir);
+    }
+
+    #[test]
+    fn basic_hieroglyph_groups_match_gardiner_families_and_shape_lists() {
+        let sign_db = shared_sign_database().expect("sign database");
+        let groups =
+            crate::signs::list_basic_hieroglyph_groups_helper(&*sign_db).expect("groups");
+        assert_eq!(groups.len(), 32);
+        assert_eq!(groups[0].id, "A");
+        assert_eq!(groups[0].label, "A. Man and his occupations");
+        assert_eq!(groups[0].codes.len(), 58);
+        assert_eq!(groups[0].codes[0], "A1");
+        assert_eq!(groups[0].codes[1], "A2");
+        assert_eq!(groups[0].codes[9], "A10");
+        assert_eq!(groups[28].id, "NL");
+        assert_eq!(groups[29].id, "TALL NARROW");
+        assert_eq!(groups[29].label, "Tall Narrow Signs");
+        assert!(!groups[29].codes.is_empty());
+        assert_eq!(groups[30].id, "LOW BROAD");
+        assert_eq!(groups[30].label, "Low Broad Signs");
+        assert!(!groups[30].codes.is_empty());
+        assert_eq!(groups[31].id, "LOW NARROW");
+        assert_eq!(groups[31].label, "Low Narrow Signs");
+        assert!(!groups[31].codes.is_empty());
     }
 }

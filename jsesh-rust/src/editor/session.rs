@@ -107,6 +107,9 @@ pub struct EditorState {
     pub in_cartouche: bool,
     pub has_sign_at_caret: bool,
     pub line_mdc: String,
+    pub line_alignment: Option<LineAlignment>,
+    pub caret_right_to_left: bool,
+    pub caret_vertical: bool,
 }
 
 /// Style options relevant to editing (`text_direction`, `text_orientation`).
@@ -211,6 +214,9 @@ impl EditorSession {
             in_cartouche: self.in_cartouche(),
             has_sign_at_caret: self.has_sign_at_caret(),
             line_mdc: self.current_line_mdc(),
+            line_alignment: self.get_line_alignment_at_caret(),
+            caret_right_to_left: self.text_direction_at_caret() == TextDirection::RightToLeft,
+            caret_vertical: self.text_orientation_at_caret() == TextOrientation::Vertical,
         }
     }
 
@@ -386,6 +392,109 @@ impl EditorSession {
 
     pub fn is_right_to_left(&self) -> bool {
         self.options.text_direction == Some(TextDirection::RightToLeft)
+    }
+
+    /// Enclosing zones around the caret, innermost first.
+    fn enclosing_zones(&self) -> Vec<&crate::model::Zone> {
+        let mut zones = Vec::new();
+        let mut current: &[TopItem] = &self.text.top_items;
+        let path = &self.caret_path;
+        let mut idx = 0usize;
+        while idx + 1 < path.len() {
+            let item_idx = path[idx];
+            let Some(item) = current.get(item_idx) else {
+                break;
+            };
+            match item {
+                TopItem::Zone(z) if path.get(idx + 1) == Some(&0) => {
+                    zones.push(z);
+                    current = &z.content.items;
+                    idx += 2;
+                }
+                TopItem::Cartouche(c) if path.get(idx + 1) == Some(&0) => {
+                    current = &c.text.top_items;
+                    idx += 2;
+                }
+                TopItem::Cadrat(cad) if idx + 4 < path.len() => {
+                    let r = path[idx + 1];
+                    let e = path[idx + 2];
+                    let slot = path[idx + 3];
+                    let Some(hb) = cad.h_boxes.get(r) else {
+                        break;
+                    };
+                    let Some(el) = hb.elements.get(e) else {
+                        break;
+                    };
+                    match el {
+                        TopItem::Insert(ins) if slot <= 1 => {
+                            current = if slot == 0 {
+                                &ins.first_items
+                            } else {
+                                &ins.second_items
+                            };
+                        }
+                        TopItem::Stack(st) if slot <= 1 => {
+                            current = if slot == 0 {
+                                &st.first_items
+                            } else {
+                                &st.second_items
+                            };
+                        }
+                        _ => break,
+                    }
+                    idx += 4;
+                }
+                _ => break,
+            }
+        }
+        zones.reverse();
+        zones
+    }
+
+    /// Effective text orientation at the caret, matching `JMDCEditorWorkflow.getTextOrientationAtCaret`.
+    pub fn text_orientation_at_caret(&self) -> TextOrientation {
+        for zone in self.enclosing_zones() {
+            for (name, val) in zone.properties.layout_settings.iter().rev() {
+                if name == "layout" {
+                    if let crate::layout_settings::SettingValue::Orientation(o) = *val {
+                        return match o {
+                            crate::layout_settings::LayoutOrientation::Horizontal => {
+                                TextOrientation::Horizontal
+                            }
+                            crate::layout_settings::LayoutOrientation::Vertical => {
+                                TextOrientation::Vertical
+                            }
+                        };
+                    }
+                }
+            }
+        }
+        self.options
+            .text_orientation
+            .unwrap_or(TextOrientation::Horizontal)
+    }
+
+    /// Effective text direction at the caret, matching `JMDCEditorWorkflow.getTextDirectionAtCaret`.
+    pub fn text_direction_at_caret(&self) -> TextDirection {
+        for zone in self.enclosing_zones() {
+            for (name, val) in zone.properties.layout_settings.iter().rev() {
+                if name == "dir" {
+                    if let crate::layout_settings::SettingValue::Direction(d) = *val {
+                        return match d {
+                            crate::layout_settings::LayoutDirection::LeftToRight => {
+                                TextDirection::LeftToRight
+                            }
+                            crate::layout_settings::LayoutDirection::RightToLeft => {
+                                TextDirection::RightToLeft
+                            }
+                        };
+                    }
+                }
+            }
+        }
+        self.options
+            .text_direction
+            .unwrap_or(TextDirection::LeftToRight)
     }
 
     pub fn arrow_context(&self) -> ArrowContext {

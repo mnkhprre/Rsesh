@@ -35,14 +35,17 @@
     <!-- JSesh Document Toolbar -->
     <EditorToolbar
       v-if="showToolbar"
+      ref="editorToolbarRef"
       :wysiwyg-state="wysiwygState"
       :arrow-key-policy="appPreferences.other.arrowKeyPolicy"
       :editor-arrow-direction="editorArrowDirection"
       :editor-arrow-orientation="editorArrowOrientation"
       :zoom="zoom"
       :show-palette="showPalette"
+      :is-dark="appPreferences.other.theme === 'DARK'"
       @set-input-mode="setEditorInputMode"
       @line-number-click="handleLineNumberToolbarClick"
+      @set-line-alignment="setEditorLineAlignment"
       @execute-command="executeCommand"
       @toggle-arrow-direction="toggleEditorArrowDirection"
       @toggle-arrow-orientation="toggleEditorArrowOrientation"
@@ -321,7 +324,7 @@
         <span class="status-badge">{{ inputModeLabel(wysiwygState.inputMode) }}</span>
         <code v-if="wysiwygState.code" class="status-chip status-code">{{ wysiwygState.code }}</code>
         <span v-if="wysiwygState.separator && wysiwygState.separator !== ' '" class="status-chip">{{ wysiwygState.separator }}</span>
-        <span class="status-msg">{{ parseResult || 'Ready' }}</span>
+        <span class="status-msg">{{ basicHieroHoverMessage || parseResult || 'Ready' }}</span>
       </div>
       <div class="status-right">
         <span v-if="wysiwygState.innerCursor" class="status-tag">Inner</span>
@@ -329,6 +332,16 @@
         <span v-if="wysiwygState.inCartouche" class="status-tag">Cartouche</span>
         <span v-if="wysiwygState.selection > 0" class="status-tag">{{ wysiwygState.selection }} selected</span>
         <span v-if="wysiwygState.mdc || mdcInput" class="status-mdc">{{ wysiwygState.mdc || mdcInput }}</span>
+        <BasicHieroglyphsMenu
+          ref="basicHieroglyphsMenuRef"
+          :in-tauri="inTauri"
+          :is-dark="appPreferences.other.theme === 'DARK'"
+          :glyph-folder="appPreferences.fonts.glyphFolder"
+          :families="families"
+          :all-signs="allSigns"
+          @insert-sign="insertPaletteSign"
+          @hover-sign="onBasicHieroHover"
+        />
       </div>
     </div>
   </div>
@@ -344,6 +357,7 @@ import JSeshEditor from './JSeshEditor.vue'
 import FallbackMenuBar from './FallbackMenuBar.vue'
 import { installFontMetrics } from './font-metrics.js'
 import EditorToolbar from './EditorToolbar.vue'
+import BasicHieroglyphsMenu from './BasicHieroglyphsMenu.vue'
 import SignPalettePane from './SignPalettePane.vue'
 import EditorContextMenu from './EditorContextMenu.vue'
 import AboutDialog from './AboutDialog.vue'
@@ -591,6 +605,10 @@ const glossaryEntries = ref([])
 const glossaryInitialMdc = ref('')
 const glossaryInitialError = ref('')
 
+const editorToolbarRef = ref(null)
+const basicHieroglyphsMenuRef = ref(null)
+const basicHieroHoverMessage = ref('')
+
 const wysiwygEditor = ref(null)
 const wysiwygState = ref({
   mdc: 'A1 A2 G17',
@@ -611,6 +629,9 @@ const wysiwygState = ref({
   inCartouche: false,
   hasSignAtCaret: false,
   lineMdc: '',
+  lineAlignment: 'START',
+  caretRightToLeft: false,
+  caretVertical: false,
 })
 const selectedItemCount = ref(0)
 const editorArrowDirection = ref('LEFT_TO_RIGHT')
@@ -663,6 +684,31 @@ const zoomReset = () => { zoom.value = 1.0 }
 
 const closeTransientPopups = () => {
   contextMenu.value.visible = false
+  editorToolbarRef.value?.closePopups?.()
+  basicHieroglyphsMenuRef.value?.close?.()
+}
+
+const setEditorLineAlignment = async (alignment) => {
+  const editor = wysiwygEditor.value
+  if (!editor) return
+  await editor.setLineAlignment(alignment)
+  editor.focus()
+}
+
+const onBasicHieroHover = (code) => {
+  if (!code) {
+    basicHieroHoverMessage.value = ''
+    return
+  }
+  const info = allSigns.value.find((s) => s.code === code)
+  if (!info) {
+    basicHieroHoverMessage.value = code
+    return
+  }
+  const parts = [code]
+  if (info.values?.length) parts.push(info.values.slice(0, 4).join(', '))
+  if (info.name_en && info.name_en !== code) parts.push(info.name_en)
+  basicHieroHoverMessage.value = parts.join(' — ')
 }
 
 const openContextMenu = (event) => {
@@ -2430,6 +2476,9 @@ const executeCommand = async (id) => {
       nextTick(() => {
         signPalettePaneRef.value?.focusSearch()
       })
+      break
+    case 'insert.basic_hieroglyphs':
+      basicHieroglyphsMenuRef.value?.toggle?.()
       break
     case 'insert.mode.hieroglyphs': await setEditorInputMode('HIEROGLYPHS'); break
     case 'insert.mode.latin': await setEditorInputMode('LATIN'); break

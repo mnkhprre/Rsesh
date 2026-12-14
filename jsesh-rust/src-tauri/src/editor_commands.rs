@@ -319,6 +319,11 @@ pub(crate) fn ensure_editor_window<'a>(
     })
 }
 
+fn sync_editor_menus(app: &tauri::AppHandle, session: &jsesh_rust::editor::EditorSession) {
+    menu::sync_inner_cursor_menu(app, session.inner_cursor());
+    menu::sync_line_alignment_menu(app, session.get_line_alignment_at_caret());
+}
+
 pub(crate) fn build_editor_snapshot(
     win_state: &mut EditorWindowState,
     force_render: bool,
@@ -500,7 +505,7 @@ pub(crate) fn editor_set_mdc(
         win_state.session.set_mdc("", undo);
     }
     win_state.last_found_index = None;
-    menu::sync_inner_cursor_menu(&app, win_state.session.inner_cursor());
+    sync_editor_menus(&app, &win_state.session);
     let snapshot = build_editor_snapshot(win_state, true, &glyphs_state.0, data_dir)?;
     Ok(EditorSetMdcResponse {
         parsed_ok,
@@ -609,6 +614,7 @@ pub(crate) fn editor_set_options(
             layout_needed = true;
         }
     }
+    sync_editor_menus(&app, &win_state.session);
     build_editor_snapshot(win_state, layout_needed, &glyphs_state.0, data_dir)
 }
 
@@ -661,7 +667,7 @@ pub(crate) fn editor_render(
     if let Some(v) = show_page_limits {
         win_state.show_page_limits = v;
     }
-    menu::sync_inner_cursor_menu(&app, win_state.session.inner_cursor());
+    sync_editor_menus(&app, &win_state.session);
     build_editor_snapshot(win_state, true, &glyphs_state.0, data_dir)
 }
 
@@ -692,7 +698,7 @@ pub(crate) fn editor_handle_key(
     let (handled, change) = win_state.session.handle_key(&key_input);
     let snapshot = match change {
         Some(ch) => {
-            menu::sync_inner_cursor_menu(&app, win_state.session.inner_cursor());
+            sync_editor_menus(&app, &win_state.session);
             Some(build_editor_snapshot(
                 win_state,
                 ch.layout,
@@ -755,6 +761,7 @@ pub(crate) fn editor_mouse_down(
         )],
     };
     let ch = win_state.session.move_caret_path(path, extend);
+    sync_editor_menus(&app, &win_state.session);
     build_editor_snapshot(win_state, ch.layout, &glyphs_state.0, data_dir)
 }
 
@@ -884,7 +891,7 @@ pub(crate) fn editor_command(
         }
         other => return Err(format!("Unknown editor command: {other}")),
     };
-    menu::sync_inner_cursor_menu(&app, win_state.session.inner_cursor());
+    sync_editor_menus(&app, &win_state.session);
     let snapshot = build_editor_snapshot(win_state, layout, &glyphs_state.0, data_dir)?;
     Ok(EditorCommandResponse { changed, snapshot })
 }
@@ -1035,7 +1042,7 @@ pub(crate) fn editor_mutate(
             other => return Err(format!("Unknown editor mutation: {other}")),
         }
     };
-    menu::sync_inner_cursor_menu(&app, win_state.session.inner_cursor());
+    sync_editor_menus(&app, &win_state.session);
     let snapshot = build_editor_snapshot(win_state, outcome.applied, &glyphs_state.0, data_dir)?;
     Ok(EditorMutateResponse {
         applied: outcome.applied,
@@ -1166,6 +1173,7 @@ pub(crate) fn editor_find_in_document(
         &*sign_db_state.0,
     );
     win_state.last_found_index = outcome.item_index;
+    sync_editor_menus(&app, &win_state.session);
     let snapshot = build_editor_snapshot(win_state, false, &glyphs_state.0, data_dir)?;
     Ok(EditorFindResponse {
         found: outcome.found,

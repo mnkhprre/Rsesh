@@ -61,6 +61,7 @@ export const COMMAND_CATALOG = [
 
   // Insert
   { id: 'insert.choose_sign', label: 'Choose Sign from List…', menuPath: 'Insert ▸ Choose Sign from List…', shortcut: 'Mod+U', oldPaths: ['Edit ▸ Choose Sign from List'], keywords: ['palette', 'gardiner', 'search'] },
+  { id: 'insert.basic_hieroglyphs', label: 'Basic Hieroglyphs', menuPath: 'Status bar ▸ Basic Hieroglyphs', shortcut: '', oldPaths: ['Status bar ▸ Basic Hieroglyphs'], keywords: ['basic', 'hieroglyphs', 'gardiner', 'family', 'tall narrow', 'low broad', 'low narrow', 'menu'] },
   { id: 'insert.mode.hieroglyphs', label: 'Input Mode: Hieroglyphs', menuPath: 'Insert ▸ Input Mode ▸ Hieroglyphs', shortcut: 'Mod+Shift+H', oldPaths: ['Edit ▸ Hieroglyphs'], keywords: ['mode', 'mdc'] },
   { id: 'insert.mode.latin', label: 'Input Mode: Latin', menuPath: 'Insert ▸ Input Mode ▸ Latin', shortcut: 'Mod+Shift+L', oldPaths: ['Edit ▸ Latin'], keywords: ['mode', 'text', '+l'] },
   { id: 'insert.mode.italic', label: 'Input Mode: Italic', menuPath: 'Insert ▸ Input Mode ▸ Italic', shortcut: 'Mod+I', oldPaths: ['Edit ▸ Italic'], keywords: ['mode', 'text', '+i'] },

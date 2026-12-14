@@ -233,10 +233,10 @@
         <div class="menu-submenu">
           <button>Line Alignment ▸</button>
           <div class="menu-submenu-items">
-            <button @click="$emit('execute-command', 'format.line_alignment.start')">Start</button>
-            <button @click="$emit('execute-command', 'format.line_alignment.center')">Center</button>
-            <button @click="$emit('execute-command', 'format.line_alignment.end')">End</button>
-            <button @click="$emit('execute-command', 'format.line_alignment.justify')">Justify</button>
+            <button @click="$emit('execute-command', 'format.line_alignment.start')">{{ wysiwygState.lineAlignment === 'START' ? '✓ ' : '' }}Start</button>
+            <button @click="$emit('execute-command', 'format.line_alignment.center')">{{ wysiwygState.lineAlignment === 'CENTER' ? '✓ ' : '' }}Centred</button>
+            <button @click="$emit('execute-command', 'format.line_alignment.end')">{{ wysiwygState.lineAlignment === 'END' ? '✓ ' : '' }}End</button>
+            <button @click="$emit('execute-command', 'format.line_alignment.justify')">{{ wysiwygState.lineAlignment === 'JUSTIFY' ? '✓ ' : '' }}Justified</button>
           </div>
         </div>
         <button @click="$emit('execute-command', 'format.rotation')">Rotation…</button>

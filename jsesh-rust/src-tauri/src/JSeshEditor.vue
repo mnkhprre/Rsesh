@@ -88,6 +88,9 @@ const state = ref({
   inCartouche: false,
   hasSignAtCaret: false,
   lineMdc: '',
+  lineAlignment: 'START',
+  caretRightToLeft: false,
+  caretVertical: false,
 })
 
 let queue = Promise.resolve()

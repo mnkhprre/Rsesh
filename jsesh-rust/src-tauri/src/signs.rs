@@ -79,6 +79,12 @@ pub(crate) fn list_sign_families_json(db: &dyn SignDatabase) -> Result<String, S
     serde_json::to_string(&families).map_err(|e| e.to_string())
 }
 
+pub(crate) fn list_basic_hieroglyph_groups_helper(
+    db: &dyn SignDatabase,
+) -> Result<Vec<jsesh_rust::BasicHieroglyphGroup>, String> {
+    jsesh_rust::basic_hieroglyph_groups(db).map_err(|e| format!("{e:?}"))
+}
+
 pub(crate) fn list_signs_for_family_json(
     db: &dyn SignDatabase,
     family: &str,
@@ -246,6 +252,14 @@ pub(crate) fn list_sign_families(
     state: tauri::State<SignDatabaseState>,
 ) -> Result<String, String> {
     list_sign_families_json(&*state.0)
+}
+
+/// List the ordered "Basic Hieroglyphs" popup menu groups (Gardiner families + shape groups).
+#[tauri::command]
+pub(crate) fn list_basic_hieroglyph_groups(
+    state: tauri::State<SignDatabaseState>,
+) -> Result<Vec<jsesh_rust::BasicHieroglyphGroup>, String> {
+    list_basic_hieroglyph_groups_helper(&*state.0)
 }
 
 /// List signs belonging to a Gardiner family (`A`, `Aa`, `NL`, etc.).

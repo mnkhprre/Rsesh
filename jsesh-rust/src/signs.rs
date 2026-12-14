@@ -1,6 +1,7 @@
 use crate::model::*;
 use std::cmp::Ordering;
 use std::collections::HashMap;
+use std::sync::OnceLock;
 
 fn strip_us_prefix(code: &str) -> &str {
     let bytes = code.as_bytes();
@@ -748,6 +749,78 @@ impl SignDatabase for InMemorySignDatabase {
     fn low_narrow_signs(&self) -> Vec<String> {
         self.low_narrow.clone()
     }
+}
+
+/// One entry in the JSesh "Basic Hieroglyphs" popup menu (a Gardiner family or shape group).
+#[derive(Debug, Clone, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct BasicHieroglyphGroup {
+    pub id: String,
+    pub label: String,
+    pub codes: Vec<String>,
+}
+
+const BASIC_GARDINER_CODES_TXT: &str =
+    include_str!("../resources/jsesh/signcodes/basicGardinerCodes.txt");
+
+fn basic_gardiner_code_map() -> &'static HashMap<String, Vec<String>> {
+    static MAP: OnceLock<HashMap<String, Vec<String>>> = OnceLock::new();
+    MAP.get_or_init(|| {
+        let mut map: HashMap<String, Vec<String>> = HashMap::new();
+        for token in BASIC_GARDINER_CODES_TXT.split_whitespace() {
+            let Some(parts) = parse_gardiner_code_exact(token) else {
+                continue;
+            };
+            let family = GARDINER_FAMILIES[parts.family_index].to_string();
+            map.entry(family).or_default().push(token.to_string());
+        }
+        for codes in map.values_mut() {
+            codes.sort_by(|a, b| compare_mdc_codes(a, b));
+        }
+        map
+    })
+}
+
+/// Basic Gardiner sign codes for a family in Manuel de Codage order
+/// (`ManuelDeCodage.getBasicGardinerCodesForFamily`).
+pub fn basic_gardiner_codes_for_family(family_code: &str) -> Vec<String> {
+    basic_gardiner_code_map()
+        .get(family_code.trim())
+        .cloned()
+        .unwrap_or_default()
+}
+
+/// Ordered groups for the JSesh "Basic Hieroglyphs" popup menu
+/// (`JSeshViewCore.buildHieroglyphicMenus`): all Gardiner families followed by
+/// Tall Narrow Signs, Low Broad Signs, and Low Narrow Signs.
+pub fn basic_hieroglyph_groups(db: &dyn SignDatabase) -> ModelResult<Vec<BasicHieroglyphGroup>> {
+    let families = db.list_sign_families()?;
+    let mut groups = Vec::with_capacity(families.len() + 3);
+    for (code, description) in families {
+        let label = format!("{code}. {description}");
+        let codes = basic_gardiner_codes_for_family(&code);
+        groups.push(BasicHieroglyphGroup {
+            id: code,
+            label,
+            codes,
+        });
+    }
+    groups.push(BasicHieroglyphGroup {
+        id: "TALL NARROW".to_string(),
+        label: "Tall Narrow Signs".to_string(),
+        codes: db.tall_narrow_signs(),
+    });
+    groups.push(BasicHieroglyphGroup {
+        id: "LOW BROAD".to_string(),
+        label: "Low Broad Signs".to_string(),
+        codes: db.low_broad_signs(),
+    });
+    groups.push(BasicHieroglyphGroup {
+        id: "LOW NARROW".to_string(),
+        label: "Low Narrow Signs".to_string(),
+        codes: db.low_narrow_signs(),
+    });
+    Ok(groups)
 }
 
 /// Convenience function to create a sign database instance
