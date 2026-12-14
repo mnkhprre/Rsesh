@@ -1777,6 +1777,8 @@ const newDocument = async () => {
     dirty: false,
     header: documentHeader.value,
     clearHeader: !documentHeader.value.trim(),
+    dialect: documentHeader.value.trim() ? 'JSESH1' : 'JSESH',
+    philologyIsSign: true,
   })
   parseResult.value = 'New document'
 }
@@ -1792,6 +1794,9 @@ const applySavedGlyResult = async (saved, { updateWorkingDir = false } = {}) => 
   isDirty.value = false
   recordRecentFile(saved.path)
   await wysiwygEditor.value?.render()
+  if (wysiwygEditor.value?.state) {
+    wysiwygState.value = { ...wysiwygEditor.value.state }
+  }
   parseResult.value = 'Saved: ' + saved.path
 }
 
@@ -2341,11 +2346,17 @@ const searchMdcInFolder = async ({ folder, query, mode }) => {
 const applyMdcInputToEditor = async () => {
   const raw = mdcInput.value || ''
   const { header, body } = await splitJSeshHeader(raw)
+  const keepHie = !header.trim() && (
+    wysiwygState.value.philologyIsSign === false
+    || currentFilePath.value.toLowerCase().endsWith('.hie')
+  )
   const res = await setEditorBodyMdc(body, {
     undoable: true,
     dirty: true,
     header,
     clearHeader: !header.trim(),
+    dialect: keepHie ? 'TKSESH' : null,
+    philologyIsSign: keepHie ? false : null,
     recoverOnError: false,
   })
   if (res && !res.parsedOk) {
