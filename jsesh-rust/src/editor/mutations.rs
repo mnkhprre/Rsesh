@@ -932,7 +932,22 @@ pub fn explode_target_group(session: &mut EditorSession) -> MutationOutcome {
                     }
                     Some(TopItem::Philology(p)) => out_items.extend(p.content.iter().cloned()),
                     _ => {
-                        if !cadrat.h_boxes.is_empty() {
+                        if cadrat.h_boxes.len() > 1 {
+                            for hbox in &cadrat.h_boxes {
+                                if hbox.elements.len() == 1 {
+                                    out_items.push(hbox.elements[0].clone());
+                                } else if !hbox.elements.is_empty() {
+                                    out_items.push(TopItem::Cadrat(Cadrat {
+                                        id: uuid::Uuid::new_v4(),
+                                        children: Vec::new(),
+                                        size: 1.0,
+                                        shading: 0,
+                                        state: TopItemState::default(),
+                                        h_boxes: vec![hbox.clone()],
+                                    }));
+                                }
+                            }
+                        } else if !cadrat.h_boxes.is_empty() {
                             for hbox in &cadrat.h_boxes {
                                 for el in &hbox.elements {
                                     push_exploded_inner_element(el, &mut out_items);
