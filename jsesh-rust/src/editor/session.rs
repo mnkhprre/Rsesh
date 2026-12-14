@@ -6,12 +6,16 @@ use serde::{Deserialize, Serialize};
 
 use crate::editor::arrows::{ArrowCommand, ArrowContext, ArrowKeyPolicy};
 use crate::editor::tabs::{edit_tab_line, move_tab_in_line, set_tab_alignment_in_line};
-use crate::mdcreader::parse_mdc_structural;
+use crate::io::{SignIdManager, SignIdPolicy};
+use crate::mdcreader::{
+    parse_mdc_body_with_options, parse_mdc_structural_with_options,
+    parse_mdc_structural_with_recovery, MdcDialect,
+};
 use crate::model::{
     AlphabeticText, Cadrat, DynamicTab, HBox, HieroglyphicText, LineAlignment, LineBreak,
     PageBreak, Superscript, TextDirection, TextOrientation, TopItem, TopItemState,
 };
-use crate::writer::{to_mdc, to_mdc_top_item};
+use crate::writer::{to_mdc_top_item, to_mdc_with_options};
 use uuid::Uuid;
 
 const MAX_UNDO: usize = 200;
@@ -110,6 +114,20 @@ pub struct EditorState {
     pub line_alignment: Option<LineAlignment>,
     pub caret_right_to_left: bool,
     pub caret_vertical: bool,
+    pub sign_ids_numbered: bool,
+    pub max_sign_id: i32,
+    pub philology_is_sign: bool,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct DocumentLoadOutcome {
+    pub applied: bool,
+    pub had_parse_errors: bool,
+    pub parse_errors: Vec<String>,
+    pub sign_ids_numbered: bool,
+    pub max_sign_id: i32,
+    pub philology_is_sign: bool,
 }
 
 /// Style options relevant to editing (`text_direction`, `text_orientation`).
@@ -160,6 +178,8 @@ pub struct EditorSession {
     redo_stack: Vec<Snapshot>,
     retry: Option<Retry>,
     possibilities: PossibilityProvider,
+    sign_ids: SignIdManager,
+    philology_is_sign: bool,
 }
 
 impl Default for EditorSession {
@@ -185,6 +205,8 @@ impl EditorSession {
             redo_stack: Vec::new(),
             retry: None,
             possibilities: Arc::new(|code| vec![code.to_string()]),
+            sign_ids: SignIdManager::new(SignIdPolicy::Unmanaged),
+            philology_is_sign: true,
         }
     }
 
@@ -192,11 +214,27 @@ impl EditorSession {
         self.possibilities = provider;
     }
 
+    pub fn sign_ids(&self) -> &SignIdManager {
+        &self.sign_ids
+    }
+
+    pub fn sign_ids_mut(&mut self) -> &mut SignIdManager {
+        &mut self.sign_ids
+    }
+
+    pub fn philology_is_sign(&self) -> bool {
+        self.philology_is_sign
+    }
+
+    pub fn set_philology_is_sign(&mut self, value: bool) {
+        self.philology_is_sign = value;
+    }
+
     pub fn state(&self) -> EditorState {
         let (_, start, end) = self.effective_scope_selection();
         let scope_len = self.active_scope_items().len();
         EditorState {
-            mdc: to_mdc(&self.text),
+            mdc: to_mdc_with_options(&self.text, self.philology_is_sign),
             code: self.code.clone(),
             separator: self.separator.clone(),
             caret: self.caret(),
@@ -217,6 +255,9 @@ impl EditorSession {
             line_alignment: self.get_line_alignment_at_caret(),
             caret_right_to_left: self.text_direction_at_caret() == TextDirection::RightToLeft,
             caret_vertical: self.text_orientation_at_caret() == TextOrientation::Vertical,
+            sign_ids_numbered: self.sign_ids.is_numbered(),
+            max_sign_id: self.sign_ids.max_id(),
+            philology_is_sign: self.philology_is_sign,
         }
     }
 
@@ -308,12 +349,17 @@ impl EditorSession {
         self.error = None;
         let (scope_path, start, end) = self.current_line_bounds();
         self.save_for_undo();
+        let removed = resolve_scope_items(&self.text, &scope_path)
+            .map(|s| s[start..end].to_vec())
+            .unwrap_or_default();
+        let mut prepared = items.to_vec();
+        self.sign_ids.prepare_replacement(&removed, &mut prepared);
         if let Some(scope_items) = resolve_scope_items_mut(&mut self.text, &scope_path) {
-            scope_items.splice(start..end, items.iter().cloned());
+            scope_items.splice(start..end, prepared.iter().cloned());
         }
-        let trailing_break = usize::from(items.last().is_some_and(TopItem::is_break));
+        let trailing_break = usize::from(prepared.last().is_some_and(TopItem::is_break));
         let mut next = scope_path;
-        next.push(start + items.len().saturating_sub(trailing_break));
+        next.push(start + prepared.len().saturating_sub(trailing_break));
         self.caret_path = canonicalize_path(&self.text, &next, self.granularity);
         self.mark_path = None;
     }
@@ -341,7 +387,7 @@ impl EditorSession {
             top_items: items[start..end].to_vec(),
             metadata: crate::model::ModelMetadata::default(),
         };
-        to_mdc(&slice)
+        to_mdc_with_options(&slice, self.philology_is_sign)
             .trim_end_matches(['\r', '\n'])
             .replace(['\r', '\n'], " ")
     }
@@ -517,11 +563,88 @@ impl EditorSession {
 
     /// Replaces the whole text from MdC. Returns `false` if `mdc` cannot be parsed.
     pub fn set_mdc(&mut self, mdc: &str, undoable: bool) -> bool {
-        let Ok(text) = parse_mdc_structural(mdc) else {
+        let Ok(mut text) = parse_mdc_structural_with_options(
+            mdc,
+            MdcDialect::Other,
+            self.philology_is_sign,
+        ) else {
             return false;
         };
+        let removed = self.text.top_items.clone();
+        self.sign_ids.prepare_replacement(&removed, &mut text.top_items);
         self.set_text(text, undoable);
         true
+    }
+
+    /// Loads a document MdC body using JSesh dialect rules, optional line-by-line
+    /// recovery, and `SignIdManager` adoption (`SignIdPolicy::Strip` unless IDs
+    /// or `JSesh_max_sign_id` are present).
+    pub fn set_document_mdc(
+        &mut self,
+        body: &str,
+        dialect: MdcDialect,
+        philology_is_sign: bool,
+        max_sign_id_from_header: Option<i32>,
+        recover_on_error: bool,
+        undoable: bool,
+    ) -> DocumentLoadOutcome {
+        let (mut text, had_errors, errors) = if recover_on_error {
+            let recovered = parse_mdc_structural_with_recovery(body, dialect, philology_is_sign);
+            (recovered.text, recovered.had_errors, recovered.errors)
+        } else {
+            match parse_mdc_body_with_options(body, dialect, philology_is_sign) {
+                Ok(t) => (t, false, Vec::new()),
+                Err(err) => {
+                    let msg = match err {
+                        crate::model::ModelError::ParserError(s)
+                        | crate::model::ModelError::InvalidMdCCode(s) => s,
+                        crate::model::ModelError::ObserverNotFound => {
+                            "Observer not found".to_string()
+                        }
+                    };
+                    self.error = Some(msg.clone());
+                    return DocumentLoadOutcome {
+                        applied: false,
+                        had_parse_errors: true,
+                        parse_errors: vec![msg],
+                        sign_ids_numbered: self.sign_ids.is_numbered(),
+                        max_sign_id: self.sign_ids.max_id(),
+                        philology_is_sign: self.philology_is_sign,
+                    };
+                }
+            }
+        };
+        let mut manager = SignIdManager::new(SignIdPolicy::Strip);
+        if let Some(max) = max_sign_id_from_header {
+            manager.set_from_header(max);
+        }
+        manager.adopt(&mut text);
+        self.sign_ids = manager;
+        self.philology_is_sign = philology_is_sign;
+        self.set_text(text, undoable);
+        DocumentLoadOutcome {
+            applied: true,
+            had_parse_errors: had_errors,
+            parse_errors: errors,
+            sign_ids_numbered: self.sign_ids.is_numbered(),
+            max_sign_id: self.sign_ids.max_id(),
+            philology_is_sign: self.philology_is_sign,
+        }
+    }
+
+    /// Re-applies the current `SignIdManager` policy over the whole text in an undoable edit.
+    pub fn replace_whole_text_preserving_sign_ids(&mut self) -> EditorChange {
+        self.clear_code();
+        self.retry = None;
+        self.error = None;
+        self.save_for_undo();
+        let removed = self.text.top_items.clone();
+        let mut prepared = self.text.top_items.clone();
+        self.sign_ids.prepare_replacement(&removed, &mut prepared);
+        self.text.top_items = prepared;
+        self.caret_path = canonicalize_path(&self.text, &self.caret_path, self.granularity);
+        self.mark_path = None;
+        EditorChange { layout: true }
     }
 
     pub fn set_text(&mut self, text: HieroglyphicText, undoable: bool) -> EditorChange {
@@ -1432,7 +1555,7 @@ impl EditorSession {
     // ---- Internals
 
     fn read(&mut self, mdc: &str) -> Option<Vec<TopItem>> {
-        match parse_mdc_structural(mdc) {
+        match parse_mdc_structural_with_options(mdc, MdcDialect::Other, self.philology_is_sign) {
             Ok(parsed) => {
                 self.error = None;
                 Some(parsed.top_items)
@@ -1512,11 +1635,17 @@ impl EditorSession {
         end: usize,
         items: &[TopItem],
     ) {
+        let removed = resolve_scope_items(&self.text, scope_path)
+            .and_then(|s| s.get(start..end))
+            .map(|s| s.to_vec())
+            .unwrap_or_default();
+        let mut prepared = items.to_vec();
+        self.sign_ids.prepare_replacement(&removed, &mut prepared);
         if let Some(scope_items) = resolve_scope_items_mut(&mut self.text, scope_path) {
-            scope_items.splice(start..end, items.iter().cloned());
+            scope_items.splice(start..end, prepared.iter().cloned());
         }
         let mut next = scope_path.to_vec();
-        next.push(start + items.len());
+        next.push(start + prepared.len());
         self.caret_path = canonicalize_path(&self.text, &next, self.granularity);
         self.mark_path = None;
     }
@@ -1611,16 +1740,27 @@ impl EditorSession {
         }
         let q = self.caret_path[k];
         let tail = self.caret_path[k + 1..].to_vec();
+        let Some(orig_snapshot) = resolve_scope_items(&self.text, &scope_path)
+            .and_then(|s| s.get(q))
+            .cloned()
+        else {
+            return false;
+        };
+        let mut prepared = items.to_vec();
+        let mut candidate_manager = self.sign_ids.clone();
+        candidate_manager.prepare_insertion(&mut prepared);
+        let Some((new_item, new_tail)) = inner_insert_into_item(&orig_snapshot, &tail, &prepared)
+        else {
+            return false;
+        };
         let Some(scope_items) = resolve_scope_items_mut(&mut self.text, &scope_path) else {
             return false;
         };
         let Some(orig_item) = scope_items.get_mut(q) else {
             return false;
         };
-        let Some((new_item, new_tail)) = inner_insert_into_item(orig_item, &tail, items) else {
-            return false;
-        };
         *orig_item = new_item;
+        self.sign_ids = candidate_manager;
         let mut next = scope_path;
         next.push(q);
         next.extend(new_tail);

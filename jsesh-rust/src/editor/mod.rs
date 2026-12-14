@@ -30,8 +30,9 @@ pub use mutations::{
 };
 pub use session::{
     active_scope_prefix, canonicalize_path, collect_all_stops, is_cadrat_groupable, item_mdc,
-    resolve_scope_items, resolve_scope_items_mut, CaretGranularity, EditorChange, EditorOptions,
-    EditorSession, EditorState, InputMode, KeyInput, PossibilityProvider,
+    resolve_scope_items, resolve_scope_items_mut, CaretGranularity, DocumentLoadOutcome,
+    EditorChange, EditorOptions, EditorSession, EditorState, InputMode, KeyInput,
+    PossibilityProvider,
 };
 pub use tabs::{
     edit_tab_line, line_bounds, move_tab_in_line, set_tab_alignment_in_line, tab_near_caret,

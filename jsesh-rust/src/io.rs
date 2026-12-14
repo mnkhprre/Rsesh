@@ -1,17 +1,377 @@
-use crate::mdcreader::AstModelBuilder;
-/// Document I/O: `.gly` read/write + JSesh `++JSesh_… +s` header codec.
-///
-/// Faz 2 `io`. A leading `++JSesh_xxx value +s` header (as in `.gly` files) is
-/// stripped before parsing and preserved as raw metadata; `write_gly` re-emits
-/// it. UTF-8 (with an optional BOM), MacRoman, and Windows-1252 input are
-/// supported. Typed document preferences and embedded-sign extraction remain
-/// separate from this structural parse path.
+use std::collections::HashSet;
+
+use crate::document_preferences::{
+    document_preferences_to_map, is_managed_document_header_key, DocumentPreferences,
+};
+use crate::embedded_signs::{embedded_signs_to_map, EmbeddedSigns};
+use crate::layout_settings::is_layout_setting_name;
+use crate::mdcreader::{
+    parse_mdc_body_with_options, parse_mdc_structural_with_recovery, MdcDialect,
+};
+/// Document I/O: `.gly` / `.hie` / WinGlyph / MacScribe read/write,
+/// JSesh `++JSesh_… +s` header codec, and `SignIdManager`.
 use crate::model::*;
 
 /// The prefix of a JSesh header property line.
 pub const JSESH_INFO_PREFIX: &str = "++JSesh_";
 /// The version written in `JSesh_Info` (matches `jsesh-js` `writeJSeshHeader`).
 pub const HEADER_VERSION: &str = "2.0";
+/// Sign modifier name holding a sign's unique ID (`\sid2424`).
+pub const SIGN_ID_MODIFIER: &str = "sid";
+/// Header property recording the highest sign ID ever given in a numbered document.
+pub const SIGN_ID_MAX_KEY: &str = "JSesh_max_sign_id";
+
+/// What [`SignIdManager`] does with sign IDs in a text.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default, serde::Serialize, serde::Deserialize)]
+#[serde(rename_all = "SCREAMING_SNAKE_CASE")]
+pub enum SignIdPolicy {
+    /// Leave sign IDs alone (default for bare editor sessions/snippets).
+    #[default]
+    Unmanaged,
+    /// Strip sign IDs on insertion/replacement (default for unnumbered documents).
+    Strip,
+    /// Assign and preserve unique positive integer `\sidN` modifiers on real signs.
+    Numbered,
+}
+
+/// Manages unique per-sign IDs (`\sidN`), matching `jsesh.document.SignIdManager`.
+#[derive(Debug, Clone, PartialEq, Eq, Default)]
+pub struct SignIdManager {
+    policy: SignIdPolicy,
+    max_id: i32,
+    numbered_in_header: bool,
+}
+
+impl SignIdManager {
+    pub fn new(policy: SignIdPolicy) -> Self {
+        Self {
+            policy,
+            max_id: 0,
+            numbered_in_header: false,
+        }
+    }
+
+    pub fn policy(&self) -> SignIdPolicy {
+        self.policy
+    }
+
+    pub fn set_policy(&mut self, policy: SignIdPolicy) {
+        self.policy = policy;
+    }
+
+    pub fn is_numbered(&self) -> bool {
+        self.policy == SignIdPolicy::Numbered
+    }
+
+    pub fn max_id(&self) -> i32 {
+        self.max_id
+    }
+
+    pub fn raise_max_id(&mut self, id: i32) {
+        if id > self.max_id {
+            self.max_id = id;
+        }
+    }
+
+    pub fn set_from_header(&mut self, max: i32) {
+        self.numbered_in_header = true;
+        self.raise_max_id(max);
+    }
+
+    pub fn get_id(h: &Hieroglyph) -> i32 {
+        h.modifiers
+            .iter()
+            .rfind(|m| m.name == SIGN_ID_MODIFIER)
+            .and_then(|m| m.value.as_deref())
+            .and_then(|v| v.trim().parse::<i32>().ok())
+            .filter(|&n| n > 0)
+            .unwrap_or(0)
+    }
+
+    pub fn is_numberable(h: &Hieroglyph) -> bool {
+        h.is_mdc_code
+    }
+
+    pub fn set_id(h: &mut Hieroglyph, id: i32) {
+        h.modifiers.retain(|m| m.name != SIGN_ID_MODIFIER);
+        if id > 0 {
+            h.modifiers.push(Modifier {
+                name: SIGN_ID_MODIFIER.to_string(),
+                value: Some(id.to_string()),
+            });
+        }
+    }
+
+    /// Removes `sid` modifiers from all numberable signs in `items`.
+    pub fn strip(items: &mut [TopItem]) {
+        visit_numberable_hieroglyphs_mut(items, &mut |h| {
+            Self::set_id(h, 0);
+        });
+    }
+
+    /// Prepares items about to be inserted into the text.
+    pub fn prepare_insertion(&mut self, inserted: &mut [TopItem]) {
+        match self.policy {
+            SignIdPolicy::Numbered => {
+                visit_numberable_hieroglyphs_mut(inserted, &mut |h| {
+                    self.max_id += 1;
+                    Self::set_id(h, self.max_id);
+                });
+            }
+            SignIdPolicy::Strip => Self::strip(inserted),
+            SignIdPolicy::Unmanaged => {}
+        }
+    }
+
+    /// Prepares items about to replace `removed` in the text.
+    pub fn prepare_replacement(&mut self, removed: &[TopItem], inserted: &mut [TopItem]) {
+        match self.policy {
+            SignIdPolicy::Numbered => {
+                let mut available = HashSet::new();
+                collect_numberable_ids(removed, &mut available);
+                visit_numberable_hieroglyphs_mut(inserted, &mut |h| {
+                    let id = Self::get_id(h);
+                    if id > 0 && available.remove(&id) {
+                        self.raise_max_id(id);
+                    } else {
+                        self.max_id += 1;
+                        Self::set_id(h, self.max_id);
+                    }
+                });
+            }
+            SignIdPolicy::Strip => Self::strip(inserted),
+            SignIdPolicy::Unmanaged => {}
+        }
+    }
+
+    /// Adopts a newly loaded text, fixing duplicate sign IDs and raising `max_id`.
+    pub fn adopt(&mut self, text: &mut HieroglyphicText) {
+        if self.policy == SignIdPolicy::Unmanaged {
+            return;
+        }
+        let mut has_ids = false;
+        let mut highest = 0i32;
+        visit_numberable_hieroglyphs(&text.top_items, &mut |h| {
+            let id = Self::get_id(h);
+            if id > 0 {
+                has_ids = true;
+                highest = highest.max(id);
+            }
+        });
+        if !has_ids && !self.numbered_in_header {
+            self.policy = SignIdPolicy::Strip;
+            return;
+        }
+        self.policy = SignIdPolicy::Numbered;
+        self.numbered_in_header = false;
+        self.raise_max_id(highest);
+
+        let mut seen = HashSet::new();
+        visit_numberable_hieroglyphs_mut(&mut text.top_items, &mut |h| {
+            let id = Self::get_id(h);
+            if id > 0 && !seen.insert(id) {
+                self.max_id += 1;
+                Self::set_id(h, self.max_id);
+            }
+        });
+    }
+}
+
+/// Reads `JSesh_max_sign_id` from header properties into `manager` (`SignIdsHeaderCodec.fromHeader`).
+pub fn sign_ids_from_map(properties: &[(String, String)], manager: &mut SignIdManager) {
+    if let Some((_, value)) = properties.iter().find(|(k, _)| k == SIGN_ID_MAX_KEY) {
+        if let Ok(max) = value.trim().parse::<i32>() {
+            if max >= 0 {
+                manager.set_from_header(max);
+            }
+        }
+    }
+}
+
+/// Serializes `manager` into header properties (`SignIdsHeaderCodec.toHeader`).
+pub fn sign_ids_to_map(manager: &SignIdManager) -> Vec<(String, String)> {
+    if manager.is_numbered() {
+        vec![(SIGN_ID_MAX_KEY.to_string(), manager.max_id().to_string())]
+    } else {
+        Vec::new()
+    }
+}
+
+/// True for header keys managed by JSesh preference/sign-id/embedded-sign codecs.
+pub fn is_managed_header_key(key: &str) -> bool {
+    if key == "JSesh_Info"
+        || key == SIGN_ID_MAX_KEY
+        || key == "JSesh_max_embedded_sign_id"
+        || key.starts_with("JSesh_embedded_sign_")
+        || is_managed_document_header_key(key)
+    {
+        return true;
+    }
+    key.strip_prefix(JSESH_INFO_PREFIX)
+        .is_some_and(is_layout_setting_name)
+}
+
+fn collect_numberable_ids(items: &[TopItem], out: &mut HashSet<i32>) {
+    visit_numberable_hieroglyphs(items, &mut |h| {
+        let id = SignIdManager::get_id(h);
+        if id > 0 {
+            out.insert(id);
+        }
+    });
+}
+
+fn visit_numberable_hieroglyphs(items: &[TopItem], visitor: &mut impl FnMut(&Hieroglyph)) {
+    for item in items {
+        visit_item_numberable_hieroglyphs(item, visitor);
+    }
+}
+
+fn visit_item_numberable_hieroglyphs(item: &TopItem, visitor: &mut impl FnMut(&Hieroglyph)) {
+    match item {
+        TopItem::Hieroglyph(h) => {
+            if SignIdManager::is_numberable(h) {
+                visitor(h);
+            }
+        }
+        TopItem::Cadrat(c) => {
+            if !c.h_boxes.is_empty() {
+                for hb in &c.h_boxes {
+                    visit_numberable_hieroglyphs(&hb.elements, visitor);
+                }
+            } else {
+                visit_numberable_hieroglyphs(&c.children, visitor);
+            }
+        }
+        TopItem::Cartouche(c) => visit_numberable_hieroglyphs(&c.text.top_items, visitor),
+        TopItem::Zone(z) => visit_numberable_hieroglyphs(&z.content.items, visitor),
+        TopItem::ComplexLigature(l) => {
+            if let Some(before) = &l.before_group {
+                visit_item_numberable_hieroglyphs(before, visitor);
+            }
+            if SignIdManager::is_numberable(&l.hieroglyph) {
+                visitor(&l.hieroglyph);
+            }
+            if let Some(after) = &l.after_group {
+                visit_item_numberable_hieroglyphs(after, visitor);
+            }
+        }
+        TopItem::SubCadrat(s) => visit_numberable_hieroglyphs(&s.content, visitor),
+        TopItem::Ligature(l) => {
+            for h in &l.hieroglyphs {
+                if SignIdManager::is_numberable(h) {
+                    visitor(h);
+                }
+            }
+        }
+        TopItem::AbsoluteGroup(g) => {
+            for h in &g.hieroglyphs {
+                if SignIdManager::is_numberable(h) {
+                    visitor(h);
+                }
+            }
+        }
+        TopItem::Overwrite(o) => {
+            if SignIdManager::is_numberable(&o.first) {
+                visitor(&o.first);
+            }
+            if SignIdManager::is_numberable(&o.second) {
+                visitor(&o.second);
+            }
+        }
+        TopItem::Insert(i) => {
+            visit_numberable_hieroglyphs(&i.first_items, visitor);
+            visit_numberable_hieroglyphs(&i.second_items, visitor);
+        }
+        TopItem::Stack(s) => {
+            visit_numberable_hieroglyphs(&s.first_items, visitor);
+            visit_numberable_hieroglyphs(&s.second_items, visitor);
+        }
+        TopItem::Philology(p) => visit_numberable_hieroglyphs(&p.content, visitor),
+        _ => {}
+    }
+}
+
+fn visit_numberable_hieroglyphs_mut(
+    items: &mut [TopItem],
+    visitor: &mut impl FnMut(&mut Hieroglyph),
+) {
+    for item in items.iter_mut() {
+        visit_item_numberable_hieroglyphs_mut(item, visitor);
+    }
+}
+
+fn visit_item_numberable_hieroglyphs_mut(
+    item: &mut TopItem,
+    visitor: &mut impl FnMut(&mut Hieroglyph),
+) {
+    match item {
+        TopItem::Hieroglyph(h) => {
+            if SignIdManager::is_numberable(h) {
+                visitor(h);
+            }
+        }
+        TopItem::Cadrat(c) => {
+            if !c.h_boxes.is_empty() {
+                for hb in &mut c.h_boxes {
+                    visit_numberable_hieroglyphs_mut(&mut hb.elements, visitor);
+                }
+                c.children = c
+                    .h_boxes
+                    .iter()
+                    .flat_map(|hb| hb.elements.iter().cloned())
+                    .collect();
+            } else {
+                visit_numberable_hieroglyphs_mut(&mut c.children, visitor);
+            }
+        }
+        TopItem::Cartouche(c) => visit_numberable_hieroglyphs_mut(&mut c.text.top_items, visitor),
+        TopItem::Zone(z) => visit_numberable_hieroglyphs_mut(&mut z.content.items, visitor),
+        TopItem::ComplexLigature(l) => {
+            if let Some(before) = &mut l.before_group {
+                visit_item_numberable_hieroglyphs_mut(before, visitor);
+            }
+            if SignIdManager::is_numberable(&l.hieroglyph) {
+                visitor(&mut l.hieroglyph);
+            }
+            if let Some(after) = &mut l.after_group {
+                visit_item_numberable_hieroglyphs_mut(after, visitor);
+            }
+        }
+        TopItem::SubCadrat(s) => visit_numberable_hieroglyphs_mut(&mut s.content, visitor),
+        TopItem::Ligature(l) => {
+            for h in &mut l.hieroglyphs {
+                if SignIdManager::is_numberable(h) {
+                    visitor(h);
+                }
+            }
+        }
+        TopItem::AbsoluteGroup(g) => {
+            for h in &mut g.hieroglyphs {
+                if SignIdManager::is_numberable(h) {
+                    visitor(h);
+                }
+            }
+        }
+        TopItem::Overwrite(o) => {
+            if SignIdManager::is_numberable(&o.first) {
+                visitor(&mut o.first);
+            }
+            if SignIdManager::is_numberable(&o.second) {
+                visitor(&mut o.second);
+            }
+        }
+        TopItem::Insert(i) => {
+            visit_numberable_hieroglyphs_mut(&mut i.first_items, visitor);
+            visit_numberable_hieroglyphs_mut(&mut i.second_items, visitor);
+        }
+        TopItem::Stack(s) => {
+            visit_numberable_hieroglyphs_mut(&mut s.first_items, visitor);
+            visit_numberable_hieroglyphs_mut(&mut s.second_items, visitor);
+        }
+        TopItem::Philology(p) => visit_numberable_hieroglyphs_mut(&mut p.content, visitor),
+        _ => {}
+    }
+}
 
 /// The value of a header line `++JSesh_xxx value +s`: the text between the
 /// property name and the final ` +s` (may contain spaces); a line without the
@@ -79,13 +439,234 @@ pub fn write_jsesh_header(properties: &[(String, String)]) -> String {
     result
 }
 
-/// Decode raw `.gly` bytes to a UTF-8 string (UTF-8 with optional BOM, else MacRoman/Windows-1252).
-pub fn decode_gly_bytes(bytes: &[u8]) -> String {
-    let text = match std::str::from_utf8(bytes) {
+/// Result of loading a `.gly` / `.hie` / WinGlyph / MacScribe document.
+#[derive(Debug, Clone, PartialEq)]
+pub struct LoadedGlyDocument {
+    pub text: HieroglyphicText,
+    pub raw_text: String,
+    pub header: String,
+    pub body: String,
+    pub properties: Vec<(String, String)>,
+    pub dialect: MdcDialect,
+    pub philology_is_sign: bool,
+    pub encoding: String,
+    pub sign_ids: SignIdManager,
+    pub had_parse_errors: bool,
+    pub parse_errors: Vec<String>,
+}
+
+/// Prepared save output matching `MDCDocumentWriter.prepareForSaving` and `write`.
+#[derive(Debug, Clone, PartialEq)]
+pub struct PreparedGlySave {
+    pub extension: String,
+    pub dialect: MdcDialect,
+    pub encoding: String,
+    pub header: String,
+    pub body: String,
+    pub raw_text: String,
+    pub properties: Vec<(String, String)>,
+    pub philology_is_sign: bool,
+    pub bytes: Vec<u8>,
+}
+
+/// Decode ISO-8859-1 bytes to UTF-8 string.
+pub fn decode_iso_8859_1(bytes: &[u8]) -> String {
+    bytes.iter().map(|&b| b as char).collect()
+}
+
+/// Encode string to ISO-8859-1 bytes (replacing out-of-range characters with `?`, matching Java).
+pub fn encode_iso_8859_1(text: &str) -> Vec<u8> {
+    text.chars()
+        .map(|c| {
+            let code = c as u32;
+            if code <= 0xFF {
+                code as u8
+            } else {
+                b'?'
+            }
+        })
+        .collect()
+}
+
+/// Replace/set a path's extension (`FileUtils.buildFileWithExtension`).
+pub fn path_with_extension(path: &str, ext: &str) -> String {
+    let trimmed = path.trim();
+    if trimmed.is_empty() {
+        return String::new();
+    }
+    let clean_ext = ext.trim().trim_start_matches('.');
+    let mut pb = std::path::PathBuf::from(trimmed);
+    if !clean_ext.is_empty() {
+        pb.set_extension(clean_ext);
+    }
+    pb.to_string_lossy().into_owned()
+}
+
+fn decode_utf8_or_fallback(bytes: &[u8]) -> String {
+    match std::str::from_utf8(bytes) {
         Ok(text) => text.to_string(),
         Err(_) => decode_legacy_8bit(bytes),
+    }
+}
+
+fn next_line_start(text: &str, pos: usize) -> usize {
+    let rest = &text[pos..];
+    let Some(end) = rest.find(|c| c == '\n' || c == '\r') else {
+        return text.len();
     };
-    text.strip_prefix('\u{feff}').unwrap_or(&text).to_string()
+    let mut next = pos + end;
+    if text[next..].starts_with("\r\n") {
+        next += 2;
+    } else {
+        next += 1;
+    }
+    next
+}
+
+struct DecodedHeaderSplit {
+    raw_text: String,
+    header: String,
+    body: String,
+    properties: Vec<(String, String)>,
+    dialect: MdcDialect,
+    philology_is_sign: bool,
+    encoding: String,
+}
+
+fn decode_and_split_document(bytes: &[u8], file_name: Option<&str>) -> DecodedHeaderSplit {
+    let (bom_utf8, slice) = if bytes.starts_with(&[0xEF, 0xBB, 0xBF]) {
+        (true, &bytes[3..])
+    } else {
+        (false, bytes)
+    };
+    let is_hie = file_name.is_some_and(|name| name.to_ascii_lowercase().ends_with(".hie"));
+
+    let (dialect, encoding, raw_text) = if is_hie {
+        let enc = if bom_utf8 { "UTF-8" } else { "ISO-8859-1" };
+        let decoded = if bom_utf8 {
+            decode_utf8_or_fallback(slice)
+        } else {
+            decode_iso_8859_1(slice)
+        };
+        (MdcDialect::Tksesh, enc.to_string(), decoded)
+    } else if slice.starts_with(b"@") {
+        let enc = if bom_utf8 { "UTF-8" } else { "Windows-1252" };
+        let decoded = if bom_utf8 {
+            decode_utf8_or_fallback(slice)
+        } else {
+            decode_windows_1252(slice)
+        };
+        (MdcDialect::Winglyph, enc.to_string(), decoded)
+    } else if slice.starts_with(b"++Created by: MacScribe") {
+        let enc = if bom_utf8 { "UTF-8" } else { "MacRoman" };
+        let decoded = if bom_utf8 {
+            decode_utf8_or_fallback(slice)
+        } else {
+            decode_mac_roman(slice)
+        };
+        (MdcDialect::Macscribe, enc.to_string(), decoded)
+    } else if slice.starts_with(b"++JSesh_Info") {
+        (
+            MdcDialect::Jsesh1,
+            "UTF-8".to_string(),
+            decode_utf8_or_fallback(slice),
+        )
+    } else if bom_utf8 || std::str::from_utf8(slice).is_ok() {
+        (
+            MdcDialect::Jsesh,
+            "UTF-8".to_string(),
+            decode_utf8_or_fallback(slice),
+        )
+    } else {
+        (
+            MdcDialect::Jsesh,
+            "legacy-8bit".to_string(),
+            decode_legacy_8bit(slice),
+        )
+    };
+
+    let raw_text = raw_text.strip_prefix('\u{feff}').unwrap_or(&raw_text).to_string();
+
+    let (properties, body_start) = match dialect {
+        MdcDialect::Macscribe => {
+            let mut pos = 0usize;
+            while pos < raw_text.len()
+                && (raw_text[pos..].starts_with("++") || raw_text[pos..].starts_with("+O"))
+            {
+                pos = next_line_start(&raw_text, pos);
+            }
+            (Vec::new(), pos)
+        }
+        MdcDialect::Winglyph => {
+            let pos = if raw_text.starts_with('@') {
+                next_line_start(&raw_text, 0)
+            } else {
+                0
+            };
+            (Vec::new(), pos)
+        }
+        MdcDialect::Jsesh1 => {
+            let (props, body) = parse_jsesh_header(&raw_text);
+            (props, raw_text.len() - body.len())
+        }
+        MdcDialect::Jsesh => {
+            if raw_text.starts_with(JSESH_INFO_PREFIX) {
+                let (props, body) = parse_jsesh_header(&raw_text);
+                (props, raw_text.len() - body.len())
+            } else {
+                (Vec::new(), 0)
+            }
+        }
+        MdcDialect::Tksesh | MdcDialect::Other => (Vec::new(), 0),
+    };
+
+    let header = raw_text[..body_start].to_string();
+    let body = raw_text[body_start..].to_string();
+    let philology_is_sign = dialect.philology_as_signs();
+
+    DecodedHeaderSplit {
+        raw_text,
+        header,
+        body,
+        properties,
+        dialect,
+        philology_is_sign,
+        encoding,
+    }
+}
+
+/// Decode raw `.gly`/`.hie`/WinGlyph/MacScribe bytes to a UTF-8 string.
+pub fn decode_gly_bytes(bytes: &[u8]) -> String {
+    decode_and_split_document(bytes, None).raw_text
+}
+
+/// Read a `.gly`/`.hie`/WinGlyph/MacScribe document from bytes using Java's
+/// `MDCDocumentReader` dialect detection, encoding decoding, header stripping,
+/// line-by-line syntax-error recovery, and `SignIdManager` adoption.
+pub fn read_gly_bytes_with_name(bytes: &[u8], file_name: Option<&str>) -> LoadedGlyDocument {
+    let split = decode_and_split_document(bytes, file_name);
+    let recovered =
+        parse_mdc_structural_with_recovery(&split.body, split.dialect, split.philology_is_sign);
+    let mut text = recovered.text;
+    text.metadata.header_properties = split.properties.clone();
+
+    let mut sign_ids = SignIdManager::new(SignIdPolicy::Strip);
+    sign_ids_from_map(&split.properties, &mut sign_ids);
+    sign_ids.adopt(&mut text);
+
+    LoadedGlyDocument {
+        text,
+        raw_text: split.raw_text,
+        header: split.header,
+        body: split.body,
+        properties: split.properties,
+        dialect: split.dialect,
+        philology_is_sign: split.philology_is_sign,
+        encoding: split.encoding,
+        sign_ids,
+        had_parse_errors: recovered.had_errors,
+        parse_errors: recovered.errors,
+    }
 }
 
 /// Read a `.gly`/MDC file into a structural model (JSesh header tolerant).
@@ -96,13 +677,73 @@ pub fn decode_gly_bytes(bytes: &[u8]) -> String {
 pub fn read_gly(path: &str) -> ModelResult<HieroglyphicText> {
     let bytes =
         std::fs::read(path).map_err(|e| ModelError::ParserError(format!("read {path}: {e}")))?;
-    let text = decode_gly_bytes(&bytes);
-    let (properties, body) = parse_jsesh_header(&text);
-    let ast = crate::parser::parse_document(body)
-        .map_err(|error| ModelError::ParserError(error.to_string()))?;
-    let mut doc = AstModelBuilder::new().build(&ast);
-    doc.metadata.header_properties = properties;
+    let split = decode_and_split_document(&bytes, Some(path));
+    let mut doc = parse_mdc_body_with_options(&split.body, split.dialect, split.philology_is_sign)?;
+    doc.metadata.header_properties = split.properties.clone();
+    let mut sign_ids = SignIdManager::new(SignIdPolicy::Strip);
+    sign_ids_from_map(&split.properties, &mut sign_ids);
+    sign_ids.adopt(&mut doc);
     Ok(doc)
+}
+
+/// Normalize and serialize a document for saving, matching `MDCDocumentWriter.prepareForSaving`.
+pub fn prepare_gly_save(
+    text: &HieroglyphicText,
+    preferences: &DocumentPreferences,
+    embedded_signs: &EmbeddedSigns,
+    sign_ids: &SignIdManager,
+    philology_is_sign: bool,
+    existing_properties: &[(String, String)],
+) -> PreparedGlySave {
+    if !philology_is_sign
+        && !preferences.has_page()
+        && embedded_signs.max_id == 0
+        && !sign_ids.is_numbered()
+    {
+        let body = crate::writer::to_mdc_with_options(text, false);
+        let bytes = encode_iso_8859_1(&body);
+        return PreparedGlySave {
+            extension: "hie".to_string(),
+            dialect: MdcDialect::Tksesh,
+            encoding: "ISO-8859-1".to_string(),
+            header: String::new(),
+            body: body.clone(),
+            raw_text: body,
+            properties: Vec::new(),
+            philology_is_sign: false,
+            bytes,
+        };
+    }
+
+    let mut header_entries = document_preferences_to_map(preferences);
+    header_entries.extend(sign_ids_to_map(sign_ids));
+    header_entries.extend(embedded_signs_to_map(embedded_signs));
+    for (key, value) in existing_properties {
+        if !is_managed_header_key(key) && !header_entries.iter().any(|(k, _)| k == key) {
+            header_entries.push((key.clone(), value.clone()));
+        }
+    }
+
+    let header = write_jsesh_header(&header_entries);
+    let mut properties = Vec::with_capacity(header_entries.len() + 1);
+    properties.push(("JSesh_Info".to_string(), HEADER_VERSION.to_string()));
+    properties.extend(header_entries);
+
+    let body = crate::writer::to_mdc_with_options(text, true);
+    let raw_text = format!("{header}{body}");
+    let bytes = raw_text.as_bytes().to_vec();
+
+    PreparedGlySave {
+        extension: "gly".to_string(),
+        dialect: MdcDialect::Jsesh1,
+        encoding: "UTF-8".to_string(),
+        header,
+        body,
+        raw_text,
+        properties,
+        philology_is_sign: true,
+        bytes,
+    }
 }
 
 /// Decode classic **MacRoman** bytes to a UTF-8 string.

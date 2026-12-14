@@ -73,6 +73,19 @@ pub fn parse_mdc_structural(mdc: &str) -> ModelResult<HieroglyphicText> {
     parse_mdc_structural_with_options(mdc, MdcDialect::Other, true)
 }
 
+/// Parse a Manuel de Codage body (header already stripped) into a structural [`HieroglyphicText`].
+pub fn parse_mdc_body_with_options(
+    body: &str,
+    dialect: MdcDialect,
+    philology_as_signs: bool,
+) -> ModelResult<HieroglyphicText> {
+    let parser = MDCParser::with_options(MdcParserOptions { philology_as_signs });
+    let ast = parser
+        .parse(body)
+        .map_err(|e| ModelError::ParserError(e.to_string()))?;
+    Ok(AstModelBuilder::new().build_with_dialect(&ast, dialect))
+}
+
 /// Parse a Manuel de Codage string into a structural [`HieroglyphicText`] with
 /// explicit dialect and `philology_as_signs` handling.
 pub fn parse_mdc_structural_with_options(
@@ -81,11 +94,7 @@ pub fn parse_mdc_structural_with_options(
     philology_as_signs: bool,
 ) -> ModelResult<HieroglyphicText> {
     let (properties, body) = crate::io::parse_jsesh_header(mdc);
-    let parser = MDCParser::with_options(MdcParserOptions { philology_as_signs });
-    let ast = parser
-        .parse(body)
-        .map_err(|e| ModelError::ParserError(e.to_string()))?;
-    let mut text = AstModelBuilder::new().build_with_dialect(&ast, dialect);
+    let mut text = parse_mdc_body_with_options(body, dialect, philology_as_signs)?;
     text.metadata.header_properties = properties;
     Ok(text)
 }

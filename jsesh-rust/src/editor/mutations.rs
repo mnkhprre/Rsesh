@@ -21,7 +21,7 @@ use crate::render::text::InstalledTextMeasurer;
 use crate::render::view::Rect;
 use crate::render::{default_glyph_provider, lay_out_model};
 use crate::shared_vocabulary::{InsertionDirection, WordEnding};
-use crate::writer::to_mdc;
+use crate::writer::{to_mdc, to_mdc_with_options};
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct MutationOutcome {
@@ -226,10 +226,13 @@ fn replace_target_items_in_scope(
     end: usize,
     items: Vec<TopItem>,
 ) {
-    let updated_mdc = to_mdc(&HieroglyphicText {
-        top_items: items,
-        ..Default::default()
-    });
+    let updated_mdc = to_mdc_with_options(
+        &HieroglyphicText {
+            top_items: items,
+            ..Default::default()
+        },
+        session.philology_is_sign(),
+    );
     session.select_range_in_scope(scope_path, start, end);
     session.insert_mdc(&updated_mdc);
 }
@@ -280,17 +283,20 @@ pub fn selected_mdc(session: &EditorSession) -> String {
     visit_text_hieroglyphs_mut(&mut text, &mut |h| {
         strip_sid(h);
     });
-    to_mdc(&text)
+    to_mdc_with_options(&text, session.philology_is_sign())
 }
 
 /// The target range's MdC string (for Edit Group dialog).
 pub fn target_group_mdc(session: &EditorSession) -> Option<String> {
     let (scope_path, start, end) = session.target_slice_in_scope()?;
     let items = resolve_scope_items(session.text(), &scope_path)?[start..end].to_vec();
-    let mdc = to_mdc(&HieroglyphicText {
-        top_items: items,
-        ..Default::default()
-    });
+    let mdc = to_mdc_with_options(
+        &HieroglyphicText {
+            top_items: items,
+            ..Default::default()
+        },
+        session.philology_is_sign(),
+    );
     Some(mdc.trim_end_matches('-').trim().to_string())
 }
 
@@ -1476,32 +1482,39 @@ pub fn move_to_parent_zone(session: &mut EditorSession) -> MutationOutcome {
 }
 
 pub fn number_sign_ids(session: &mut EditorSession) -> MutationOutcome {
-    let mut copy = session.text().clone();
-    let mut next_id = 1usize;
-    visit_text_hieroglyphs_mut(&mut copy, &mut |h| {
-        strip_sid(h);
-        h.modifiers.push(Modifier {
-            name: "sid".to_string(),
-            value: Some(next_id.to_string()),
-        });
-        next_id += 1;
+    session
+        .sign_ids_mut()
+        .set_policy(crate::io::SignIdPolicy::Numbered);
+    session.replace_whole_text_preserving_sign_ids();
+    let mut numbered_count = 0usize;
+    let mut snapshot = session.text().clone();
+    visit_text_hieroglyphs_mut(&mut snapshot, &mut |h| {
+        if crate::io::SignIdManager::is_numberable(h)
+            && crate::io::SignIdManager::get_id(h) > 0
+        {
+            numbered_count += 1;
+        }
     });
-    session.set_text(copy, true);
     MutationOutcome {
         applied: true,
-        message: format!("Numbered {} signs", next_id - 1),
+        message: format!("Numbered {numbered_count} signs"),
     }
 }
 
 pub fn strip_sign_ids(session: &mut EditorSession) -> MutationOutcome {
-    let mut copy = session.text().clone();
     let mut removed = 0usize;
-    visit_text_hieroglyphs_mut(&mut copy, &mut |h| {
-        if strip_sid(h) {
+    let mut before = session.text().clone();
+    visit_text_hieroglyphs_mut(&mut before, &mut |h| {
+        if crate::io::SignIdManager::is_numberable(h)
+            && crate::io::SignIdManager::get_id(h) > 0
+        {
             removed += 1;
         }
     });
-    session.set_text(copy, true);
+    session
+        .sign_ids_mut()
+        .set_policy(crate::io::SignIdPolicy::Strip);
+    session.replace_whole_text_preserving_sign_ids();
     MutationOutcome {
         applied: true,
         message: format!("Removed sign IDs from {removed} signs"),

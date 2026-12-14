@@ -191,6 +191,48 @@ fn java_double_to_string(d: f64) -> String {
     }
 }
 
+/// True for keys written/managed by `document_preferences_to_map` and legacy aliases.
+pub fn is_managed_document_header_key(key: &str) -> bool {
+    matches!(
+        key,
+        UNIT
+            | SMALL_BODY_LIMIT
+            | "JSesh_small_body_scale_limit"
+            | SHADING
+            | "JSesh_use_lines_for_shading"
+            | RED_SIGNS
+            | PAGE_WIDTH
+            | PAGE_HEIGHT
+            | MARGIN_LEFT
+            | MARGIN_RIGHT
+            | MARGIN_TOP
+            | MARGIN_BOTTOM
+            | "JSesh_margin_left"
+            | "JSesh_margin_right"
+            | "JSesh_margin_top"
+            | "JSesh_margin_bottom"
+            | PAGE_NUMBER_POSITION
+            | PAGE_TITLE_POSITION
+            | PAGE_TEXTS_ALTERNATE
+            | PAGE_TITLE
+            | "JSesh_page_orientation"
+            | "JSesh_page_direction"
+            | "JSesh_max_quadrantHeight"
+            | "JSesh_max_quadrant_width"
+            | "JSesh_standard_sign_height"
+            | "JSesh_line_skip"
+            | "JSesh_column_skip"
+            | "JSesh_small_skip"
+            | "JSesh_cartouche_line_width"
+            | "JSesh_alphabetic_text_baseline"
+            | "JSesh_fit_lone_signs"
+            | "JSesh_limit_quadrat_width_in_lines"
+            | "JSesh_small_sign_centered"
+    ) || key
+        .strip_prefix("JSesh_")
+        .is_some_and(is_layout_setting_name)
+}
+
 /// Read preferences from header properties (current format); unknown properties
 /// and invalid values are ignored, missing ones get defaults.
 pub fn document_preferences_from_map(map: &[(String, String)]) -> DocumentPreferences {

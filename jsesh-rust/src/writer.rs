@@ -8,20 +8,26 @@
 use crate::layout_settings::{format_layout_setting, SettingValue, LAYOUT_SETTINGS};
 use crate::model::*;
 
-/// Serialize a hieroglyphic text back to MDC.
+/// Serialize a hieroglyphic text back to MDC (`JSESH1` dialect, editorial marks as signs).
 pub fn to_mdc(text: &HieroglyphicText) -> String {
-    write_sequence(&text.top_items)
+    to_mdc_with_options(text, true)
+}
+
+/// Serialize a hieroglyphic text back to MDC with explicit philology handling
+/// (`editorial_marks_as_sign = true` for `JSESH1`, `false` for `TKSESH`).
+pub fn to_mdc_with_options(text: &HieroglyphicText, editorial_marks_as_sign: bool) -> String {
+    write_sequence(&text.top_items, editorial_marks_as_sign)
 }
 
 /// Serialize a single top-level item back to MDC.
 pub fn to_mdc_top_item(item: &TopItem) -> String {
     let mut out = String::new();
     let mut wants_minus = true;
-    write_top_item(&mut out, &mut wants_minus, item);
+    write_top_item(&mut out, &mut wants_minus, item, true);
     out
 }
 
-fn write_sequence(items: &[TopItem]) -> String {
+fn write_sequence(items: &[TopItem], editorial_marks_as_sign: bool) -> String {
     let mut out = String::new();
     let mut wants_minus = true;
     let mut state = TopItemState::default();
@@ -66,7 +72,7 @@ fn write_sequence(items: &[TopItem]) -> String {
             }
             out.push_str(&alphabetic_mdc_parts(first.script.as_deref(), &text));
         } else {
-            write_top_item(&mut out, &mut wants_minus, item);
+            write_top_item(&mut out, &mut wants_minus, item, editorial_marks_as_sign);
             index += 1;
         }
         state = new_state;
@@ -130,7 +136,12 @@ pub fn to_mdc_document(text: &HieroglyphicText) -> String {
     format!("{header}{}", to_mdc(text))
 }
 
-fn write_top_item(out: &mut String, wants_minus: &mut bool, item: &TopItem) {
+fn write_top_item(
+    out: &mut String,
+    wants_minus: &mut bool,
+    item: &TopItem,
+    editorial_marks_as_sign: bool,
+) {
     match item {
         TopItem::Hieroglyph(h) => out.push_str(&hieroglyph_mdc(h)),
         TopItem::LineBreak(b) => {
@@ -153,7 +164,7 @@ fn write_top_item(out: &mut String, wants_minus: &mut bool, item: &TopItem) {
             *wants_minus = false;
         }
         TopItem::Cartouche(c) => {
-            let inner = render_children(&c.text.top_items);
+            let inner = render_children(&c.text.top_items, editorial_marks_as_sign);
             out.push_str(&cartouche_open(c));
             out.push_str(&inner);
             out.push_str(&cartouche_close(c));
@@ -162,7 +173,7 @@ fn write_top_item(out: &mut String, wants_minus: &mut bool, item: &TopItem) {
             }
         }
         TopItem::Cadrat(c) => {
-            let inner = render_cadrat(c);
+            let inner = render_cadrat(c, editorial_marks_as_sign);
             if inner.is_empty() {
                 out.push_str("( )");
             } else {
@@ -170,7 +181,7 @@ fn write_top_item(out: &mut String, wants_minus: &mut bool, item: &TopItem) {
             }
         }
         TopItem::Zone(z) => {
-            let inner = write_sequence(&z.content.items);
+            let inner = write_sequence(&z.content.items, editorial_marks_as_sign);
             let mut options = zone_mdc_options(z);
             if !z.name.is_empty() {
                 options.insert(0, format!("name={}", z.name));
@@ -217,16 +228,19 @@ fn write_top_item(out: &mut String, wants_minus: &mut bool, item: &TopItem) {
         }
         TopItem::ComplexLigature(l) => {
             if let Some(before) = &l.before_group {
-                out.push_str(&render_top_item_inline(before));
+                out.push_str(&render_top_item_inline(before, editorial_marks_as_sign));
                 out.push_str("^^^");
             }
             out.push_str(&hieroglyph_mdc(&l.hieroglyph));
             if let Some(after) = &l.after_group {
                 out.push_str("&&&");
-                out.push_str(&render_top_item_inline(after));
+                out.push_str(&render_top_item_inline(after, editorial_marks_as_sign));
             }
         }
-        TopItem::SubCadrat(s) => out.push_str(&format!("({})", render_children(&s.content))),
+        TopItem::SubCadrat(s) => out.push_str(&format!(
+            "({})",
+            render_children(&s.content, editorial_marks_as_sign)
+        )),
         TopItem::Ligature(l) => out.push_str(
             &l.hieroglyphs
                 .iter()
@@ -246,14 +260,14 @@ fn write_top_item(out: &mut String, wants_minus: &mut bool, item: &TopItem) {
             hieroglyph_mdc(&o.first),
             hieroglyph_mdc(&o.second)
         )),
-        TopItem::Insert(i) => out.push_str(&render_insert(i)),
+        TopItem::Insert(i) => out.push_str(&render_insert(i, editorial_marks_as_sign)),
         TopItem::Stack(s) => out.push_str(&format!(
             "%stack({},{})",
-            render_children(&s.first_items),
-            render_children(&s.second_items)
+            render_children(&s.first_items, editorial_marks_as_sign),
+            render_children(&s.second_items, editorial_marks_as_sign)
         )),
         TopItem::Kerning(k) => out.push_str(&render_kerning(k)),
-        TopItem::Philology(p) => out.push_str(&render_philology(p)),
+        TopItem::Philology(p) => out.push_str(&render_philology(p, editorial_marks_as_sign)),
         TopItem::Other => {}
     }
 }
@@ -388,7 +402,7 @@ fn cartouche_type_code(c: &Cartouche) -> String {
     }
 }
 
-fn render_cadrat(c: &Cadrat) -> String {
+fn render_cadrat(c: &Cadrat, editorial_marks_as_sign: bool) -> String {
     let simplified = c.without_useless_sub_cadrats();
     let c = simplified.as_ref().unwrap_or(c);
     // Prefer h_boxes when they carry structure; fall back to children.
@@ -398,14 +412,14 @@ fn render_cadrat(c: &Cadrat) -> String {
             .map(|h| {
                 h.elements
                     .iter()
-                    .map(render_top_item_inline)
+                    .map(|el| render_top_item_inline(el, editorial_marks_as_sign))
                     .collect::<Vec<_>>()
                     .join("*")
             })
             .collect::<Vec<_>>()
             .join(":")
     } else {
-        render_children(&c.children)
+        render_children(&c.children, editorial_marks_as_sign)
     };
     let mut shading = String::new();
     for (bit, digit) in [(1, '1'), (2, '2'), (4, '3'), (8, '4')] {
@@ -425,14 +439,14 @@ fn render_cadrat(c: &Cadrat) -> String {
     }
 }
 
-fn render_top_item_inline(item: &TopItem) -> String {
+fn render_top_item_inline(item: &TopItem, editorial_marks_as_sign: bool) -> String {
     let mut out = String::new();
     let mut wants_minus = true;
-    write_top_item(&mut out, &mut wants_minus, item);
+    write_top_item(&mut out, &mut wants_minus, item, editorial_marks_as_sign);
     out
 }
 
-fn render_children(children: &[TopItem]) -> String {
+fn render_children(children: &[TopItem], editorial_marks_as_sign: bool) -> String {
     let mut out = String::new();
     let mut wants_minus = true;
     let mut index = 0;
@@ -462,14 +476,14 @@ fn render_children(children: &[TopItem]) -> String {
             }
             out.push_str(&alphabetic_mdc_parts(first.script.as_deref(), &text));
         } else {
-            write_top_item(&mut out, &mut wants_minus, item);
+            write_top_item(&mut out, &mut wants_minus, item, editorial_marks_as_sign);
             index += 1;
         }
     }
     out
 }
 
-fn render_insert(i: &Insert) -> String {
+fn render_insert(i: &Insert, editorial_marks_as_sign: bool) -> String {
     let dir = i.direction.code();
     let mut opts = vec![format!("dir={dir}")];
     if i.target != 1 {
@@ -485,8 +499,8 @@ fn render_insert(i: &Insert) -> String {
     format!(
         "%insert[{}]({},{})",
         opts.join(","),
-        render_children(&i.first_items),
-        render_children(&i.second_items)
+        render_children(&i.first_items, editorial_marks_as_sign),
+        render_children(&i.second_items, editorial_marks_as_sign)
     )
 }
 
@@ -510,9 +524,14 @@ fn render_kerning(k: &Kerning) -> String {
     format!("{name}[{opts}]")
 }
 
-fn render_philology(p: &Philology) -> String {
+fn render_philology(p: &Philology, editorial_marks_as_sign: bool) -> String {
     let (open, close) = philology_markers(p.opening_kind, p.closing_kind);
-    format!("{open}{}{}", render_children(&p.content), close)
+    let inner = render_children(&p.content, editorial_marks_as_sign);
+    if editorial_marks_as_sign {
+        format!("({open}-{inner}-{close})")
+    } else {
+        format!("{open}-{inner}-{close}")
+    }
 }
 
 fn philology_markers(
