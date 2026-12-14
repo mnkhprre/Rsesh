@@ -1846,6 +1846,10 @@ const saveCurrentFile = async () => {
     await saveGlyFile()
     return
   }
+  if (!isDirty.value) {
+    parseResult.value = 'No changes to save'
+    return
+  }
   try {
     const saved = await invoke('save_gly_file_command', {
       path: currentFilePath.value,
@@ -2122,6 +2126,11 @@ const openDocumentSettings = async () => {
 
 const applyDocumentSettings = async (prefs) => {
   docSettingsError.value = ''
+  if (docSettingsDraft.value && JSON.stringify(prefs) === JSON.stringify(docSettingsDraft.value)) {
+    showDocumentSettings.value = false
+    parseResult.value = 'No document settings changed'
+    return
+  }
   try {
     let updatedFull
     if (isTauri()) {
@@ -2302,7 +2311,8 @@ const openPathFromLibrary = async (path, name) => {
   if (!isTauri()) return
   try {
     const payload = await invoke('read_gly_file_content', { path })
-    const opened = await openGlyPayload(payload, name || recentFileLabel(path), path)
+    const isCorpus = libraryDialogMode.value === 'corpus'
+    const opened = await openGlyPayload(payload, name || recentFileLabel(path), isCorpus ? '' : path)
     if (opened) libraryDialogMode.value = ''
   } catch (error) {
     parseResult.value = 'Unable to open file: ' + (error.message || error)
@@ -2346,6 +2356,12 @@ const searchMdcInFolder = async ({ folder, query, mode }) => {
 const applyMdcInputToEditor = async () => {
   const raw = mdcInput.value || ''
   const { header, body } = await splitJSeshHeader(raw)
+  const bodyChanged = body !== (wysiwygState.value.mdc ?? '')
+  const headerChanged = header !== (documentHeader.value || '')
+  if (!bodyChanged && !headerChanged) {
+    parseResult.value = 'No MdC changes to apply'
+    return
+  }
   const keepHie = !header.trim() && (
     wysiwygState.value.philologyIsSign === false
     || currentFilePath.value.toLowerCase().endsWith('.hie')
