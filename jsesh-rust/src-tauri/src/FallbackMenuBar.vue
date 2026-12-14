@@ -230,6 +230,7 @@
       <span class="menu-item">Format</span>
       <div class="menu-dropdown">
         <button @click="$emit('execute-command', 'format.reverse_sign')">Reverse Sign</button>
+        <button @click="$emit('execute-command', 'format.justify')">{{ justified ? '✓ ' : '' }}Justify</button>
         <div class="menu-submenu">
           <button>Line Alignment ▸</button>
           <div class="menu-submenu-items">
@@ -322,6 +323,7 @@ defineProps({
   docName: { type: String, default: 'untitled' },
   isDirty: { type: Boolean, default: false },
   wysiwygState: { type: Object, required: true },
+  justified: { type: Boolean, default: false },
   copySize: { type: String, default: 'wysiwyg' },
   showToolbar: { type: Boolean, default: true },
   showPalette: { type: Boolean, default: false },

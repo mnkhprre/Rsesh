@@ -17,6 +17,7 @@
       :doc-name="docName"
       :is-dirty="isDirty"
       :wysiwyg-state="wysiwygState"
+      :justified="isJustified"
       :copy-size="copySize"
       :show-toolbar="showToolbar"
       :show-palette="showPalette"
@@ -37,6 +38,7 @@
       v-if="showToolbar"
       ref="editorToolbarRef"
       :wysiwyg-state="wysiwygState"
+      :justified="isJustified"
       :arrow-key-policy="appPreferences.other.arrowKeyPolicy"
       :editor-arrow-direction="editorArrowDirection"
       :editor-arrow-orientation="editorArrowOrientation"
@@ -46,6 +48,7 @@
       @set-input-mode="setEditorInputMode"
       @line-number-click="handleLineNumberToolbarClick"
       @set-line-alignment="setEditorLineAlignment"
+      @toggle-justified="executeCommand('format.justify')"
       @execute-command="executeCommand"
       @toggle-arrow-direction="toggleEditorArrowDirection"
       @toggle-arrow-orientation="toggleEditorArrowOrientation"
@@ -113,6 +116,7 @@
             :glyph-folder="appPreferences.fonts.glyphFolder"
             :font-preferences="fontPreferencesPayload"
             @jsesh-change="onWysiwygChange"
+            @justified-change="isJustified = $event"
           />
         </div>
 
@@ -610,6 +614,7 @@ const basicHieroglyphsMenuRef = ref(null)
 const basicHieroHoverMessage = ref('')
 
 const wysiwygEditor = ref(null)
+const isJustified = ref(false)
 const wysiwygState = ref({
   mdc: 'A1 A2 G17',
   code: '',
@@ -745,6 +750,9 @@ const onWysiwygChange = (event) => {
   if (!detail || typeof detail.mdc !== 'string') return
   const prevMdc = wysiwygState.value.mdc
   wysiwygState.value = { ...detail }
+  if (wysiwygEditor.value && typeof wysiwygEditor.value.isJustified === 'boolean') {
+    isJustified.value = wysiwygEditor.value.isJustified
+  }
   selectedItemCount.value = detail.selection
   if (!lineMdcFocused.value && typeof detail.lineMdc === 'string') {
     lineMdcInput.value = detail.lineMdc
@@ -768,6 +776,7 @@ const setEditorBodyMdc = async (body, { undoable = false, dirty = false, header 
         parseResult.value = 'Warning: some MdC constructs could not be opened in WYSIWYG mode'
       }
       wysiwygState.value = { ...editor.state }
+      isJustified.value = !!editor.isJustified
       selectedItemCount.value = editor.state.selection
     }
     if (!lineMdcFocused.value) {
@@ -1318,6 +1327,7 @@ const copyAsFormat = async (format) => {
         cadratHeight: targetHeight,
         userDir: appPreferences.value.fonts.glyphFolder || null,
         fontPreferences: fontPreferencesPayload.value,
+        justified: isJustified.value,
       })
       parseResult.value = `Copied ${format.toUpperCase()} to clipboard`
       return
@@ -1332,6 +1342,7 @@ const copyAsFormat = async (format) => {
           background: 'transparent',
           userDir: appPreferences.value.fonts.glyphFolder || null,
           fontPreferences: fontPreferencesPayload.value,
+          justified: isJustified.value,
         })
         const raw = atob(b64)
         const bytes = new Uint8Array(raw.length)
@@ -1818,6 +1829,7 @@ const executeMergedExport = async (opts, explicitPath = '') => {
         pageSize: opts.pageSize || 'A4',
         showPageNumbers: !!opts.showPageNumbers,
         encapsulated: !!opts.encapsulated,
+        justified: isJustified.value,
       })
     } else if (opts.format === 'svg') {
       const svg = await renderMdcToSvg(source, Math.round((opts.cadratHeight || 18) * (opts.scale || 1)))
@@ -1898,6 +1910,7 @@ const runQuickPdfExport = async () => {
       cadratHeight: appPreferences.value.export.quadratHeightFile || 18,
       userDir: appPreferences.value.fonts.glyphFolder || null,
       fontPreferences: fontPreferencesPayload.value,
+      justified: isJustified.value,
     })
     parseResult.value = `Quick PDF exported: ${recentFileLabel(savedPath)}`
   } catch (error) {
@@ -2247,6 +2260,7 @@ const renderMdcToSvg = async (source, cadratHeight) => {
     cadratHeight: cadratHeight || 45,
     userDir: appPreferences.value.fonts.glyphFolder || null,
     fontPreferences: fontPreferencesPayload.value,
+    justified: isJustified.value,
   })
 }
 
@@ -2500,6 +2514,14 @@ const executeCommand = async (id) => {
 
     // Format
     case 'format.reverse_sign': applyReverseSign(); break
+    case 'format.justify':
+      await editor?.toggleJustified()
+      editor?.focus()
+      if (editor && typeof editor.isJustified === 'boolean') {
+        isJustified.value = editor.isJustified
+      }
+      parseResult.value = isJustified.value ? 'Justify enabled (view & export)' : 'Justify disabled'
+      break
     case 'format.rotation': openRotationModal(); break
     case 'format.flag.red': await runEditorMutation('toggleSignFlag', 'red'); break
     case 'format.flag.wide': await runEditorMutation('toggleSignFlag', 'l'); break

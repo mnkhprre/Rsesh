@@ -56,7 +56,7 @@ const props = defineProps({
   fontPreferences: { type: Object, default: null },
 })
 
-const emit = defineEmits(['jsesh-change'])
+const emit = defineEmits(['jsesh-change', 'justified-change'])
 
 const isTauri = () => !!window.__TAURI_INTERNALS__
 
@@ -69,6 +69,7 @@ const caretBox = ref({ x: 6, y: 6, width: 2, height: props.cadratHeight || 45 })
 const selectionBoxes = ref([])
 const isRightToLeft = ref(false)
 const isVertical = ref(false)
+const isJustified = ref(false)
 const state = ref({
   mdc: '',
   code: '',
@@ -106,6 +107,9 @@ const applySnapshot = (snapshot, { silent = false } = {}) => {
   state.value = { ...snapshot.state }
   isRightToLeft.value = !!snapshot.isRightToLeft
   isVertical.value = !!snapshot.isVertical
+  const nextJustified = !!snapshot.justified
+  const justifiedChanged = nextJustified !== isJustified.value
+  isJustified.value = nextJustified
   if (typeof snapshot.svg === 'string') {
     svgHtml.value = snapshot.svg
   }
@@ -115,6 +119,9 @@ const applySnapshot = (snapshot, { silent = false } = {}) => {
   selectionBoxes.value = Array.isArray(snapshot.selectionBoxes) ? snapshot.selectionBoxes : []
   if (!silent) {
     emit('jsesh-change', state.value)
+  }
+  if (!silent || justifiedChanged) {
+    emit('justified-change', isJustified.value)
   }
   nextTick(() => {
     caretRef.value?.scrollIntoView?.({ block: 'nearest', inline: 'nearest' })
@@ -338,6 +345,8 @@ const setInputMode = (mode) => runCommand('setInputMode', mode)
 const insertNextLineNumber = () => runCommand('insertNextLineNumber')
 const setInnerCursor = (enabled) => runCommand('setInnerCursor', enabled ? 'true' : 'false')
 const toggleInnerCursor = () => runCommand('toggleInnerCursor')
+const setJustified = (enabled) => runCommand('setJustified', enabled ? 'true' : 'false')
+const toggleJustified = () => runCommand('toggleJustified')
 
 const mutate = (action, arg = null) => {
   if (!isTauri()) return Promise.resolve({ applied: false, message: '', snapshot: null })
@@ -424,6 +433,7 @@ defineExpose({
   state,
   isRightToLeft,
   isVertical,
+  isJustified,
   focus,
   render: renderNow,
   setMdc,
@@ -449,6 +459,8 @@ defineExpose({
   insertNextLineNumber,
   setInnerCursor,
   toggleInnerCursor,
+  setJustified,
+  toggleJustified,
   mutate,
   getSelectedMdc,
   getTargetGroupMdc,

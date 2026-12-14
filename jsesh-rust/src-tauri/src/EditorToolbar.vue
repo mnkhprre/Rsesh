@@ -162,6 +162,23 @@
       </Teleport>
     </div>
 
+    <button
+      type="button"
+      class="tb tb-icon-btn"
+      :class="{ active: !!justified }"
+      @mousedown.prevent
+      @click="$emit('toggle-justified')"
+      title="Justify text (view & export without modifying .gly)"
+      aria-label="Justify"
+      :aria-pressed="!!justified"
+    >
+      <LineAlignmentIcon
+        alignment="JUSTIFY"
+        :right-to-left="effectiveRightToLeft"
+        :vertical="effectiveVertical"
+      />
+    </button>
+
     <div class="tb-spacer"></div>
 
     <button
@@ -208,6 +225,7 @@ import LineAlignmentIcon from './LineAlignmentIcon.vue'
 
 const props = defineProps({
   wysiwygState: { type: Object, required: true },
+  justified: { type: Boolean, default: false },
   arrowKeyPolicy: { type: String, default: 'VISUAL' },
   editorArrowDirection: { type: String, default: 'LEFT_TO_RIGHT' },
   editorArrowOrientation: { type: String, default: 'HORIZONTAL' },
@@ -220,6 +238,7 @@ const emit = defineEmits([
   'set-input-mode',
   'line-number-click',
   'set-line-alignment',
+  'toggle-justified',
   'execute-command',
   'toggle-arrow-direction',
   'toggle-arrow-orientation',
@@ -232,7 +251,6 @@ const alignmentOptions = [
   { value: 'START', label: 'Start' },
   { value: 'CENTER', label: 'Centred' },
   { value: 'END', label: 'End' },
-  { value: 'JUSTIFY', label: 'Justified' },
 ]
 
 const alignTriggerRef = ref(null)
@@ -257,6 +275,7 @@ const alignmentTooltip = computed(() =>
 
 const currentAlignmentLabel = computed(() => {
   if (!currentAlignment.value) return '—'
+  if (currentAlignment.value === 'JUSTIFY') return 'Justified'
   const match = alignmentOptions.find((opt) => opt.value === currentAlignment.value)
   return match ? match.label : 'Start'
 })

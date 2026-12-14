@@ -139,6 +139,7 @@ export const COMMAND_CATALOG = [
 
   // Format
   { id: 'format.reverse_sign', label: 'Reverse Sign', menuPath: 'Format ▸ Reverse Sign', shortcut: '', oldPaths: ['Sign ▸ Reverse Sign'], keywords: ['flip', 'mirror'] },
+  { id: 'format.justify', label: 'Justify', menuPath: 'Format ▸ Justify', shortcut: '', oldPaths: [], keywords: ['justify', 'alignment', 'view', 'export'] },
   { id: 'format.line_alignment.start', label: 'Line Alignment: Start', menuPath: 'Format ▸ Line Alignment ▸ Start', shortcut: '', oldPaths: [], keywords: ['line', 'alignment', 'left'] },
   { id: 'format.line_alignment.center', label: 'Line Alignment: Center', menuPath: 'Format ▸ Line Alignment ▸ Center', shortcut: '', oldPaths: [], keywords: ['line', 'alignment'] },
   { id: 'format.line_alignment.end', label: 'Line Alignment: End', menuPath: 'Format ▸ Line Alignment ▸ End', shortcut: '', oldPaths: [], keywords: ['line', 'alignment', 'right'] },

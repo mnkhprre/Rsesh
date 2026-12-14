@@ -104,6 +104,7 @@ fn main() {
                                 window.app_handle(),
                                 win_state.session.get_line_alignment_at_caret(),
                             );
+                            menu::sync_justify_menu(window.app_handle(), win_state.justified);
                         }
                     }
                 }
@@ -362,7 +363,7 @@ mod tests {
         assert!(unicode.contains('\u{13000}'));
         assert!(unicode.contains('\u{13430}'));
 
-        let png_b64 = export_to_png_base64_helper(&*provider, "A1-G17", Some(1.0), None, None, None)
+        let png_b64 = export_to_png_base64_helper(&*provider, "A1-G17", Some(1.0), None, None, None, None)
             .expect("png");
         assert!(png_b64.starts_with("iVBORw0KGgo"));
 
@@ -589,13 +590,14 @@ mod tests {
             None,
             None,
             None,
+            None,
         )
         .expect("export html");
         let html = std::fs::read_to_string(&html_out).expect("read html");
         assert!(html.contains("<!DOCTYPE html>"));
         assert!(html.contains("M 1 1 L 19 1 L 10 19 Z"));
 
-        let b64 = export_to_png_base64_helper(&*provider, "A1", Some(1.0), None, None, None)
+        let b64 = export_to_png_base64_helper(&*provider, "A1", Some(1.0), None, None, None, None)
             .expect("png with custom glyph");
         assert!(b64.starts_with("iVBORw0KGgo"));
 
@@ -727,6 +729,7 @@ mod tests {
             Some("LETTER".to_string()),
             Some(false),
             Some(false),
+            None,
         )
         .expect("export pdf");
 
@@ -798,14 +801,15 @@ mod tests {
             None,
             None,
             None,
+            None,
         )
         .expect("export eps");
         let eps_content = std::fs::read_to_string(&eps_path).expect("read eps");
         assert!(eps_content.starts_with("%!PS-Adobe-3.0 EPSF-3.0"));
 
         // Quick PDF sequential naming
-        let q1 = quick_pdf_export_helper(&*provider, &temp_dir, "A1", Some(18.0), None).expect("q1");
-        let q2 = quick_pdf_export_helper(&*provider, &temp_dir, "G17", Some(18.0), None).expect("q2");
+        let q1 = quick_pdf_export_helper(&*provider, &temp_dir, "A1", Some(18.0), None, None).expect("q1");
+        let q2 = quick_pdf_export_helper(&*provider, &temp_dir, "G17", Some(18.0), None, None).expect("q2");
         assert!(q1.ends_with("jsesh000001.pdf"));
         assert!(q2.ends_with("jsesh000002.pdf"));
         assert!(Path::new(&q1).exists());
@@ -871,17 +875,17 @@ mod tests {
             guard.get_or_load(data_dir, None).expect("load provider")
         };
         let (pdf_kind, pdf_bytes) =
-            render_clipboard_bytes(&*provider, "pdf", "A1-G17", Some(18.0), None)
+            render_clipboard_bytes(&*provider, "pdf", "A1-G17", Some(18.0), None, None)
                 .expect("pdf clip");
         assert_eq!(pdf_kind, "pdf");
         assert!(pdf_bytes.starts_with(b"%PDF-"));
 
         let (rtf_kind, rtf_bytes) =
-            render_clipboard_bytes(&*provider, "rtf", "A1-G17", Some(18.0), None)
+            render_clipboard_bytes(&*provider, "rtf", "A1-G17", Some(18.0), None, None)
                 .expect("rtf clip");
         assert_eq!(rtf_kind, "rtf");
         assert!(rtf_bytes.starts_with(b"{\\rtf"));
-        assert!(render_clipboard_bytes(&*provider, "exe", "A1", None, None).is_err());
+        assert!(render_clipboard_bytes(&*provider, "exe", "A1", None, None, None).is_err());
 
         assert_eq!(
             validate_external_url("https://jsesh.qenherkhopeshef.org/tutorials").unwrap(),
@@ -972,6 +976,7 @@ mod tests {
             None,
             None,
             None,
+            None,
         )
         .expect("export svg");
         let exported_svg = std::fs::read_to_string(&svg_path).expect("read svg");
@@ -988,6 +993,7 @@ mod tests {
                 base_font: Some("Courier".to_string()),
                 ..Default::default()
             }),
+            None,
         )
         .expect("rtf");
         let rtf_str = String::from_utf8_lossy(&rtf_bytes);
@@ -1018,5 +1024,137 @@ mod tests {
         assert_eq!(groups[31].id, "LOW NARROW");
         assert_eq!(groups[31].label, "Low Narrow Signs");
         assert!(!groups[31].codes.is_empty());
+    }
+
+    #[test]
+    fn non_mutating_justify_updates_snapshot_and_exports_without_mutating_mdc() {
+        let sign_db = shared_sign_database().expect("sign database");
+        let cache = Mutex::new(GlyphProviderCache::default());
+        let data_dir = default_glyph_data_dir(None);
+        let mut windows = HashMap::new();
+        let win = ensure_editor_window(&mut windows, "main", sign_db, None);
+
+        let body = "A1-G17-N35-X1-!\nA1-A2-G17-N35-X1-D21-D4";
+        assert!(win.session.set_mdc(body, false));
+        let plain_snap =
+            build_editor_snapshot(win, true, &cache, data_dir.clone()).expect("plain snap");
+        assert!(!plain_snap.justified);
+        assert_eq!(plain_snap.state.mdc, body);
+        assert!(!plain_snap.state.mdc.contains("[align=justify]"));
+
+        win.justified = true;
+        let justified_snap =
+            build_editor_snapshot(win, true, &cache, data_dir.clone()).expect("justified snap");
+        assert!(justified_snap.justified);
+        assert_eq!(justified_snap.state.mdc, body);
+        assert!(!justified_snap.state.mdc.contains("[align=justify]"));
+        assert_ne!(plain_snap.svg, justified_snap.svg);
+
+        let provider = {
+            let mut guard = cache.lock().unwrap();
+            guard.get_or_load(data_dir, None).expect("load provider")
+        };
+        let temp_dir =
+            std::env::temp_dir().join(format!("jsesh-justify-ipc-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&temp_dir);
+        std::fs::create_dir_all(&temp_dir).expect("mkdir");
+
+        let plain_svg_path = temp_dir.join("plain.svg");
+        let just_svg_path = temp_dir.join("just.svg");
+        export_document_file_helper(
+            &*provider,
+            body,
+            &plain_svg_path,
+            Some("svg".to_string()),
+            None,
+            None,
+            None,
+            None,
+            None,
+            None,
+            None,
+            None,
+            None,
+            None,
+            None,
+            None,
+            None,
+            Some(false),
+        )
+        .expect("export plain svg");
+        export_document_file_helper(
+            &*provider,
+            body,
+            &just_svg_path,
+            Some("svg".to_string()),
+            None,
+            None,
+            None,
+            None,
+            None,
+            None,
+            None,
+            None,
+            None,
+            None,
+            None,
+            None,
+            None,
+            Some(true),
+        )
+        .expect("export justified svg");
+        assert_ne!(
+            std::fs::read_to_string(&plain_svg_path).expect("plain svg"),
+            std::fs::read_to_string(&just_svg_path).expect("just svg")
+        );
+
+        let (_, plain_rtf) =
+            render_clipboard_bytes(&*provider, "rtf", body, Some(18.0), None, Some(false))
+                .expect("plain rtf");
+        let (_, just_rtf) =
+            render_clipboard_bytes(&*provider, "rtf", body, Some(18.0), None, Some(true))
+                .expect("just rtf");
+        assert_ne!(plain_rtf, just_rtf);
+
+        let _ = std::fs::remove_dir_all(&temp_dir);
+    }
+
+    #[test]
+    fn document_settings_and_embedded_signs_preserve_1_0_and_custom_headers() {
+        let original = concat!(
+            "++JSesh_Info 1.0 +s\n",
+            "++JSesh_custom_prop foo +s\n",
+            "++JSesh_dir lr +s\n",
+            "A1-G17"
+        );
+        let (parsed_props, body) = jsesh_rust::parse_jsesh_header(original);
+        assert_eq!(body, "A1-G17");
+        let roundtripped = format!("{}{}", jsesh_rust::write_jsesh_header(&parsed_props), body);
+        assert!(roundtripped.contains("++JSesh_Info 1.0 +s"));
+        assert!(roundtripped.contains("++JSesh_custom_prop foo +s"));
+
+        let mut prefs = parse_document_settings_helper(original);
+        prefs.settings.set(
+            "dir",
+            jsesh_rust::layout_settings::SettingValue::Direction(
+                jsesh_rust::layout_settings::LayoutDirection::RightToLeft,
+            ),
+        );
+        let settings_updated = apply_document_settings_helper(original, &prefs);
+        assert!(settings_updated.contains("++JSesh_Info 2.0 +s"));
+        assert!(settings_updated.contains("++JSesh_custom_prop foo +s"));
+        assert!(settings_updated.contains("++JSesh_dir rl +s"));
+
+        let svg = r#"<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 12 18"><rect x="0" y="0" width="12" height="18"/></svg>"#;
+        let added = add_embedded_sign_from_svg_bytes_helper(
+            original,
+            svg.as_bytes(),
+            Some("A1"),
+            "Custom",
+        )
+        .expect("add embedded sign");
+        assert!(added.raw_text.contains("++JSesh_Info 2.0 +s"));
+        assert!(added.raw_text.contains("++JSesh_custom_prop foo +s"));
+        assert!(added.raw_text.contains("++JSesh_embedded_sign_sign1"));
     }
 }

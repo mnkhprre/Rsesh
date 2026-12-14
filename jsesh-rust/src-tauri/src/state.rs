@@ -60,6 +60,7 @@ pub(crate) struct EditorWindowState {
     pub(crate) show_page_limits: bool,
     pub(crate) user_glyph_dir: Option<PathBuf>,
     pub(crate) font_preferences: Option<jsesh_rust::render::style::FontPreferences>,
+    pub(crate) justified: bool,
     pub(crate) last_found_index: Option<usize>,
 }
 
@@ -230,6 +231,22 @@ pub(crate) fn resolve_font_preferences(
         .lock()
         .ok()
         .and_then(|guard| guard.get(window_label).and_then(|w| w.font_preferences.clone()))
+}
+
+pub(crate) fn resolve_justified(
+    justified: Option<bool>,
+    editor_mgr: &EditorManagerState,
+    window_label: &str,
+) -> bool {
+    if let Some(j) = justified {
+        return j;
+    }
+    editor_mgr
+        .0
+        .lock()
+        .ok()
+        .and_then(|guard| guard.get(window_label).map(|w| w.justified))
+        .unwrap_or(false)
 }
 
 pub(crate) fn open_new_document_window(app: &tauri::AppHandle) -> Result<String, String> {

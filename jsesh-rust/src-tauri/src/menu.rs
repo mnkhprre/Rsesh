@@ -17,6 +17,7 @@ pub struct AppMenuState {
     pub recent_paths: Mutex<Vec<String>>,
     pub inner_cursor_item: Mutex<Option<CheckMenuItem<Wry>>>,
     pub line_alignment_items: Mutex<Option<LineAlignmentMenuItems>>,
+    pub justify_item: Mutex<Option<CheckMenuItem<Wry>>>,
 }
 
 impl Default for AppMenuState {
@@ -26,6 +27,7 @@ impl Default for AppMenuState {
             recent_paths: Mutex::new(Vec::new()),
             inner_cursor_item: Mutex::new(None),
             line_alignment_items: Mutex::new(None),
+            justify_item: Mutex::new(None),
         }
     }
 }
@@ -35,6 +37,17 @@ pub fn sync_inner_cursor_menu(app: &tauri::AppHandle, checked: bool) {
         return;
     };
     if let Ok(guard) = state.inner_cursor_item.lock() {
+        if let Some(item) = guard.as_ref() {
+            let _ = item.set_checked(checked);
+        }
+    };
+}
+
+pub fn sync_justify_menu(app: &tauri::AppHandle, checked: bool) {
+    let Some(state) = app.try_state::<AppMenuState>() else {
+        return;
+    };
+    if let Ok(guard) = state.justify_item.lock() {
         if let Some(item) = guard.as_ref() {
             let _ = item.set_checked(checked);
         }
@@ -497,8 +510,18 @@ pub fn build_app_menu(app: &tauri::AppHandle) -> tauri::Result<Menu<Wry>> {
         .item(&MenuItemBuilder::with_id("format.flag.ignored", "Ignored Sign (\\i)").build(app)?)
         .build()?;
 
+    let justify_item = CheckMenuItemBuilder::with_id("format.justify", "Justify")
+        .checked(false)
+        .build(app)?;
+    if let Some(menu_state) = app.try_state::<AppMenuState>() {
+        if let Ok(mut guard) = menu_state.justify_item.lock() {
+            *guard = Some(justify_item.clone());
+        }
+    }
+
     let format_menu = SubmenuBuilder::new(app, "Format")
         .item(&MenuItemBuilder::with_id("format.reverse_sign", "Reverse Sign").build(app)?)
+        .item(&justify_item)
         .item(&line_alignment_menu)
         .item(&size_menu)
         .item(&MenuItemBuilder::with_id("format.rotation", "Rotation…").build(app)?)

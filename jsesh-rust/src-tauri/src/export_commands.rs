@@ -4,7 +4,7 @@ use std::sync::atomic::Ordering;
 use jsesh_rust::GlyphProvider;
 
 use crate::state::{
-    default_glyph_data_dir, normalize_optional_dir, resolve_font_preferences,
+    default_glyph_data_dir, normalize_optional_dir, resolve_font_preferences, resolve_justified,
     resolve_user_glyph_dir, EditorManagerState, GlyphProviderState, NEXT_WINDOW_ID,
 };
 
@@ -54,11 +54,13 @@ pub(crate) fn render_mdc_to_svg(
     data_dir: Option<String>,
     user_dir: Option<String>,
     font_preferences: Option<jsesh_rust::render::style::FontPreferences>,
+    justified: Option<bool>,
 ) -> Result<String, String> {
     let data_path =
         normalize_optional_dir(data_dir).unwrap_or_else(|| default_glyph_data_dir(Some(&app)));
     let user_path = resolve_user_glyph_dir(user_dir, &editor_mgr, window.label());
     let font_prefs = resolve_font_preferences(font_preferences, &editor_mgr, window.label());
+    let justified_opt = Some(resolve_justified(justified, &editor_mgr, window.label()));
     let provider = {
         let mut guard = state
             .0
@@ -73,6 +75,7 @@ pub(crate) fn render_mdc_to_svg(
         background: background.unwrap_or(false),
         mdc_metadata: Some(mdc.clone()),
         font_preferences: font_prefs,
+        justified: justified_opt,
         ..jsesh_rust::RenderOptions::default()
     };
     jsesh_rust::render_mdc_to_svg(&mdc, &options)
@@ -108,6 +111,7 @@ pub(crate) fn export_to_png_base64_helper(
     cadrat_height: Option<f64>,
     background: Option<String>,
     font_preferences: Option<jsesh_rust::render::style::FontPreferences>,
+    justified: Option<bool>,
 ) -> Result<String, String> {
     let options = jsesh_rust::PngExportOptions {
         scale: scale.unwrap_or(2.0),
@@ -118,6 +122,7 @@ pub(crate) fn export_to_png_base64_helper(
             None => Some("#ffffff".to_string()),
         },
         font_preferences,
+        justified,
         ..jsesh_rust::PngExportOptions::default()
     };
     jsesh_rust::export_to_png_base64_with_glyphs(mdc, &options, Some(glyphs))
@@ -138,11 +143,13 @@ pub(crate) fn export_to_png_base64(
     data_dir: Option<String>,
     user_dir: Option<String>,
     font_preferences: Option<jsesh_rust::render::style::FontPreferences>,
+    justified: Option<bool>,
 ) -> Result<String, String> {
     let data_path =
         normalize_optional_dir(data_dir).unwrap_or_else(|| default_glyph_data_dir(Some(&app)));
     let user_path = resolve_user_glyph_dir(user_dir, &editor_mgr, window.label());
     let font_prefs = resolve_font_preferences(font_preferences, &editor_mgr, window.label());
+    let justified_opt = Some(resolve_justified(justified, &editor_mgr, window.label()));
     let provider = {
         let mut guard = state
             .0
@@ -150,7 +157,15 @@ pub(crate) fn export_to_png_base64(
             .map_err(|e| format!("Glyph provider lock error: {e}"))?;
         guard.get_or_load(data_path, user_path)?
     };
-    export_to_png_base64_helper(&*provider, &mdc, scale, cadrat_height, background, font_prefs)
+    export_to_png_base64_helper(
+        &*provider,
+        &mdc,
+        scale,
+        cadrat_height,
+        background,
+        font_prefs,
+        justified_opt,
+    )
 }
 
 #[allow(clippy::too_many_arguments)]
@@ -172,6 +187,7 @@ pub(crate) fn export_document_file_helper(
     page_size: Option<String>,
     show_page_numbers: Option<bool>,
     encapsulated: Option<bool>,
+    justified: Option<bool>,
 ) -> Result<(), String> {
     let fmt = match format.as_deref().map(str::trim).filter(|s| !s.is_empty()) {
         Some(f) => Some(f.parse::<jsesh_rust::ExportFormat>()?),
@@ -232,6 +248,13 @@ pub(crate) fn export_document_file_helper(
         options.eps.font_preferences = Some(fp.clone());
         options.rtf.font_preferences = Some(fp);
     }
+    if let Some(j) = justified {
+        options.svg.justified = Some(j);
+        options.png.justified = Some(j);
+        options.pdf.justified = Some(j);
+        options.eps.justified = Some(j);
+        options.rtf.justified = Some(j);
+    }
     jsesh_rust::export_to_file_with_glyphs(mdc, path, fmt, &options, Some(glyphs))
 }
 
@@ -261,11 +284,13 @@ pub(crate) fn export_document_file(
     page_size: Option<String>,
     show_page_numbers: Option<bool>,
     encapsulated: Option<bool>,
+    justified: Option<bool>,
 ) -> Result<(), String> {
     let data_path =
         normalize_optional_dir(data_dir).unwrap_or_else(|| default_glyph_data_dir(Some(&app)));
     let user_path = resolve_user_glyph_dir(user_dir, &editor_mgr, window.label());
     let font_prefs = resolve_font_preferences(font_preferences, &editor_mgr, window.label());
+    let justified_opt = Some(resolve_justified(justified, &editor_mgr, window.label()));
     let provider = {
         let mut guard = state
             .0
@@ -291,6 +316,7 @@ pub(crate) fn export_document_file(
         page_size,
         show_page_numbers,
         encapsulated,
+        justified_opt,
     )
 }
 
@@ -327,6 +353,7 @@ pub(crate) fn quick_pdf_export_helper(
     mdc: &str,
     cadrat_height: Option<f64>,
     font_preferences: Option<jsesh_rust::render::style::FontPreferences>,
+    justified: Option<bool>,
 ) -> Result<String, String> {
     let target = next_quick_pdf_filename(folder)?;
     let mut options = jsesh_rust::ExportOptions::default();
@@ -336,6 +363,7 @@ pub(crate) fn quick_pdf_export_helper(
     options.pdf.cadrat_height = Some(cadrat_height.unwrap_or(18.0));
     options.pdf.background = false;
     options.pdf.font_preferences = font_preferences;
+    options.pdf.justified = justified;
     jsesh_rust::export_to_file_with_glyphs(
         mdc,
         &target,
@@ -359,6 +387,7 @@ pub(crate) fn quick_pdf_export_command(
     cadrat_height: Option<f64>,
     user_dir: Option<String>,
     font_preferences: Option<jsesh_rust::render::style::FontPreferences>,
+    justified: Option<bool>,
 ) -> Result<String, String> {
     let trimmed_folder = folder.trim();
     if trimmed_folder.is_empty() {
@@ -367,6 +396,7 @@ pub(crate) fn quick_pdf_export_command(
     let data_path = default_glyph_data_dir(Some(&app));
     let user_path = resolve_user_glyph_dir(user_dir, &editor_mgr, window.label());
     let font_prefs = resolve_font_preferences(font_preferences, &editor_mgr, window.label());
+    let justified_opt = Some(resolve_justified(justified, &editor_mgr, window.label()));
     let provider = {
         let mut guard = state
             .0
@@ -391,6 +421,7 @@ pub(crate) fn quick_pdf_export_command(
         &effective_mdc,
         cadrat_height,
         font_prefs,
+        justified_opt,
     )
 }
 
@@ -400,6 +431,7 @@ pub(crate) fn render_clipboard_bytes(
     mdc: &str,
     cadrat_height: Option<f64>,
     font_preferences: Option<jsesh_rust::render::style::FontPreferences>,
+    justified: Option<bool>,
 ) -> Result<(&'static str, Vec<u8>), String> {
     let h = cadrat_height
         .filter(|v| *v > 0.0 && v.is_finite())
@@ -413,6 +445,7 @@ pub(crate) fn render_clipboard_bytes(
             opts.cadrat_height = Some(h);
             opts.background = false;
             opts.font_preferences = font_preferences;
+            opts.justified = justified;
             let bytes = jsesh_rust::export_to_pdf_with_glyphs(mdc, &opts, Some(provider))?;
             Ok(("pdf", bytes))
         }
@@ -420,6 +453,7 @@ pub(crate) fn render_clipboard_bytes(
             let mut opts = jsesh_rust::RtfExportOptions::default();
             opts.cadrat_height = h;
             opts.font_preferences = font_preferences;
+            opts.justified = justified;
             let rtf = jsesh_rust::export_to_rtf_with_glyphs(mdc, &opts, Some(provider))?;
             Ok(("rtf", rtf.into_bytes()))
         }
@@ -578,10 +612,12 @@ pub(crate) fn copy_formatted_to_clipboard_command(
     cadrat_height: Option<f64>,
     user_dir: Option<String>,
     font_preferences: Option<jsesh_rust::render::style::FontPreferences>,
+    justified: Option<bool>,
 ) -> Result<(), String> {
     let data_path = default_glyph_data_dir(Some(&app));
     let user_path = resolve_user_glyph_dir(user_dir, &editor_mgr, window.label());
     let font_prefs = resolve_font_preferences(font_preferences, &editor_mgr, window.label());
+    let justified_opt = Some(resolve_justified(justified, &editor_mgr, window.label()));
     let provider = {
         let mut guard = state
             .0
@@ -600,7 +636,13 @@ pub(crate) fn copy_formatted_to_clipboard_command(
         }
         None => mdc,
     };
-    let (kind, bytes) =
-        render_clipboard_bytes(&*provider, &format, &effective_mdc, cadrat_height, font_prefs)?;
+    let (kind, bytes) = render_clipboard_bytes(
+        &*provider,
+        &format,
+        &effective_mdc,
+        cadrat_height,
+        font_prefs,
+        justified_opt,
+    )?;
     write_formatted_bytes_to_clipboard(kind, &bytes)
 }

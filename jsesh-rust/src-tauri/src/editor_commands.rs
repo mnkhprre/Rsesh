@@ -145,6 +145,7 @@ pub(crate) struct EditorSnapshot {
     pub(crate) selection_boxes: Vec<jsesh_rust::editor::Area>,
     pub(crate) is_right_to_left: bool,
     pub(crate) is_vertical: bool,
+    pub(crate) justified: bool,
 }
 
 #[derive(Debug, Clone, serde::Serialize)]
@@ -198,6 +199,7 @@ pub(crate) struct EditorSetOptionsPayload {
     pub(crate) arrow_orientation: Option<String>,
     pub(crate) glyph_folder: Option<String>,
     pub(crate) font_preferences: Option<jsesh_rust::render::style::FontPreferences>,
+    pub(crate) justified: Option<bool>,
 }
 
 pub(crate) fn normalize_glossary_key(key: &str) -> String {
@@ -314,14 +316,16 @@ pub(crate) fn ensure_editor_window<'a>(
             show_page_limits: false,
             user_glyph_dir: None,
             font_preferences: None,
+            justified: false,
             last_found_index: None,
         }
     })
 }
 
-fn sync_editor_menus(app: &tauri::AppHandle, session: &jsesh_rust::editor::EditorSession) {
-    menu::sync_inner_cursor_menu(app, session.inner_cursor());
-    menu::sync_line_alignment_menu(app, session.get_line_alignment_at_caret());
+fn sync_editor_menus(app: &tauri::AppHandle, win_state: &EditorWindowState) {
+    menu::sync_inner_cursor_menu(app, win_state.session.inner_cursor());
+    menu::sync_line_alignment_menu(app, win_state.session.get_line_alignment_at_caret());
+    menu::sync_justify_menu(app, win_state.justified);
 }
 
 pub(crate) fn build_editor_snapshot(
@@ -369,6 +373,7 @@ pub(crate) fn build_editor_snapshot(
         if let Some(orient) = opts.text_orientation {
             style.options.text_orientation = orient;
         }
+        style.options.justified = win_state.justified;
         let laid_out = jsesh_rust::lay_out_model(
             win_state.session.text(),
             style,
@@ -449,6 +454,7 @@ pub(crate) fn build_editor_snapshot(
         selection_boxes,
         is_right_to_left: flow.right_to_left,
         is_vertical: flow.vertical,
+        justified: win_state.justified,
     })
 }
 
@@ -505,7 +511,7 @@ pub(crate) fn editor_set_mdc(
         win_state.session.set_mdc("", undo);
     }
     win_state.last_found_index = None;
-    sync_editor_menus(&app, &win_state.session);
+    sync_editor_menus(&app, win_state);
     let snapshot = build_editor_snapshot(win_state, true, &glyphs_state.0, data_dir)?;
     Ok(EditorSetMdcResponse {
         parsed_ok,
@@ -614,7 +620,13 @@ pub(crate) fn editor_set_options(
             layout_needed = true;
         }
     }
-    sync_editor_menus(&app, &win_state.session);
+    if let Some(j) = options.justified {
+        if j != win_state.justified {
+            win_state.justified = j;
+            layout_needed = true;
+        }
+    }
+    sync_editor_menus(&app, win_state);
     build_editor_snapshot(win_state, layout_needed, &glyphs_state.0, data_dir)
 }
 
@@ -667,7 +679,7 @@ pub(crate) fn editor_render(
     if let Some(v) = show_page_limits {
         win_state.show_page_limits = v;
     }
-    sync_editor_menus(&app, &win_state.session);
+    sync_editor_menus(&app, win_state);
     build_editor_snapshot(win_state, true, &glyphs_state.0, data_dir)
 }
 
@@ -698,7 +710,7 @@ pub(crate) fn editor_handle_key(
     let (handled, change) = win_state.session.handle_key(&key_input);
     let snapshot = match change {
         Some(ch) => {
-            sync_editor_menus(&app, &win_state.session);
+            sync_editor_menus(&app, win_state);
             Some(build_editor_snapshot(
                 win_state,
                 ch.layout,
@@ -761,7 +773,7 @@ pub(crate) fn editor_mouse_down(
         )],
     };
     let ch = win_state.session.move_caret_path(path, extend);
-    sync_editor_menus(&app, &win_state.session);
+    sync_editor_menus(&app, win_state);
     build_editor_snapshot(win_state, ch.layout, &glyphs_state.0, data_dir)
 }
 
@@ -889,9 +901,22 @@ pub(crate) fn editor_command(
             let next = !win_state.session.inner_cursor();
             win_state.session.set_inner_cursor(next).layout
         }
+        "setJustified" => {
+            let enabled = arg
+                .as_deref()
+                .map(|v| matches!(v.trim().to_ascii_lowercase().as_str(), "true" | "1" | "on"))
+                .unwrap_or(false);
+            changed = enabled != win_state.justified;
+            win_state.justified = enabled;
+            changed
+        }
+        "toggleJustified" => {
+            win_state.justified = !win_state.justified;
+            true
+        }
         other => return Err(format!("Unknown editor command: {other}")),
     };
-    sync_editor_menus(&app, &win_state.session);
+    sync_editor_menus(&app, win_state);
     let snapshot = build_editor_snapshot(win_state, layout, &glyphs_state.0, data_dir)?;
     Ok(EditorCommandResponse { changed, snapshot })
 }
@@ -1042,7 +1067,7 @@ pub(crate) fn editor_mutate(
             other => return Err(format!("Unknown editor mutation: {other}")),
         }
     };
-    sync_editor_menus(&app, &win_state.session);
+    sync_editor_menus(&app, win_state);
     let snapshot = build_editor_snapshot(win_state, outcome.applied, &glyphs_state.0, data_dir)?;
     Ok(EditorMutateResponse {
         applied: outcome.applied,
@@ -1173,7 +1198,7 @@ pub(crate) fn editor_find_in_document(
         &*sign_db_state.0,
     );
     win_state.last_found_index = outcome.item_index;
-    sync_editor_menus(&app, &win_state.session);
+    sync_editor_menus(&app, win_state);
     let snapshot = build_editor_snapshot(win_state, false, &glyphs_state.0, data_dir)?;
     Ok(EditorFindResponse {
         found: outcome.found,

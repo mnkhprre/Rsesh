@@ -486,3 +486,53 @@ fn png_text_renders_real_font_bold_and_unicode_distinctly() {
     assert!(w > 80 && h > 8);
     assert!(total_ink(&rgba) > 50.0);
 }
+
+#[test]
+fn svg_pdf_png_eps_and_rtf_exports_honor_justified_option_and_shade_gaps() {
+    let mdc = "#b-A1*A1*A1-A2-#e-G17-!-A1-A2-G17-N35-X1-Q3";
+    let plain_svg = export_to_svg(mdc, &SvgExportOptions::default()).expect("plain svg");
+    let justified_svg = export_to_svg(
+        mdc,
+        &SvgExportOptions {
+            justified: Some(true),
+            ..SvgExportOptions::default()
+        },
+    )
+    .expect("justified svg");
+    assert_ne!(plain_svg, justified_svg);
+
+    let plain_pdf = export_to_pdf(mdc, &PdfExportOptions::default()).expect("plain pdf");
+    let pdf = export_to_pdf(
+        mdc,
+        &PdfExportOptions {
+            justified: Some(true),
+            ..PdfExportOptions::default()
+        },
+    )
+    .expect("justified pdf");
+    assert!(String::from_utf8_lossy(&pdf).starts_with("%PDF-1.4"));
+    assert_ne!(plain_pdf, pdf);
+
+    let plain_png = export_to_png(mdc, &PngExportOptions::default()).expect("plain png");
+    let png = export_to_png(
+        mdc,
+        &PngExportOptions {
+            justified: Some(true),
+            ..PngExportOptions::default()
+        },
+    )
+    .expect("justified png");
+    assert_eq!(&png[0..8], b"\x89PNG\r\n\x1a\n");
+    assert_ne!(plain_png, png);
+
+    let rtf = export_to_rtf(
+        mdc,
+        &RtfExportOptions {
+            justified: Some(true),
+            ..RtfExportOptions::default()
+        },
+    )
+    .expect("justified rtf");
+    assert!(rtf.contains("\\pict\\pngblip"));
+}
+

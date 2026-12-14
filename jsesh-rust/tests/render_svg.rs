@@ -244,3 +244,207 @@ fn render_mdc_to_svg_draws_paginated_decorations_and_applies_font_preferences() 
     assert!(svg.contains(">anj</text>"));
     assert!(!svg.contains('\u{A725}'));
 }
+
+fn shading_rects_from_svg(svg: &str) -> Vec<(f64, f64, f64, f64)> {
+    let mut rects = Vec::new();
+    let needle = "fill=\"rgba(153, 153, 153, 0.3)\"";
+    let mut rest = svg;
+    while let Some(pos) = rest.find(needle) {
+        let before = &rest[..pos];
+        if let Some(d_start) = before.rfind("d=\"") {
+            let d = &before[d_start + 3..];
+            if let Some(d_end) = d.find('"') {
+                let path = &d[..d_end];
+                for seg in path.split('M').skip(1) {
+                    if let Some(h_idx) = seg.find('h') {
+                        let xy = &seg[..h_idx];
+                        let tail = &seg[h_idx + 1..];
+                        let mut xy_nums = xy
+                            .split_whitespace()
+                            .filter_map(|t| t.parse::<f64>().ok());
+                        let (Some(x), Some(y)) = (xy_nums.next(), xy_nums.next()) else {
+                            continue;
+                        };
+                        if let Some(v_idx) = tail.find('v') {
+                            let w_str = &tail[..v_idx];
+                            let v_tail = &tail[v_idx + 1..];
+                            let h_str = v_tail.split('h').next().unwrap_or("");
+                            if let (Ok(w), Ok(h)) = (w_str.parse::<f64>(), h_str.parse::<f64>()) {
+                                rects.push((x, y, w, h));
+                            }
+                        }
+                    }
+                }
+            }
+        }
+        rest = &rest[pos + needle.len()..];
+    }
+    rects
+}
+
+#[test]
+fn non_mutating_justified_option_aligns_lines_and_columns_without_mutating_mdc() {
+    let mdc = "A1-A2-G17-N35-X1-!-A1-A2-G17-N35-X1-Q3";
+    let doc = parse_mdc(mdc).expect("parse");
+    let canonical_before = jsesh_rust::to_mdc(&doc);
+
+    let mut style = jsesh_rust::render::style::JSeshStyle::default();
+    style.options.justified = true;
+    let model = jsesh_rust::mdcreader::parse_mdc_structural(mdc).expect("parse structural");
+    let provider = jsesh_rust::render::default_glyph_provider();
+    let measurer = jsesh_rust::render::text::ApproximateTextMeasurer;
+
+    let justified = jsesh_rust::render::lay_out_model(&model, style, provider, &measurer)
+        .expect("layout justified");
+    let edges = line_right_edges(&justified.view);
+    assert_eq!(edges.len(), 2, "{edges:?}");
+    assert!((edges[0] - edges[1]).abs() < 1e-6, "{edges:?}");
+    assert_eq!(jsesh_rust::to_mdc(&doc), canonical_before);
+
+    // Short heading line (space > 0.5 * minimal_length) centers rather than spreading edge-to-edge.
+    let heading_mdc = "A1-!-A1-A2-G17-N35-X1-Q3-D21-D4";
+    let heading_model = jsesh_rust::mdcreader::parse_mdc_structural(heading_mdc).expect("heading");
+    let mut heading_style = jsesh_rust::render::style::JSeshStyle::default();
+    heading_style.options.justified = true;
+    let heading_layout = jsesh_rust::render::lay_out_model(
+        &heading_model,
+        heading_style,
+        jsesh_rust::render::default_glyph_provider(),
+        &measurer,
+    )
+    .expect("layout heading");
+    let first_sign_x = heading_layout
+        .view
+        .subviews
+        .iter()
+        .find(|sv| sv.width > 0.0)
+        .expect("first sign")
+        .position
+        .x;
+    assert!(
+        first_sign_x > heading_layout.style.geometry.left_margin + 10.0,
+        "short single-unit line should be centered, x={first_sign_x}"
+    );
+
+    // Wrapping mode only justifies soft-wrapped lines, leaving explicit-break lines unstretched.
+    let wrap_mdc = "A1-A2-G17-N35-X1-Q3-D21-D4-!-A1-A2";
+    let wrap_model = jsesh_rust::mdcreader::parse_mdc_structural(wrap_mdc).expect("wrap model");
+    let mut wrap_style = jsesh_rust::render::style::JSeshStyle::default();
+    wrap_style.geometry.wrap_width = 100.0;
+    wrap_style.options.justified = true;
+    let wrap_layout = jsesh_rust::render::lay_out_model(
+        &wrap_model,
+        wrap_style,
+        jsesh_rust::render::default_glyph_provider(),
+        &measurer,
+    )
+    .expect("wrap justified layout");
+    let wrap_edges = line_right_edges(&wrap_layout.view);
+    assert_eq!(wrap_edges.len(), 2, "{wrap_edges:?}");
+    let expected_wrap_right =
+        wrap_layout.style.geometry.left_margin + wrap_layout.style.geometry.max_line_width();
+    assert!(
+        (wrap_edges[0] - expected_wrap_right).abs() < 1e-6,
+        "soft-wrapped first line should reach wrap edge ({expected_wrap_right}): {wrap_edges:?}"
+    );
+    assert!(
+        wrap_edges[1] < expected_wrap_right - 20.0,
+        "short final line should stay unjustified: {wrap_edges:?}"
+    );
+
+    // Vertical columns also justify bottom edges when justified=true.
+    let col_mdc = "++JSesh_layout columns +s\nA1-A2-!-A1-A2-G17-N35";
+    let col_plain = jsesh_rust::render::render_mdc_to_svg(
+        col_mdc,
+        &jsesh_rust::RenderOptions::default(),
+    )
+    .expect("render plain columns");
+    let col_just = jsesh_rust::render::render_mdc_to_svg(
+        col_mdc,
+        &jsesh_rust::RenderOptions {
+            justified: Some(true),
+            ..jsesh_rust::RenderOptions::default()
+        },
+    )
+    .expect("render justified columns");
+    assert_ne!(col_plain, col_just);
+}
+
+#[test]
+fn shaded_gap_stops_before_unshaded_or_break_and_handles_scaled_or_rtl_cadrats() {
+    let opts = jsesh_rust::RenderOptions {
+        cadrat_height: Some(18.0),
+        justified: Some(true),
+        ..jsesh_rust::RenderOptions::default()
+    };
+
+    // `#b-A1-A2-#e` followed by unshaded `G17`: gap between A1 and A2 is shaded, gap before G17 is not.
+    let mixed_svg = jsesh_rust::render::render_mdc_to_svg(
+        "#b-A1-A2-#e-G17-!-A1-A2-G17-X1-Q3",
+        &opts,
+    )
+    .expect("render mixed shaded justified");
+    let plain_svg = jsesh_rust::render::render_mdc_to_svg(
+        "#b-A1-A2-#e-G17-!-A1-A2-G17-X1-Q3",
+        &jsesh_rust::RenderOptions {
+            cadrat_height: Some(18.0),
+            justified: Some(false),
+            ..jsesh_rust::RenderOptions::default()
+        },
+    )
+    .expect("render mixed shaded plain");
+    let mixed_rects = shading_rects_from_svg(&mixed_svg);
+    let plain_rects = shading_rects_from_svg(&plain_svg);
+    // 4 quarters for A1 + 1 full-height gap(A1..A2) + 4 quarters for A2 = 9 rects (no gap after A2).
+    assert_eq!(mixed_rects.len(), 9, "{mixed_rects:?}");
+    assert_eq!(plain_rects.len(), 9, "{plain_rects:?}");
+    let mixed_gaps: Vec<_> = mixed_rects.iter().filter(|r| r.3 > 10.0).collect();
+    let plain_gaps: Vec<_> = plain_rects.iter().filter(|r| r.3 > 10.0).collect();
+    assert_eq!(mixed_gaps.len(), 1, "{mixed_gaps:?}");
+    assert_eq!(plain_gaps.len(), 1, "{plain_gaps:?}");
+    assert!(
+        mixed_gaps[0].2 > plain_gaps[0].2 + 1.0,
+        "gap between A1 and A2 should widen under justification: just={:?} plain={:?}",
+        mixed_gaps[0],
+        plain_gaps[0]
+    );
+
+    // Line break inside `#b...#e` must not draw an inter-cadrat gap box after A1.
+    let break_svg = jsesh_rust::render::render_mdc_to_svg("#b-A1-!-#e-A2", &opts)
+        .expect("render break inside shading");
+    let break_rects = shading_rects_from_svg(&break_svg);
+    assert_eq!(break_rects.len(), 4, "expected only 4 quarter rects for A1, got {break_rects:?}");
+    assert!(break_rects.iter().all(|r| r.3 < 10.0), "{break_rects:?}");
+
+    // Scaled-down cadrat (`A1*A1*A1` has x_scale < 1.0): gap rect draws from `v.width` with width `outer_width`.
+    let scaled_svg = jsesh_rust::render::render_mdc_to_svg(
+        "#b-A1*A1*A1-A2-#e-!-A1-A2-G17-N35",
+        &opts,
+    )
+    .expect("render scaled shaded justified");
+    let scaled_rects = shading_rects_from_svg(&scaled_svg);
+    assert_eq!(scaled_rects.len(), 9, "{scaled_rects:?}");
+    let scaled_gap = scaled_rects[4];
+    let first_cadrat_width = scaled_rects[0].2 + scaled_rects[1].2;
+    assert!(
+        scaled_gap.3 > 10.0
+            && (scaled_gap.0 - first_cadrat_width).abs() < 0.05
+            && scaled_gap.2 > 1.0,
+        "scaled cadrat gap rect should start at v.width in local space: gap={scaled_gap:?}, w={first_cadrat_width}"
+    );
+
+    // RTL shading gap starts at `-outer_width` to the left of `v` in drawing space.
+    let rtl_svg = jsesh_rust::render::render_mdc_to_svg(
+        "++JSesh_dir rl +s\n#b-A1-A2-#e-!-A1-A2-G17-N35",
+        &opts,
+    )
+    .expect("render rtl shaded justified");
+    let rtl_rects = shading_rects_from_svg(&rtl_svg);
+    assert_eq!(rtl_rects.len(), 9, "{rtl_rects:?}");
+    let rtl_gap = rtl_rects[4];
+    assert!(
+        rtl_gap.3 > 10.0 && rtl_gap.0 < 0.0 && (rtl_gap.0 + rtl_gap.2).abs() < 0.05,
+        "RTL gap rect should extend left from 0 by outer_width: {rtl_gap:?}"
+    );
+}
+
