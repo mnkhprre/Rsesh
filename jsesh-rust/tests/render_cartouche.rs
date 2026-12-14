@@ -10,6 +10,7 @@ fn renders_cartouche_frame() {
         id: uuid::Uuid::new_v4(),
         sign_code: ManuelDeCodage::parse("N5").unwrap(),
         sub_type: HieroglyphSubType::Regular,
+        is_mdc_code: true,
         orientation: TextOrientation::Horizontal,
         size: 1.0,
         in_ligature: false,

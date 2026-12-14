@@ -76,6 +76,7 @@ fn legacy_key(name: &str) -> Option<&'static str> {
 
 /// Per-document layout preferences.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[serde(default)]
 pub struct DocumentPreferences {
     /// Unit of the document (quadrat height), in points.
     pub unit: f64,
@@ -100,6 +101,12 @@ pub struct DocumentPreferences {
     pub page_texts_alternate: bool,
     /// Title written on each page; may contain spaces.
     pub page_title: String,
+}
+
+impl DocumentPreferences {
+    pub fn has_page(&self) -> bool {
+        self.page_width > 0.0
+    }
 }
 
 impl Default for DocumentPreferences {

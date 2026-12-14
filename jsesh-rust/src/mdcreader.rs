@@ -15,8 +15,46 @@ use uuid::Uuid;
 use crate::layout_settings::{is_layout_setting_name, parse_flag, parse_layout_setting};
 use crate::model::*;
 use crate::parser::ast::*;
-use crate::parser::parser::parse_document;
+use crate::parser::parser::{parse_document, MDCParser, MdcParserOptions};
 use crate::parser::symbols::{SignSubType, ToggleType};
+
+/// Manuel de Codage file dialect (`jsesh.model.constants.Dialect`).
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default, serde::Serialize, serde::Deserialize)]
+#[serde(rename_all = "SCREAMING_SNAKE_CASE")]
+pub enum MdcDialect {
+    #[default]
+    Jsesh,
+    Jsesh1,
+    Tksesh,
+    Macscribe,
+    Winglyph,
+    Other,
+}
+
+impl MdcDialect {
+    pub fn philology_as_signs(self) -> bool {
+        self != Self::Tksesh
+    }
+
+    pub fn as_str(self) -> &'static str {
+        match self {
+            Self::Jsesh => "JSESH",
+            Self::Jsesh1 => "JSESH1",
+            Self::Tksesh => "TKSESH",
+            Self::Macscribe => "MACSCRIBE",
+            Self::Winglyph => "WINGLYPH",
+            Self::Other => "OTHER",
+        }
+    }
+}
+
+/// Result of parsing an MdC document with JSesh's line-by-line syntax error recovery.
+#[derive(Debug, Clone, PartialEq)]
+pub struct RecoveredParseResult {
+    pub text: HieroglyphicText,
+    pub had_errors: bool,
+    pub errors: Vec<String>,
+}
 
 /// Parse a Manuel de Codage string into a [`HieroglyphicText`] document.
 ///
@@ -32,11 +70,117 @@ pub fn parse_mdc(mdc: &str) -> ModelResult<HieroglyphicText> {
 /// preserving cadrats, rows, cartouches, zones, and inner groups (matching
 /// [`AstModelBuilder::build`] and `read_gly`).
 pub fn parse_mdc_structural(mdc: &str) -> ModelResult<HieroglyphicText> {
+    parse_mdc_structural_with_options(mdc, MdcDialect::Other, true)
+}
+
+/// Parse a Manuel de Codage string into a structural [`HieroglyphicText`] with
+/// explicit dialect and `philology_as_signs` handling.
+pub fn parse_mdc_structural_with_options(
+    mdc: &str,
+    dialect: MdcDialect,
+    philology_as_signs: bool,
+) -> ModelResult<HieroglyphicText> {
     let (properties, body) = crate::io::parse_jsesh_header(mdc);
-    let ast = parse_document(body).map_err(|e| ModelError::ParserError(e.to_string()))?;
-    let mut text = AstModelBuilder::new().build(&ast);
+    let parser = MDCParser::with_options(MdcParserOptions { philology_as_signs });
+    let ast = parser
+        .parse(body)
+        .map_err(|e| ModelError::ParserError(e.to_string()))?;
+    let mut text = AstModelBuilder::new().build_with_dialect(&ast, dialect);
     text.metadata.header_properties = properties;
     Ok(text)
+}
+
+fn split_mdc_lines(source: &str) -> Vec<&str> {
+    let mut lines = Vec::new();
+    let mut start = 0usize;
+    let bytes = source.as_bytes();
+    let mut i = 0usize;
+    while i < bytes.len() {
+        match bytes[i] {
+            b'\r' => {
+                lines.push(&source[start..i]);
+                if i + 1 < bytes.len() && bytes[i + 1] == b'\n' {
+                    i += 2;
+                } else {
+                    i += 1;
+                }
+                start = i;
+            }
+            b'\n' => {
+                lines.push(&source[start..i]);
+                i += 1;
+                start = i;
+            }
+            _ => i += 1,
+        }
+    }
+    if start < source.len() {
+        lines.push(&source[start..]);
+    }
+    lines
+}
+
+/// Parse an MdC body (header already stripped) with JSesh's line-by-line syntax-error recovery.
+///
+/// Mirrors `MDCDocumentReader.extractDocumentFrom`: if full parsing fails, splits by line
+/// breaks and parses line-by-line; lines with syntax errors are replaced by a bold error notice
+/// (`+bError in file: ...+s`), a line break, the raw line (`+l...+s`), and another line break.
+pub fn parse_mdc_structural_with_recovery(
+    body: &str,
+    dialect: MdcDialect,
+    philology_as_signs: bool,
+) -> RecoveredParseResult {
+    let parser = MDCParser::with_options(MdcParserOptions { philology_as_signs });
+    if let Ok(ast) = parser.parse(body) {
+        return RecoveredParseResult {
+            text: AstModelBuilder::new().build_with_dialect(&ast, dialect),
+            had_errors: false,
+            errors: Vec::new(),
+        };
+    }
+
+    let mut combined = HieroglyphicText::default();
+    let mut had_errors = false;
+    let mut errors = Vec::new();
+    for line in split_mdc_lines(body) {
+        match parser.parse(line) {
+            Ok(ast) => {
+                let parsed = AstModelBuilder::new().build_with_dialect(&ast, dialect);
+                combined.top_items.extend(parsed.top_items);
+            }
+            Err(err) => {
+                let message = err.to_string();
+                had_errors = true;
+                errors.push(message.clone());
+                combined
+                    .top_items
+                    .push(TopItem::AlphabeticText(AlphabeticText {
+                        text: format!("Error in file: {message}"),
+                        script: Some("b".to_string()),
+                        state: TopItemState::default(),
+                    }));
+                combined
+                    .top_items
+                    .push(TopItem::LineBreak(LineBreak::default()));
+                combined
+                    .top_items
+                    .push(TopItem::AlphabeticText(AlphabeticText {
+                        text: normalize_alphabetic_text("l", line),
+                        script: Some("l".to_string()),
+                        state: TopItemState::default(),
+                    }));
+                combined
+                    .top_items
+                    .push(TopItem::LineBreak(LineBreak::default()));
+            }
+        }
+    }
+
+    RecoveredParseResult {
+        text: combined,
+        had_errors,
+        errors,
+    }
 }
 
 /// AST -> document model bridge (`jsesh.mdcreader.AstModelBuilder`).
@@ -56,7 +200,16 @@ impl AstModelBuilder {
     /// supported nested model structure. A single-sign, unshaded, option-less
     /// cadrat simplifies to its child, as in JSesh.
     pub fn build(&self, ast: &AstDocument) -> HieroglyphicText {
-        let mut state = BuilderState::default();
+        self.build_with_dialect(ast, MdcDialect::Other)
+    }
+
+    /// Build a structural [`HieroglyphicText`] using dialect-specific normalization
+    /// (such as MacScribe `\r` -> `\R`).
+    pub fn build_with_dialect(&self, ast: &AstDocument, dialect: MdcDialect) -> HieroglyphicText {
+        let mut state = BuilderState {
+            current_state: TopItemState::default(),
+            dialect,
+        };
         HieroglyphicText {
             top_items: state.build_top_items(&ast.top_items, true),
             metadata: ModelMetadata::default(),
@@ -110,9 +263,18 @@ pub fn strip_jsesh_header(source: &str) -> &str {
     &source[pos..]
 }
 
-#[derive(Default)]
 struct BuilderState {
     current_state: TopItemState,
+    dialect: MdcDialect,
+}
+
+impl Default for BuilderState {
+    fn default() -> Self {
+        Self {
+            current_state: TopItemState::default(),
+            dialect: MdcDialect::Other,
+        }
+    }
 }
 
 impl BuilderState {
@@ -265,20 +427,31 @@ impl BuilderState {
     }
 
     fn convert_inner_group(&mut self, group: &AstInnerGroup) -> Vec<TopItem> {
+        let dialect = self.dialect;
         match group {
-            AstInnerGroup::Hieroglyph(h) => vec![TopItem::Hieroglyph(to_model_hieroglyph(h))],
+            AstInnerGroup::Hieroglyph(h) => {
+                vec![TopItem::Hieroglyph(to_model_hieroglyph(h, dialect))]
+            }
             AstInnerGroup::Cartouche(c) => vec![self.build_cartouche(c)],
             AstInnerGroup::Ligature(l) => vec![TopItem::Ligature(Ligature {
-                hieroglyphs: l.hieroglyphs.iter().map(to_model_hieroglyph).collect(),
+                hieroglyphs: l
+                    .hieroglyphs
+                    .iter()
+                    .map(|h| to_model_hieroglyph(h, dialect))
+                    .collect(),
                 state: TopItemState::default(),
             })],
             AstInnerGroup::AbsoluteGroup(g) => vec![TopItem::AbsoluteGroup(AbsoluteGroup {
-                hieroglyphs: g.hieroglyphs.iter().map(to_model_hieroglyph).collect(),
+                hieroglyphs: g
+                    .hieroglyphs
+                    .iter()
+                    .map(|h| to_model_hieroglyph(h, dialect))
+                    .collect(),
                 state: TopItemState::default(),
             })],
             AstInnerGroup::Overwrite(o) => vec![TopItem::Overwrite(Overwrite {
-                first: to_model_hieroglyph(&o.first),
-                second: to_model_hieroglyph(&o.second),
+                first: to_model_hieroglyph(&o.first, dialect),
+                second: to_model_hieroglyph(&o.second, dialect),
                 state: TopItemState::default(),
             })],
             AstInnerGroup::SubCadrat(s) => vec![TopItem::SubCadrat(SubCadrat {
@@ -317,7 +490,7 @@ impl BuilderState {
                         .as_deref()
                         .map(|group| self.convert_single_inner_group(group))
                         .map(Box::new),
-                    hieroglyph: to_model_hieroglyph(&c.hieroglyph),
+                    hieroglyph: to_model_hieroglyph(&c.hieroglyph, dialect),
                     after_group: c
                         .after_group
                         .as_deref()
@@ -377,20 +550,31 @@ impl BuilderState {
     }
 
     fn flatten_inner_group(&mut self, out: &mut Vec<TopItem>, group: &AstInnerGroup) {
+        let dialect = self.dialect;
         match group {
-            AstInnerGroup::Hieroglyph(h) => out.push(TopItem::Hieroglyph(to_model_hieroglyph(h))),
+            AstInnerGroup::Hieroglyph(h) => {
+                out.push(TopItem::Hieroglyph(to_model_hieroglyph(h, dialect)))
+            }
             AstInnerGroup::Cartouche(c) => self.flatten_basic_items(out, &c.content),
             AstInnerGroup::Ligature(l) => out.push(TopItem::Ligature(Ligature {
-                hieroglyphs: l.hieroglyphs.iter().map(to_model_hieroglyph).collect(),
+                hieroglyphs: l
+                    .hieroglyphs
+                    .iter()
+                    .map(|h| to_model_hieroglyph(h, dialect))
+                    .collect(),
                 state: TopItemState::default(),
             })),
             AstInnerGroup::AbsoluteGroup(g) => out.push(TopItem::AbsoluteGroup(AbsoluteGroup {
-                hieroglyphs: g.hieroglyphs.iter().map(to_model_hieroglyph).collect(),
+                hieroglyphs: g
+                    .hieroglyphs
+                    .iter()
+                    .map(|h| to_model_hieroglyph(h, dialect))
+                    .collect(),
                 state: TopItemState::default(),
             })),
             AstInnerGroup::Overwrite(o) => out.push(TopItem::Overwrite(Overwrite {
-                first: to_model_hieroglyph(&o.first),
-                second: to_model_hieroglyph(&o.second),
+                first: to_model_hieroglyph(&o.first, dialect),
+                second: to_model_hieroglyph(&o.second, dialect),
                 state: TopItemState::default(),
             })),
             AstInnerGroup::SubCadrat(s) => out.push(TopItem::SubCadrat(SubCadrat {
@@ -425,7 +609,10 @@ impl BuilderState {
                 if let Some(before) = &c.before_group {
                     self.flatten_inner_group(out, before);
                 }
-                out.push(TopItem::Hieroglyph(to_model_hieroglyph(&c.hieroglyph)));
+                out.push(TopItem::Hieroglyph(to_model_hieroglyph(
+                    &c.hieroglyph,
+                    dialect,
+                )));
                 if let Some(after) = &c.after_group {
                     self.flatten_inner_group(out, after);
                 }
@@ -673,16 +860,18 @@ fn normalize_sign_code(code: &str) -> String {
     }
 }
 
-fn to_model_hieroglyph(h: &AstHieroglyph) -> Hieroglyph {
+fn to_model_hieroglyph(h: &AstHieroglyph, dialect: MdcDialect) -> Hieroglyph {
     let normalized = normalize_sign_code(&h.code);
     let sign_code = ManuelDeCodage::parse(&normalized).unwrap_or(ManuelDeCodage { code: normalized });
     let sub_type = match &h.sign_type {
         SignSubType::Plain(_) | SignSubType::Philology(_) => HieroglyphSubType::Regular,
     };
+    let is_mdc_code = h.sign_type.is_mdc_code();
     Hieroglyph {
         id: Uuid::new_v4(),
         sign_code,
         sub_type,
+        is_mdc_code,
         orientation: TextOrientation::Horizontal,
         size: h.scale as f32 / 100.0,
         in_ligature: false,
@@ -696,9 +885,16 @@ fn to_model_hieroglyph(h: &AstHieroglyph) -> Hieroglyph {
             .modifiers
             .modifiers
             .iter()
-            .map(|m| Modifier {
-                name: m.name.clone(),
-                value: m.value.map(|v| v.to_string()),
+            .map(|m| {
+                let name = if dialect == MdcDialect::Macscribe && m.name == "r" {
+                    "R".to_string()
+                } else {
+                    m.name.clone()
+                };
+                Modifier {
+                    name,
+                    value: m.value.map(|v| v.to_string()),
+                }
             })
             .collect(),
         state: TopItemState::default(),

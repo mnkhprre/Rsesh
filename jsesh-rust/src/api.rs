@@ -19,6 +19,7 @@ pub fn create_hieroglyph(code: &str) -> ModelResult<Hieroglyph> {
         id: uuid::Uuid::new_v4(),
         sign_code: mdc,
         sub_type: HieroglyphSubType::Regular,
+        is_mdc_code: true,
         orientation: TextOrientation::Horizontal,
         size: 1.0,
         in_ligature: false,

@@ -194,6 +194,10 @@ pub enum HieroglyphSubType {
 /// Legacy model name for the shared MdC word-ending vocabulary.
 pub type ModelWordEnding = WordEnding;
 
+fn default_true() -> bool {
+    true
+}
+
 /// A single Egyptian hieroglyph.
 #[derive(Debug, Clone, PartialEq, serde::Serialize, serde::Deserialize)]
 pub struct Hieroglyph {
@@ -203,6 +207,9 @@ pub struct Hieroglyph {
     pub sign_code: ManuelDeCodage,
     /// The sign sub-type
     pub sub_type: HieroglyphSubType,
+    /// Whether this sign is a plain MdC code (numberable by `SignIdManager`).
+    #[serde(default = "default_true")]
+    pub is_mdc_code: bool,
     /// Text orientation
     pub orientation: TextOrientation,
     /// Size scaling factor

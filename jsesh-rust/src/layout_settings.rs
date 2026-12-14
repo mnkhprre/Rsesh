@@ -162,6 +162,7 @@ pub const LAYOUT_SETTINGS: &[LayoutSettingDef] = &[
 
 /// All layout settings, resolved to concrete values (`Required<TextLayoutSettings>`).
 #[derive(Debug, Clone, Copy, PartialEq, Serialize, Deserialize)]
+#[serde(default)]
 pub struct ResolvedLayoutSettings {
     pub layout: LayoutOrientation,
     pub dir: LayoutDirection,
@@ -182,6 +183,12 @@ pub struct ResolvedLayoutSettings {
     pub uniformquadratscaling: bool,
     pub centresmallsigns: bool,
     pub retrograde: bool,
+}
+
+impl Default for ResolvedLayoutSettings {
+    fn default() -> Self {
+        Self::document_defaults()
+    }
 }
 
 impl ResolvedLayoutSettings {
@@ -274,12 +281,6 @@ impl ResolvedLayoutSettings {
             ("retrograde", SettingValue::Flag(v)) => self.retrograde = v,
             _ => {}
         }
-    }
-}
-
-impl Default for ResolvedLayoutSettings {
-    fn default() -> Self {
-        Self::document_defaults()
     }
 }
 
