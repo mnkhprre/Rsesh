@@ -1001,7 +1001,9 @@ impl<'a> SvgViewDrawer<'a> {
                 && next.position.y < v.position.y + v.height
             {
                 let outer_width = next.position.x - v.position.x - v.width;
-                areas.push(Rect::new(v.width, 0.0, outer_width / v.x_scale, v.height));
+                if outer_width > 0.0 {
+                    areas.push(Rect::new(v.width, 0.0, outer_width / v.x_scale, v.height));
+                }
             }
         }
         self.shade_area(&areas, page)

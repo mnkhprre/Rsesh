@@ -80,7 +80,6 @@
         :class="{ selected: paletteState?.state.selected === s.code }"
         :title="signTooltip(s)"
         draggable="true"
-        @mousedown.prevent
         @mouseenter="hoveredPaletteSign = s"
         @click="choosePaletteSign(s.code)"
         @dragstart="startSignDrag($event, s.code)"

@@ -178,6 +178,16 @@ fn justifies_mixed_hieroglyph_and_latin_line_to_the_following_line_edge() {
 }
 
 #[test]
+fn render_mdc_to_svg_respects_legacy_line_hatching_preference() {
+    let mdc = "++JSesh_use_lines_for_shading true +s\nA1#1234";
+    let svg = jsesh_rust::render::render_mdc_to_svg(mdc, &jsesh_rust::RenderOptions::default())
+        .expect("render legacy line hatching preference");
+
+    assert!(svg.contains("-hatching"), "{svg}");
+    assert!(!svg.contains("fill=\"rgba(153, 153, 153, 0.3)\""), "{svg}");
+}
+
+#[test]
 fn render_mdc_to_svg_draws_show_marks_when_enabled() {
     let mdc = "A1-%zone[layout=lines](G17)-!-N35-!!-X1";
     let base = jsesh_rust::render::render_mdc_to_svg(mdc, &jsesh_rust::RenderOptions::default())
