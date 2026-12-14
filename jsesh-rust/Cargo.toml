@@ -8,7 +8,9 @@ name = "jsesh_rust"
 path = "src/lib.rs"
 
 [dependencies]
+fontdb = "0.24"
 i_overlay = "9.3.0"
 serde = { version = "1", features = ["derive"] }
 serde_json = { version = "1", features = ["preserve_order"] }
+ttf-parser = "0.25"
 uuid = { version = "1", features = ["v4", "serde"] }

@@ -3,6 +3,7 @@
 use std::collections::HashMap;
 use std::path::Path;
 use std::str::FromStr;
+use std::sync::{Arc, OnceLock, RwLock};
 
 use crate::base64;
 use crate::document_preferences::document_preferences_from_map;
@@ -32,8 +33,8 @@ use crate::render::style::{
 use crate::render::svg::SignAnnotations;
 use crate::render::symbols::special_symbol_strokes;
 use crate::render::text::{
-    alphabetic_chars_from_mdc, display_string, layout_page_decorations, InstalledTextMeasurer,
-    TextMeasurer,
+    alphabetic_chars_from_mdc, display_string, is_run_right_to_left, layout_page_decorations,
+    InstalledTextMeasurer, TextMeasurer,
 };
 use crate::render::view::{MDCView, Rect, ViewModel};
 use crate::render::{default_glyph_provider, lay_out_model, LaidOutText, RenderOptions};
@@ -863,12 +864,14 @@ enum DrawCmd {
         width: f64,
         cap_square: bool,
         dashed: Option<(f64, f64)>,
+        allow_subpixel: bool,
     },
     Text {
         text: String,
         x: f64,
         y: f64,
         size: f64,
+        family: String,
         bold: bool,
         italic: bool,
         color: Rgba,
@@ -910,6 +913,7 @@ fn page_decoration_commands(
             x: dec.x,
             y: dec.y,
             size: font.size,
+            family: font.family.clone(),
             bold,
             italic,
             color,
@@ -937,6 +941,7 @@ fn page_number_command(
         x: x - tx / scale,
         y: page_height - 16.0 - ty / scale,
         size: 12.0,
+        family: "'Times New Roman', Times, serif".to_string(),
         bold: false,
         italic: false,
         color: Rgba::BLACK,
@@ -973,7 +978,9 @@ impl<'a> SceneCollector<'a> {
         };
         collector.walk_view(&laid_out.view, 0, IDENTITY, false, None, None);
         if !collector.hatched.is_empty() {
-            let period = 3.0 / std::f64::consts::SQRT_2;
+            // `append_hatched_lines` draws diagonals `x + y = k * period`, so `period = 3.0`
+            // matches Java `Shader.java` (horizontal/vertical spacing 3.0, perpendicular 3/√2).
+            let period = 3.0;
             let hatch_color = Rgba::parse(&collector.style.painting.black_color);
             let mut hatch_segments = Vec::new();
             for rect in &collector.hatched {
@@ -986,6 +993,7 @@ impl<'a> SceneCollector<'a> {
                     width: 0.5,
                     cap_square: false,
                     dashed: None,
+                    allow_subpixel: true,
                 });
             }
         }
@@ -1040,8 +1048,66 @@ impl<'a> SceneCollector<'a> {
 
         let inner_ctm = concatenate(ctm, scaling(v.x_scale, v.y_scale));
         let is_zone_content = matches!(v.model, ViewModel::ZoneContent(_));
-        for i in 0..v.subviews.len() {
+        let group_alphabetic_runs = v.orientation.unwrap_or(self.style.options.text_orientation)
+            == TextOrientation::Horizontal;
+        let mut i = 0usize;
+        while i < v.subviews.len() {
             let b = v.get_subview_bounds(i);
+            if group_alphabetic_runs {
+                if let ViewModel::AlphabeticCharacter(first) = &v.subviews[i].model {
+                    let first_text = display_string(first, &self.style.fonts);
+                    if !is_run_right_to_left(std::slice::from_ref(&first_text)) {
+                        let mut text = first_text;
+                        let mut end = i + 1;
+                        let mut prev_bounds = b;
+                        while end < v.subviews.len() {
+                            let Some(ViewModel::AlphabeticCharacter(next)) =
+                                v.subviews.get(end).map(|view| &view.model)
+                            else {
+                                break;
+                            };
+                            let next_bounds = v.get_subview_bounds(end);
+                            if !first.is_same_script_as(next)
+                                || first.state != next.state
+                                || (next_bounds.y - b.y).abs() > 1e-3
+                                || (next_bounds.x - (prev_bounds.x + prev_bounds.width)).abs()
+                                    > 1e-2
+                            {
+                                break;
+                            }
+                            let next_text = display_string(next, &self.style.fonts);
+                            if is_run_right_to_left(std::slice::from_ref(&next_text)) {
+                                break;
+                            }
+                            text.push_str(&next_text);
+                            prev_bounds = next_bounds;
+                            end += 1;
+                        }
+                        if end > i + 1 {
+                            if depth == 0 || is_zone_content {
+                                self.drawing_state = first.state;
+                            }
+                            let run_color = if self.drawing_state.is_red
+                                && !self.style.painting.underline_red
+                            {
+                                self.style.painting.red_color.clone()
+                            } else {
+                                self.style.painting.black_color.clone()
+                            };
+                            let font = self.style.fonts.for_script(first.script).clone();
+                            let metrics = self.measurer.character_metrics(
+                                &self.style.fonts,
+                                first.script,
+                                &text,
+                            );
+                            let sub_ctm = concatenate(inner_ctm, translation(b.x, b.y));
+                            self.push_text(text, 0.0, metrics.ascent, &font, &run_color, sub_ctm);
+                            i = end;
+                            continue;
+                        }
+                    }
+                }
+            }
             let sub_ctm = concatenate(inner_ctm, translation(b.x, b.y));
             if depth == 0
                 && matches!(&v.subviews[i].model, ViewModel::PageBreak(_))
@@ -1060,6 +1126,7 @@ impl<'a> SceneCollector<'a> {
                 Some(v.direction),
                 next,
             );
+            i += 1;
         }
 
         self.emit_element(v, &base_color, ctm, true, underline, parent_direction, next_sibling);
@@ -1144,6 +1211,7 @@ impl<'a> SceneCollector<'a> {
                         width: geom.line_width * ctm_scale,
                         cap_square: true,
                         dashed: None,
+                        allow_subpixel: false,
                     });
                 }
                 if !geom.fine_lines.is_empty() {
@@ -1153,6 +1221,7 @@ impl<'a> SceneCollector<'a> {
                         width: geom.fine_line_width * ctm_scale,
                         cap_square: true,
                         dashed: None,
+                        allow_subpixel: false,
                     });
                 }
                 if !geom.fills.is_empty() {
@@ -1179,6 +1248,7 @@ impl<'a> SceneCollector<'a> {
                         width: g.fine_line_width * ctm_scale,
                         cap_square: true,
                         dashed: None,
+                        allow_subpixel: false,
                     });
                 }
             }
@@ -1289,6 +1359,7 @@ impl<'a> SceneCollector<'a> {
                     width: stroke * ctm_scale,
                     cap_square: true,
                     dashed: None,
+                    allow_subpixel: false,
                 });
             }
             ViewModel::RunningAnnotation(a) => {
@@ -1332,6 +1403,7 @@ impl<'a> SceneCollector<'a> {
                         width: g.fine_line_width * ctm_scale,
                         cap_square: true,
                         dashed: None,
+                        allow_subpixel: false,
                     });
                 } else {
                     let dash = (g.fine_line_width * 4.0).max(g.max_cadrat_height / 20.0);
@@ -1341,6 +1413,7 @@ impl<'a> SceneCollector<'a> {
                         width: g.fine_line_width * ctm_scale,
                         cap_square: false,
                         dashed: Some((dash * ctm_scale, dash * ctm_scale)),
+                        allow_subpixel: false,
                     });
                 }
             }
@@ -1364,6 +1437,7 @@ impl<'a> SceneCollector<'a> {
                     width: self.style.geometry.fine_line_width * ctm_scale,
                     cap_square: true,
                     dashed: None,
+                    allow_subpixel: false,
                 });
             }
             ViewModel::Philology(ptype) => {
@@ -1390,7 +1464,7 @@ impl<'a> SceneCollector<'a> {
                 if !postfix {
                     return;
                 }
-                let font = self.style.small_text_font();
+                let font = self.style.superscript_font(s);
                 let dims = self.measurer.small_text_dimensions(&font, s);
                 let ascent = dims.ascent.unwrap_or(dims.height * 0.8);
                 self.push_text(s.clone(), 0.0, ascent, &font, &color, ctm);
@@ -1407,6 +1481,7 @@ impl<'a> SceneCollector<'a> {
                     width: self.style.geometry.fine_line_width * ctm_scale,
                     cap_square: true,
                     dashed: None,
+                    allow_subpixel: false,
                 });
             }
             ViewModel::Zone(zone) => {
@@ -1422,6 +1497,7 @@ impl<'a> SceneCollector<'a> {
                         width: w * ctm_scale,
                         cap_square: true,
                         dashed: None,
+                        allow_subpixel: false,
                     });
                 }
                 if zone.properties.separator.is_some() {
@@ -1460,6 +1536,7 @@ impl<'a> SceneCollector<'a> {
                         width: stroke * scale,
                         cap_square: true,
                         dashed: None,
+                        allow_subpixel: false,
                     });
                 }
             } else if let Some(shape) = self.drawer.cached_shape(code) {
@@ -1525,6 +1602,7 @@ impl<'a> SceneCollector<'a> {
             width: thickness * ctm_avg_scale(ctm),
             cap_square: true,
             dashed: None,
+            allow_subpixel: false,
         });
     }
 
@@ -1633,6 +1711,7 @@ impl<'a> SceneCollector<'a> {
             x: gx,
             y: gy,
             size: font.size * sy,
+            family: font.family.clone(),
             bold: font.weight == "bold",
             italic: font.style == "italic",
             color: Rgba::parse(color),
@@ -1772,9 +1851,11 @@ fn render_laid_out_to_png(
                 width,
                 cap_square,
                 dashed,
+                allow_subpixel,
             } => {
                 let pts = flatten_subpaths(&transform_path(segments, xform));
-                let scaled_w = (*width * scale).max(0.75);
+                let min_w = if *allow_subpixel { 0.25 } else { 0.75 };
+                let scaled_w = (*width * scale).max(min_w);
                 let scaled_dash = dashed.map(|(a, b)| (a * scale, b * scale));
                 canvas.stroke_subpaths(&pts, *color, scaled_w, *cap_square, scaled_dash);
             }
@@ -1783,10 +1864,21 @@ fn render_laid_out_to_png(
                 x,
                 y,
                 size,
+                family,
+                bold,
+                italic,
                 color,
-                ..
             } => {
-                canvas.draw_text(text, *x * scale + tx, *y * scale + ty, *size * scale, *color);
+                canvas.draw_text(
+                    text,
+                    *x * scale + tx,
+                    *y * scale + ty,
+                    *size * scale,
+                    family,
+                    *bold,
+                    *italic,
+                    *color,
+                );
             }
         }
     }
@@ -2022,27 +2114,109 @@ impl RasterCanvas {
         self.fill_subpaths(&quads, color, false);
     }
 
-    fn draw_text(&mut self, text: &str, x: f64, baseline_y: f64, size: f64, color: Rgba) {
-        if size <= 0.5 || color.a == 0 {
+    #[allow(clippy::too_many_arguments)]
+    fn draw_text(
+        &mut self,
+        text: &str,
+        x: f64,
+        baseline_y: f64,
+        size: f64,
+        family: &str,
+        bold: bool,
+        italic: bool,
+        color: Rgba,
+    ) {
+        if size <= 0.5 || color.a == 0 || text.is_empty() {
             return;
         }
-        let px_scale = (size / 7.0).max(0.5);
+        let cache = SystemFontCache::global();
+        let primary_id = cache.resolve_face(family, bold, italic);
+        let primary_data = primary_id.and_then(|id| cache.face_data(id));
+        let primary_face = primary_data
+            .as_ref()
+            .and_then(|arc| ttf_parser::Face::parse(&arc.0, arc.1).ok());
+
         let mut cursor_x = x;
-        let top_y = baseline_y - 7.0 * px_scale;
-        let mut glyph_rects = Vec::new();
+        let mut prev_glyph: Option<(fontdb::ID, ttf_parser::GlyphId)> = None;
+        let mut outline_segments: Vec<PathSegment> = Vec::new();
+        let mut fallback_rects: Vec<Subpath> = Vec::new();
+
         for ch in text.chars() {
+            if ch == '\r' || ch == '\n' {
+                continue;
+            }
+            let primary_gid = primary_face
+                .as_ref()
+                .and_then(|f| f.glyph_index(ch))
+                .filter(|g| g.0 != 0);
+
+            if let (Some(face_id), Some(face), Some(gid)) =
+                (primary_id, primary_face.as_ref(), primary_gid)
+            {
+                let upem = face.units_per_em().max(1) as f64;
+                let font_scale = size / upem;
+                if let Some((prev_id, prev_gid)) = prev_glyph {
+                    if prev_id == face_id {
+                        cursor_x += kerning_px(face, prev_gid, gid, font_scale);
+                    }
+                }
+                let mut builder = GlyphOutlineBuilder {
+                    origin_x: cursor_x,
+                    baseline_y,
+                    scale: font_scale,
+                    segments: Vec::new(),
+                };
+                face.outline_glyph(gid, &mut builder);
+                outline_segments.extend(builder.segments);
+                cursor_x += face.glyph_hor_advance(gid).unwrap_or(0) as f64 * font_scale;
+                prev_glyph = Some((face_id, gid));
+                continue;
+            }
+
+            if let Some(fb_id) = cache.fallback_face_for_char(ch, bold, italic) {
+                if let Some(fb_data) = cache.face_data(fb_id) {
+                    if let Ok(fb_face) = ttf_parser::Face::parse(&fb_data.0, fb_data.1) {
+                        if let Some(gid) = fb_face.glyph_index(ch).filter(|g| g.0 != 0) {
+                            let upem = fb_face.units_per_em().max(1) as f64;
+                            let font_scale = size / upem;
+                            if let Some((prev_id, prev_gid)) = prev_glyph {
+                                if prev_id == fb_id {
+                                    cursor_x += kerning_px(&fb_face, prev_gid, gid, font_scale);
+                                }
+                            }
+                            let mut builder = GlyphOutlineBuilder {
+                                origin_x: cursor_x,
+                                baseline_y,
+                                scale: font_scale,
+                                segments: Vec::new(),
+                            };
+                            fb_face.outline_glyph(gid, &mut builder);
+                            outline_segments.extend(builder.segments);
+                            cursor_x +=
+                                fb_face.glyph_hor_advance(gid).unwrap_or(0) as f64 * font_scale;
+                            prev_glyph = Some((fb_id, gid));
+                            continue;
+                        }
+                    }
+                }
+            }
+
+            // Last-resort 5x7 monochrome bitmap fallback when no system font supports `ch`.
+            prev_glyph = None;
+            let px_scale = (size / 7.0).max(0.5);
             let ascii = ascii_fallback(ch);
             if ascii == b' ' {
                 cursor_x += 4.0 * px_scale;
                 continue;
             }
+            let top_y = baseline_y - 7.0 * px_scale;
             let rows = glyph_5x7(ascii);
             for (ry, row) in rows.iter().enumerate() {
                 for rx in 0..5 {
                     if (row >> (4 - rx)) & 1 != 0 {
                         let gx = cursor_x + rx as f64 * px_scale;
                         let gy = top_y + ry as f64 * px_scale;
-                        glyph_rects.push(Subpath {
+                        fallback_rects.push(Subpath {
                             points: vec![
                                 (gx, gy),
                                 (gx + px_scale, gy),
@@ -2056,7 +2230,273 @@ impl RasterCanvas {
             }
             cursor_x += 6.0 * px_scale;
         }
-        self.fill_subpaths(&glyph_rects, color, false);
+
+        if !outline_segments.is_empty() {
+            let subpaths = flatten_subpaths(&outline_segments);
+            self.fill_subpaths(&subpaths, color, false);
+        }
+        if !fallback_rects.is_empty() {
+            self.fill_subpaths(&fallback_rects, color, false);
+        }
+    }
+}
+
+struct SystemFontCache {
+    db: fontdb::Database,
+    face_bytes: RwLock<HashMap<fontdb::ID, Option<Arc<(Vec<u8>, u32)>>>>,
+    query_cache: RwLock<HashMap<(String, bool, bool), Option<fontdb::ID>>>,
+    fallback_cache: RwLock<HashMap<(char, bool, bool), Option<fontdb::ID>>>,
+}
+
+impl SystemFontCache {
+    fn global() -> &'static Self {
+        static CACHE: OnceLock<SystemFontCache> = OnceLock::new();
+        CACHE.get_or_init(|| {
+            let mut db = fontdb::Database::new();
+            db.load_system_fonts();
+            Self {
+                db,
+                face_bytes: RwLock::new(HashMap::new()),
+                query_cache: RwLock::new(HashMap::new()),
+                fallback_cache: RwLock::new(HashMap::new()),
+            }
+        })
+    }
+
+    fn resolve_face(&self, family_css: &str, bold: bool, italic: bool) -> Option<fontdb::ID> {
+        let key = (family_css.to_string(), bold, italic);
+        if let Ok(guard) = self.query_cache.read() {
+            if let Some(&cached) = guard.get(&key) {
+                return cached;
+            }
+        }
+        let parsed_names: Vec<String> = family_css
+            .split(',')
+            .map(|part| part.trim().trim_matches(|c| c == '\'' || c == '"').trim().to_string())
+            .filter(|name| !name.is_empty())
+            .collect();
+        let mut families: Vec<fontdb::Family<'_>> = Vec::with_capacity(parsed_names.len() + 8);
+        for name in &parsed_names {
+            match name.to_ascii_lowercase().as_str() {
+                "serif" => families.push(fontdb::Family::Serif),
+                "sans-serif" => families.push(fontdb::Family::SansSerif),
+                "monospace" => families.push(fontdb::Family::Monospace),
+                "cursive" => families.push(fontdb::Family::Cursive),
+                "fantasy" => families.push(fontdb::Family::Fantasy),
+                _ => families.push(fontdb::Family::Name(name.as_str())),
+            }
+        }
+        families.extend_from_slice(&[
+            fontdb::Family::Serif,
+            fontdb::Family::Name("Times New Roman"),
+            fontdb::Family::Name("Times"),
+            fontdb::Family::Name("Georgia"),
+            fontdb::Family::Name("Liberation Serif"),
+            fontdb::Family::Name("DejaVu Serif"),
+            fontdb::Family::Name("Noto Serif"),
+            fontdb::Family::SansSerif,
+        ]);
+        let query = fontdb::Query {
+            families: &families,
+            weight: if bold {
+                fontdb::Weight::BOLD
+            } else {
+                fontdb::Weight::NORMAL
+            },
+            stretch: fontdb::Stretch::Normal,
+            style: if italic {
+                fontdb::Style::Italic
+            } else {
+                fontdb::Style::Normal
+            },
+        };
+        let found = self.db.query(&query).or_else(|| {
+            self.db
+                .faces()
+                .find(|face| !is_excluded_fallback_face(face))
+                .map(|face| face.id)
+        });
+        if let Ok(mut guard) = self.query_cache.write() {
+            guard.insert(key, found);
+        }
+        found
+    }
+
+    fn face_data(&self, id: fontdb::ID) -> Option<Arc<(Vec<u8>, u32)>> {
+        if let Ok(guard) = self.face_bytes.read() {
+            if let Some(cached) = guard.get(&id) {
+                return cached.clone();
+            }
+        }
+        let loaded = self
+            .db
+            .with_face_data(id, |data, index| Arc::new((data.to_vec(), index)));
+        if let Ok(mut guard) = self.face_bytes.write() {
+            guard.insert(id, loaded.clone());
+        }
+        loaded
+    }
+
+    fn fallback_face_for_char(&self, ch: char, bold: bool, italic: bool) -> Option<fontdb::ID> {
+        let key = (ch, bold, italic);
+        if let Ok(guard) = self.fallback_cache.read() {
+            if let Some(&cached) = guard.get(&key) {
+                return cached;
+            }
+        }
+        let target_weight = if bold {
+            fontdb::Weight::BOLD.0
+        } else {
+            fontdb::Weight::NORMAL.0
+        };
+        let target_style = if italic {
+            fontdb::Style::Italic
+        } else {
+            fontdb::Style::Normal
+        };
+        let mut candidates: Vec<(i32, fontdb::ID)> = self
+            .db
+            .faces()
+            .filter(|face| !is_excluded_fallback_face(face))
+            .map(|face| {
+                let mut score = 100i32;
+                let primary_name = face
+                    .families
+                    .first()
+                    .map(|(name, _)| name.as_str())
+                    .unwrap_or("");
+                if matches!(
+                    primary_name,
+                    "Times New Roman"
+                        | "Times"
+                        | "Georgia"
+                        | "Charis SIL"
+                        | "Gentium"
+                        | "Gentium Plus"
+                        | "Palatino"
+                        | "Liberation Serif"
+                        | "DejaVu Serif"
+                        | "Noto Serif"
+                ) {
+                    score -= 40;
+                } else if matches!(
+                    primary_name,
+                    "Lucida Grande"
+                        | "Arial Unicode MS"
+                        | "Geneva"
+                        | "Helvetica"
+                        | "Arial"
+                        | "DejaVu Sans"
+                        | "Noto Sans"
+                ) {
+                    score -= 25;
+                }
+                if face.style == target_style {
+                    score -= 10;
+                }
+                let weight_diff = (face.weight.0 as i32 - target_weight as i32).abs();
+                score += weight_diff / 50;
+                (score, face.id)
+            })
+            .collect();
+        candidates.sort_by_key(|(score, _)| *score);
+
+        let mut found = None;
+        for (_, id) in candidates {
+            let has_glyph = self
+                .db
+                .with_face_data(id, |data, index| {
+                    ttf_parser::Face::parse(data, index)
+                        .ok()
+                        .and_then(|f| f.glyph_index(ch))
+                        .is_some_and(|g| g.0 != 0)
+                })
+                .unwrap_or(false);
+            if has_glyph {
+                found = Some(id);
+                break;
+            }
+        }
+        if let Ok(mut guard) = self.fallback_cache.write() {
+            guard.insert(key, found);
+        }
+        found
+    }
+}
+
+fn is_excluded_fallback_face(face: &fontdb::FaceInfo) -> bool {
+    face.families.iter().any(|(name, _)| {
+        let lower = name.to_ascii_lowercase();
+        lower.contains("lastresort")
+            || lower.contains("emoji")
+            || lower.contains("dingbat")
+            || lower.contains("wingding")
+            || lower.contains("webding")
+    })
+}
+
+fn kerning_px(
+    face: &ttf_parser::Face<'_>,
+    left: ttf_parser::GlyphId,
+    right: ttf_parser::GlyphId,
+    font_scale: f64,
+) -> f64 {
+    if let Some(kern) = face.tables().kern {
+        for subtable in kern.subtables {
+            if subtable.horizontal && !subtable.variable {
+                if let Some(k) = subtable.glyphs_kerning(left, right) {
+                    return k as f64 * font_scale;
+                }
+            }
+        }
+    }
+    0.0
+}
+
+struct GlyphOutlineBuilder {
+    origin_x: f64,
+    baseline_y: f64,
+    scale: f64,
+    segments: Vec<PathSegment>,
+}
+
+impl ttf_parser::OutlineBuilder for GlyphOutlineBuilder {
+    fn move_to(&mut self, x: f32, y: f32) {
+        self.segments.push(PathSegment::M(
+            self.origin_x + x as f64 * self.scale,
+            self.baseline_y - y as f64 * self.scale,
+        ));
+    }
+
+    fn line_to(&mut self, x: f32, y: f32) {
+        self.segments.push(PathSegment::L(
+            self.origin_x + x as f64 * self.scale,
+            self.baseline_y - y as f64 * self.scale,
+        ));
+    }
+
+    fn quad_to(&mut self, x1: f32, y1: f32, x: f32, y: f32) {
+        self.segments.push(PathSegment::Q(
+            self.origin_x + x1 as f64 * self.scale,
+            self.baseline_y - y1 as f64 * self.scale,
+            self.origin_x + x as f64 * self.scale,
+            self.baseline_y - y as f64 * self.scale,
+        ));
+    }
+
+    fn curve_to(&mut self, x1: f32, y1: f32, x2: f32, y2: f32, x: f32, y: f32) {
+        self.segments.push(PathSegment::C(
+            self.origin_x + x1 as f64 * self.scale,
+            self.baseline_y - y1 as f64 * self.scale,
+            self.origin_x + x2 as f64 * self.scale,
+            self.baseline_y - y2 as f64 * self.scale,
+            self.origin_x + x as f64 * self.scale,
+            self.baseline_y - y as f64 * self.scale,
+        ));
+    }
+
+    fn close(&mut self) {
+        self.segments.push(PathSegment::Z);
     }
 }
 
@@ -2493,6 +2933,7 @@ fn render_laid_out_to_eps(laid_out: &LaidOutText<'_>, options: &EpsExportOptions
                 width,
                 cap_square,
                 dashed,
+                ..
             } => {
                 if color.a == 0 || segments.is_empty() {
                     continue;
@@ -2524,6 +2965,7 @@ fn render_laid_out_to_eps(laid_out: &LaidOutText<'_>, options: &EpsExportOptions
                 bold,
                 italic,
                 color,
+                ..
             } => {
                 if color.a == 0 || text.trim().is_empty() {
                     continue;
@@ -2637,6 +3079,7 @@ fn build_pdf_page_stream(
                 width,
                 cap_square,
                 dashed,
+                ..
             } => {
                 if color.a == 0 || segments.is_empty() {
                     continue;
@@ -2671,6 +3114,7 @@ fn build_pdf_page_stream(
                 bold,
                 italic,
                 color,
+                ..
             } => {
                 if color.a == 0 || text.trim().is_empty() {
                     continue;

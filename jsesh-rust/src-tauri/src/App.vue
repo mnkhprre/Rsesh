@@ -1800,52 +1800,25 @@ const executeMergedExport = async (opts, explicitPath = '') => {
     } else if (isTauri()) {
       const userDir = appPreferences.value.fonts.glyphFolder || null
       const fontPreferences = fontPreferencesPayload.value
-      if (opts.format === 'svg' && opts.background) {
-        const svg = await invoke('render_mdc_to_svg', {
-          mdc: source,
-          scale: opts.scale,
-          cadratHeight: opts.cadratHeight,
-          background: true,
-          userDir,
-          fontPreferences,
-        })
-        const { writeTextFile } = await import('@tauri-apps/plugin-fs')
-        await writeTextFile(targetPath, svg)
-      } else if (opts.format === 'png' && opts.transparent) {
-        const b64 = await invoke('export_to_png_base64', {
-          mdc: source,
-          scale: opts.scale,
-          cadratHeight: opts.cadratHeight,
-          background: 'transparent',
-          userDir,
-          fontPreferences,
-        })
-        const raw = atob(b64)
-        const bytes = new Uint8Array(raw.length)
-        for (let i = 0; i < raw.length; i++) bytes[i] = raw.charCodeAt(i)
-        const { writeFile } = await import('@tauri-apps/plugin-fs')
-        await writeFile(targetPath, bytes)
-      } else {
-        await invoke('export_document_file', {
-          mdc: source,
-          path: targetPath,
-          format: opts.format,
-          scale: opts.scale,
-          cadratHeight: opts.cadratHeight,
-          paginated: !!opts.paginated,
-          rtfMode: opts.rtfMode,
-          background: !!opts.background,
-          transparent: !!opts.transparent,
-          userDir,
-          fontPreferences,
-          title: opts.title || docName.value || '',
-          author: opts.author || null,
-          keywords: opts.keywords || null,
-          pageSize: opts.pageSize || 'A4',
-          showPageNumbers: !!opts.showPageNumbers,
-          encapsulated: !!opts.encapsulated,
-        })
-      }
+      await invoke('export_document_file', {
+        mdc: source,
+        path: targetPath,
+        format: opts.format,
+        scale: opts.scale,
+        cadratHeight: opts.cadratHeight,
+        paginated: !!opts.paginated,
+        rtfMode: opts.rtfMode,
+        background: !!opts.background,
+        transparent: !!opts.transparent,
+        userDir,
+        fontPreferences,
+        title: opts.title || docName.value || '',
+        author: opts.author || null,
+        keywords: opts.keywords || null,
+        pageSize: opts.pageSize || 'A4',
+        showPageNumbers: !!opts.showPageNumbers,
+        encapsulated: !!opts.encapsulated,
+      })
     } else if (opts.format === 'svg') {
       const svg = await renderMdcToSvg(source, Math.round((opts.cadratHeight || 18) * (opts.scale || 1)))
       const a = document.createElement('a')
