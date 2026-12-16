@@ -100,6 +100,10 @@ fn main() {
                                 window.app_handle(),
                                 win_state.session.inner_cursor(),
                             );
+                            menu::sync_wrap_width_menu(
+                                window.app_handle(),
+                                win_state.wrap_to_window_width,
+                            );
                             menu::sync_line_alignment_menu(
                                 window.app_handle(),
                                 win_state.session.get_line_alignment_at_caret(),
@@ -197,6 +201,7 @@ fn main() {
             editor_commands::editor_render,
             editor_commands::editor_handle_key,
             editor_commands::editor_mouse_down,
+            editor_commands::editor_context_menu,
             editor_commands::editor_command,
             editor_commands::editor_mutate,
             editor_commands::editor_get_selected_mdc,
@@ -1490,5 +1495,147 @@ mod tests {
         assert_eq!(snapshot.state.original_coordinates, "vo 2");
         assert_eq!(snapshot.state.selection_start, 3);
         assert_eq!(snapshot.state.selection_end, 5);
+    }
+
+    #[test]
+    fn right_click_context_menu_preserves_inside_selection_and_moves_outside() {
+        let sign_db = shared_sign_database().expect("sign database");
+        let glyph_cache = Mutex::new(GlyphProviderCache::default());
+        let data_dir = default_glyph_data_dir(None);
+        let mut windows = HashMap::new();
+        let win = ensure_editor_window(&mut windows, "main", Arc::clone(&sign_db), None);
+
+        assert!(win.session.set_mdc("A1-G17-N35-D21", false));
+        let initial =
+            build_editor_snapshot(win, true, &glyph_cache, data_dir.clone()).expect("initial");
+
+        // Right-click outside the selection collapses selection and moves caret to item >= 3.
+        win.session.move_caret(0, false);
+        win.session.move_caret(1, true);
+        let target_d21 = initial.areas[3];
+        let moved = prepare_context_menu_helper(
+            win,
+            target_d21.x + target_d21.width / 2.0,
+            target_d21.y + target_d21.height / 2.0,
+            &glyph_cache,
+            data_dir.clone(),
+        )
+        .expect("context menu outside");
+        assert_eq!(moved.state.selection, 0);
+        assert!(moved.state.caret >= 3);
+
+        // Right-click inside the selection preserves selection & caret bounds.
+        win.session.move_caret(0, false);
+        win.session.move_caret(4, true);
+        let target_g17 = initial.areas[1];
+        let kept = prepare_context_menu_helper(
+            win,
+            target_g17.x + target_g17.width / 2.0,
+            target_g17.y + target_g17.height / 2.0,
+            &glyph_cache,
+            data_dir.clone(),
+        )
+        .expect("context menu inside");
+        assert_eq!(kept.state.selection, 4);
+        assert!(kept.state.has_sign_at_caret);
+
+        // Right-click inside a zone selection preserves it.
+        assert!(win.session.set_mdc("A1-%zone(B1-B2-B3)-A2", false));
+        let zone_snap =
+            build_editor_snapshot(win, true, &glyph_cache, data_dir.clone()).expect("zone snap");
+        let (zone_view, std_h) = win.cached_layout.as_ref().expect("cached layout");
+        let zone_areas = jsesh_rust::editor::item_areas_for_scope_with_view(
+            win.session.text(),
+            &[1, 0],
+            zone_view,
+            *std_h,
+            win.cadrat_height,
+        );
+        let _ = zone_snap;
+        win.session.select_range_in_scope(&[1, 0], 0, 3);
+        let b2 = zone_areas[1];
+        let kept_zone = prepare_context_menu_helper(
+            win,
+            b2.x + b2.width / 2.0,
+            b2.y + b2.height / 2.0,
+            &glyph_cache,
+            data_dir,
+        )
+        .expect("context menu inside zone");
+        assert_eq!(kept_zone.state.selection, 3);
+        assert!(kept_zone.state.in_zone);
+    }
+
+    #[test]
+    fn editor_wrap_to_window_width_wraps_and_unwraps_without_changing_header() {
+        let sign_db = shared_sign_database().expect("sign database");
+        let glyph_cache = Mutex::new(GlyphProviderCache::default());
+        let data_dir = default_glyph_data_dir(None);
+        let mut windows = HashMap::new();
+        let win = ensure_editor_window(&mut windows, "main", Arc::clone(&sign_db), None);
+
+        let long_line = "A1-A1-A1-A1-A1-A1-A1-A1-A1-A1-A1-A1-A1-A1-A1-A1-A1-A1-A1-A1";
+        assert!(win.session.set_mdc(long_line, false));
+        assert!(!win.wrap_to_window_width);
+
+        let base = build_editor_snapshot(win, true, &glyph_cache, data_dir.clone()).expect("base");
+        let base_height = win
+            .cached_layout
+            .as_ref()
+            .expect("base layout")
+            .0
+            .total_height();
+        let base_width = win
+            .cached_layout
+            .as_ref()
+            .expect("base layout")
+            .0
+            .total_width();
+        let scale = win.cadrat_height / win.cached_layout.as_ref().unwrap().1;
+
+        // Narrow viewport while wrap is OFF keeps the original unwrapped layout.
+        win.viewport_width = (base_width * scale / 3.0).floor();
+        build_editor_snapshot(win, true, &glyph_cache, data_dir.clone()).expect("narrow off");
+        let off_height = win.cached_layout.as_ref().unwrap().0.total_height();
+        assert!((off_height - base_height).abs() < 1e-6);
+
+        // Enabling wrap-to-window-width wraps lines without mutating header_properties.
+        win.wrap_to_window_width = true;
+        let wrapped =
+            build_editor_snapshot(win, true, &glyph_cache, data_dir.clone()).expect("wrapped");
+        assert!(wrapped.wrap_to_window_width);
+        let wrapped_view = &win.cached_layout.as_ref().unwrap().0;
+        assert!(wrapped_view.total_height() > 2.0 * base_height);
+        assert!(wrapped_view.total_width() <= base_width / 3.0 + 1.0);
+        assert!(win.header_properties.is_empty());
+
+        // Widening the viewport restores the original single-line height.
+        win.viewport_width = (base_width * scale * 2.0).ceil();
+        build_editor_snapshot(win, true, &glyph_cache, data_dir.clone()).expect("wide");
+        let wide_height = win.cached_layout.as_ref().unwrap().0.total_height();
+        assert!((wide_height - base_height).abs() < 1e-6);
+
+        // Narrowing again then turning wrap OFF restores original height too.
+        win.viewport_width = 80.0;
+        build_editor_snapshot(win, true, &glyph_cache, data_dir.clone()).expect("narrow on");
+        assert!(win.cached_layout.as_ref().unwrap().0.total_height() > base_height);
+        let (changed, _) =
+            apply_editor_command_helper(win, "setWrapToWindowWidth", Some("false"))
+                .expect("disable wrap");
+        assert!(changed);
+        build_editor_snapshot(win, true, &glyph_cache, data_dir.clone()).expect("unwrapped");
+        assert!((win.cached_layout.as_ref().unwrap().0.total_height() - base_height).abs() < 1e-6);
+
+        // Explicit page geometry prevails over wrap-to-window-width.
+        win.wrap_to_window_width = true;
+        win.viewport_width = 80.0;
+        apply_header_properties(
+            win,
+            "++JSesh_Info 2.0 +s\n++JSesh_page_width 500 +s\n++JSesh_page_height 800 +s\n",
+        );
+        build_editor_snapshot(win, true, &glyph_cache, data_dir).expect("paged");
+        let paged_width = win.cached_layout.as_ref().unwrap().0.total_width();
+        assert!(paged_width > 200.0);
+        let _ = base;
     }
 }

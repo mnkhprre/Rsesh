@@ -772,9 +772,27 @@ fn extract_svg_segments_impl(
             }
             break;
         }
+        if xml[lt..].starts_with("<![CDATA[") {
+            if let Some(end) = xml[lt + 9..].find("]]>") {
+                pos = lt + 9 + end + 3;
+                continue;
+            }
+            break;
+        }
+        if xml[lt..].starts_with("<!")
+            && xml[lt + 2..]
+                .get(..7)
+                .is_some_and(|s| s.eq_ignore_ascii_case("doctype"))
+        {
+            if let Some(end) = find_doctype_end(bytes, lt + 2) {
+                pos = end + 1;
+                continue;
+            }
+            break;
+        }
         if xml[lt..].starts_with("<?") || xml[lt..].starts_with("<!") {
-            if let Some(end) = xml[lt..].find('>') {
-                pos = lt + end + 1;
+            if let Some(end) = find_tag_end(bytes, lt + 2) {
+                pos = end + 1;
                 continue;
             }
             break;
@@ -961,6 +979,37 @@ fn ellipse_segments(cx: f64, cy: f64, rx: f64, ry: f64) -> Vec<PathSegment> {
         PathSegment::C(cx + kx, cy - ry, cx + rx, cy - ky, cx + rx, cy),
         PathSegment::Z,
     ]
+}
+
+fn find_doctype_end(bytes: &[u8], mut i: usize) -> Option<usize> {
+    let mut quote: Option<u8> = None;
+    let mut bracket_depth = 0usize;
+    while i < bytes.len() {
+        let b = bytes[i];
+        if let Some(q) = quote {
+            if b == q {
+                quote = None;
+            }
+            i += 1;
+            continue;
+        }
+        if bracket_depth > 0 && bytes[i..].starts_with(b"<!--") {
+            if let Some(end) = bytes[i + 4..].windows(3).position(|w| w == b"-->") {
+                i += 4 + end + 3;
+                continue;
+            }
+            return None;
+        }
+        match b {
+            b'"' | b'\'' => quote = Some(b),
+            b'[' => bracket_depth += 1,
+            b']' => bracket_depth = bracket_depth.saturating_sub(1),
+            b'>' if bracket_depth == 0 => return Some(i),
+            _ => {}
+        }
+        i += 1;
+    }
+    None
 }
 
 fn find_tag_end(bytes: &[u8], mut i: usize) -> Option<usize> {
@@ -1724,5 +1773,67 @@ mod tests {
         assert_eq!(saved.file_name().and_then(|s| s.to_str()), Some("Z99.svg"));
         assert!(save_user_glyph_svg(&dir, "../bad", raw_svg).is_err());
         let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn external_entity_and_dtd_paths_are_not_resolved() {
+        let dir = std::env::temp_dir().join(format!("jsesh_svg_sec_{}", std::process::id()));
+        let _ = std::fs::create_dir_all(&dir);
+        let secret = dir.join("secret.txt");
+        std::fs::write(&secret, "<path d='M 0 0 L 999 999 Z'/>SECRET-CONTENT").unwrap();
+        let uri = format!("file://{}", secret.display());
+        let svg = format!(
+            "<?xml version='1.0'?>\n\
+             <!DOCTYPE svg [\
+             <!ENTITY x SYSTEM '{uri}'>\
+             <!ENTITY injected \"<path d='M 0 0 L 500 500 Z'/>\">\
+             ]>\n\
+             <svg xmlns='http://www.w3.org/2000/svg' width='1000' height='1800'>\
+             <desc>&x;&injected;</desc>\
+             <path d='M 0 0 L 1000 0 L 1000 1800 L 0 1800 Z'/>\
+             </svg>"
+        );
+        let (shape, w, h) = svg_bytes_to_shape_and_size_java(svg.as_bytes()).unwrap();
+        assert!((w - 10.0).abs() < 1e-3);
+        assert!((h - 18.0).abs() < 1e-3);
+        assert!(!shape.d.contains("5 5"), "DTD entity path leaked into shape: {}", shape.d);
+        assert!(!shape.d.contains("9.99"), "External entity leaked into shape: {}", shape.d);
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn entity_expansion_bomb_is_bounded_and_fast() {
+        let mut svg = String::from("<?xml version='1.0'?>\n<!DOCTYPE svg [<!ENTITY a0 'aaaaaaaaaa'>");
+        for i in 1..=12 {
+            svg.push_str(&format!("<!ENTITY a{i} '"));
+            for _ in 0..10 {
+                svg.push_str(&format!("&a{};", i - 1));
+            }
+            svg.push_str("'>");
+        }
+        svg.push_str(
+            "]>\n<svg xmlns='http://www.w3.org/2000/svg'><desc>&a12;</desc>\
+             <path d='M 0 0 L 1000 0 L 1000 1800 L 0 1800 Z'/></svg>",
+        );
+        let start = std::time::Instant::now();
+        let (shape, w, h) = svg_bytes_to_shape_and_size_java(svg.as_bytes()).unwrap();
+        assert!(start.elapsed() < std::time::Duration::from_secs(2));
+        assert!(!shape.d.is_empty());
+        assert!((w - 10.0).abs() < 1e-3);
+        assert!((h - 18.0).abs() < 1e-3);
+    }
+
+    #[test]
+    fn plain_svg_with_cdata_or_doctype_still_works() {
+        let svg = "<?xml version='1.0'?>\n\
+                   <!DOCTYPE svg PUBLIC '-//W3C//DTD SVG 1.1//EN' 'http://www.w3.org/Graphics/SVG/1.1/DTD/svg11.dtd'>\n\
+                   <svg xmlns='http://www.w3.org/2000/svg' width='1000' height='1800'>\
+                   <![CDATA[<path d='M 0 0 L 5 5'/>]]>\
+                   <path d='M 0 0 L 1000 0 L 1000 1800 L 0 1800 Z'/>\
+                   </svg>";
+        let (shape, w, h) = svg_bytes_to_shape_and_size_java(svg.as_bytes()).unwrap();
+        assert!(!shape.d.is_empty());
+        assert!((w - 10.0).abs() < 1e-3);
+        assert!((h - 18.0).abs() < 1e-3);
     }
 }

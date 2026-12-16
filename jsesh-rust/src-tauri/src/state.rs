@@ -64,6 +64,8 @@ pub(crate) struct EditorWindowState {
     pub(crate) user_glyph_dir: Option<PathBuf>,
     pub(crate) font_preferences: Option<jsesh_rust::render::style::FontPreferences>,
     pub(crate) justified: bool,
+    pub(crate) wrap_to_window_width: bool,
+    pub(crate) viewport_width: f64,
     pub(crate) last_found_index: Option<usize>,
     pub(crate) insertion_session: Option<jsesh_rust::editor::InsertionSessionState>,
 }

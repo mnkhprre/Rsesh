@@ -146,6 +146,7 @@ pub(crate) struct EditorSnapshot {
     pub(crate) is_right_to_left: bool,
     pub(crate) is_vertical: bool,
     pub(crate) justified: bool,
+    pub(crate) wrap_to_window_width: bool,
 }
 
 #[derive(Debug, Clone, serde::Serialize)]
@@ -240,6 +241,8 @@ pub(crate) struct EditorSetOptionsPayload {
     pub(crate) glyph_folder: Option<String>,
     pub(crate) font_preferences: Option<jsesh_rust::render::style::FontPreferences>,
     pub(crate) justified: Option<bool>,
+    pub(crate) wrap_to_window_width: Option<bool>,
+    pub(crate) viewport_width: Option<f64>,
 }
 
 pub(crate) fn normalize_glossary_key(key: &str) -> String {
@@ -443,6 +446,8 @@ pub(crate) fn ensure_editor_window<'a>(
             user_glyph_dir: None,
             font_preferences: None,
             justified: false,
+            wrap_to_window_width: false,
+            viewport_width: 0.0,
             last_found_index: None,
             insertion_session: None,
         }
@@ -451,6 +456,7 @@ pub(crate) fn ensure_editor_window<'a>(
 
 fn sync_editor_menus(app: &tauri::AppHandle, win_state: &EditorWindowState) {
     menu::sync_inner_cursor_menu(app, win_state.session.inner_cursor());
+    menu::sync_wrap_width_menu(app, win_state.wrap_to_window_width);
     menu::sync_line_alignment_menu(app, win_state.session.get_line_alignment_at_caret());
     menu::sync_justify_menu(app, win_state.justified);
     menu::sync_fill_tab_cell_menu(app, win_state.session.cartouche_fill_at_caret());
@@ -507,6 +513,19 @@ pub(crate) fn build_editor_snapshot(
             style.options.text_orientation = orient;
         }
         style.options.justified = win_state.justified;
+        let scale = win_state.cadrat_height / style.geometry.standard_sign_height;
+        if win_state.wrap_to_window_width
+            && !style.geometry.page.is_defined()
+            && style.options.text_orientation == jsesh_rust::TextOrientation::Horizontal
+            && win_state.viewport_width > 0.0
+            && scale > 0.0
+        {
+            let wrap_width = (win_state.viewport_width / scale).floor();
+            if wrap_width > 0.0 {
+                style.geometry.wrap_width = wrap_width;
+                style.options.ignore_line_alignment = true;
+            }
+        }
         let laid_out = jsesh_rust::lay_out_model(
             win_state.session.text(),
             style,
@@ -588,6 +607,7 @@ pub(crate) fn build_editor_snapshot(
         is_right_to_left: flow.right_to_left,
         is_vertical: flow.vertical,
         justified: win_state.justified,
+        wrap_to_window_width: win_state.wrap_to_window_width,
     })
 }
 
@@ -817,6 +837,21 @@ pub(crate) fn editor_set_options(
             layout_needed = true;
         }
     }
+    if let Some(w) = options.wrap_to_window_width {
+        if w != win_state.wrap_to_window_width {
+            win_state.wrap_to_window_width = w;
+            layout_needed = true;
+        }
+    }
+    if let Some(vw) = options.viewport_width {
+        let valid_vw = if vw.is_finite() && vw > 0.0 { vw } else { 0.0 };
+        if (valid_vw - win_state.viewport_width).abs() > 0.5 {
+            win_state.viewport_width = valid_vw;
+            if win_state.wrap_to_window_width {
+                layout_needed = true;
+            }
+        }
+    }
     sync_editor_menus(&app, win_state);
     build_editor_snapshot(win_state, layout_needed, &glyphs_state.0, data_dir)
 }
@@ -835,6 +870,7 @@ pub(crate) fn editor_render(
     show_line_breaks: Option<bool>,
     show_zone_limits: Option<bool>,
     show_page_limits: Option<bool>,
+    viewport_width: Option<f64>,
 ) -> Result<EditorSnapshot, String> {
     let glossary = app
         .try_state::<GlossaryState>()
@@ -869,6 +905,11 @@ pub(crate) fn editor_render(
     }
     if let Some(v) = show_page_limits {
         win_state.show_page_limits = v;
+    }
+    if let Some(vw) = viewport_width {
+        if vw.is_finite() && vw > 0.0 {
+            win_state.viewport_width = vw;
+        }
     }
     sync_editor_menus(&app, win_state);
     build_editor_snapshot(win_state, true, &glyphs_state.0, data_dir)
@@ -916,6 +957,32 @@ pub(crate) fn editor_handle_key(
     Ok(EditorKeyResponse { handled, snapshot })
 }
 
+fn resolve_caret_path_at_point(win_state: &EditorWindowState, x: f64, y: f64) -> Vec<usize> {
+    let flow = jsesh_rust::editor::TextFlow {
+        vertical: win_state.session.is_vertical(),
+        right_to_left: win_state.session.is_right_to_left(),
+    };
+    match &win_state.cached_layout {
+        Some((view, std_h)) => jsesh_rust::editor::position_at_for_view(
+            win_state.session.text(),
+            view,
+            *std_h,
+            x,
+            y,
+            flow,
+            win_state.cadrat_height,
+            win_state.cached_origin,
+            win_state.session.inner_cursor(),
+        ),
+        None => vec![jsesh_rust::editor::position_at(
+            &win_state.cached_areas,
+            x,
+            y,
+            flow,
+        )],
+    }
+}
+
 #[tauri::command]
 #[allow(clippy::too_many_arguments)]
 pub(crate) fn editor_mouse_down(
@@ -943,32 +1010,72 @@ pub(crate) fn editor_mouse_down(
         glossary,
     );
     win_state.insertion_session = None;
-    let flow = jsesh_rust::editor::TextFlow {
-        vertical: win_state.session.is_vertical(),
-        right_to_left: win_state.session.is_right_to_left(),
-    };
-    let path = match &win_state.cached_layout {
-        Some((view, std_h)) => jsesh_rust::editor::position_at_for_view(
-            win_state.session.text(),
-            view,
-            *std_h,
-            x,
-            y,
-            flow,
-            win_state.cadrat_height,
-            win_state.cached_origin,
-            win_state.session.inner_cursor(),
-        ),
-        None => vec![jsesh_rust::editor::position_at(
-            &win_state.cached_areas,
-            x,
-            y,
-            flow,
-        )],
-    };
+    let path = resolve_caret_path_at_point(win_state, x, y);
     let ch = win_state.session.move_caret_path(path, extend);
     sync_editor_menus(&app, win_state);
     build_editor_snapshot(win_state, ch.layout, &glyphs_state.0, data_dir)
+}
+
+pub(crate) fn prepare_context_menu_helper(
+    win_state: &mut EditorWindowState,
+    x: f64,
+    y: f64,
+    glyph_cache: &Mutex<GlyphProviderCache>,
+    data_dir: PathBuf,
+) -> Result<EditorSnapshot, String> {
+    win_state.insertion_session = None;
+    let hit_selection = match &win_state.cached_layout {
+        Some((view, std_h)) => jsesh_rust::editor::point_in_selection_for_view(
+            &win_state.session,
+            view,
+            *std_h,
+            win_state.cadrat_height,
+            x,
+            y,
+        ),
+        None => {
+            let state = win_state.session.state();
+            let end = state.selection_end.min(win_state.cached_areas.len());
+            let start = state.selection_start.min(end);
+            jsesh_rust::editor::point_in_areas(&win_state.cached_areas[start..end], x, y)
+        }
+    };
+    let layout_changed = if hit_selection {
+        false
+    } else {
+        let path = resolve_caret_path_at_point(win_state, x, y);
+        win_state.session.move_caret_path(path, false).layout
+    };
+    build_editor_snapshot(win_state, layout_changed, glyph_cache, data_dir)
+}
+
+#[tauri::command]
+pub(crate) fn editor_context_menu(
+    app: tauri::AppHandle,
+    window: tauri::Window,
+    editor_mgr: tauri::State<EditorManagerState>,
+    glyphs_state: tauri::State<GlyphProviderState>,
+    sign_db_state: tauri::State<SignDatabaseState>,
+    x: f64,
+    y: f64,
+) -> Result<EditorSnapshot, String> {
+    let glossary = app
+        .try_state::<GlossaryState>()
+        .map(|g| Arc::clone(&g.glossary));
+    let data_dir = default_glyph_data_dir(Some(&app));
+    let mut guard = editor_mgr
+        .0
+        .lock()
+        .map_err(|e| format!("Editor lock error: {e}"))?;
+    let win_state = ensure_editor_window(
+        &mut guard,
+        window.label(),
+        Arc::clone(&sign_db_state.0),
+        glossary,
+    );
+    let snapshot = prepare_context_menu_helper(win_state, x, y, &glyphs_state.0, data_dir)?;
+    sync_editor_menus(&app, win_state);
+    Ok(snapshot)
 }
 
 pub(crate) fn apply_editor_command_helper(
@@ -1095,6 +1202,18 @@ pub(crate) fn apply_editor_command_helper(
         }
         "toggleJustified" => {
             win_state.justified = !win_state.justified;
+            true
+        }
+        "setWrapToWindowWidth" => {
+            let enabled = arg
+                .map(|v| matches!(v.trim().to_ascii_lowercase().as_str(), "true" | "1" | "on"))
+                .unwrap_or(false);
+            changed = enabled != win_state.wrap_to_window_width;
+            win_state.wrap_to_window_width = enabled;
+            changed
+        }
+        "toggleWrapToWindowWidth" => {
+            win_state.wrap_to_window_width = !win_state.wrap_to_window_width;
             true
         }
         other => return Err(format!("Unknown editor command: {other}")),

@@ -1300,7 +1300,8 @@ impl EditorSession {
                 if self.try_inner_insert_items(&items) {
                     let prev_sep = self.separator.clone();
                     let typed_code = std::mem::take(&mut self.code);
-                    self.separator = separator.to_string();
+                    // Inner positions do not retain `:`, `*`, or `&` as pending separators.
+                    self.separator = " ".to_string();
                     self.retry = if cycle && candidates.len() > 1 {
                         Some(Retry {
                             code: typed_code,
@@ -1343,7 +1344,11 @@ impl EditorSession {
                 self.group_before_caret_in_scope(&scope_path, &prev_sep);
             }
         }
-        self.separator = separator.to_string();
+        self.separator = if self.is_in_scope_gap() {
+            separator.to_string()
+        } else {
+            " ".to_string()
+        };
         self.retry = next_retry;
         EditorChange { layout: true }
     }

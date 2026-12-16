@@ -84,7 +84,7 @@ const props = defineProps({
   fontPreferences: { type: Object, default: null },
 })
 
-const emit = defineEmits(['jsesh-change', 'justified-change'])
+const emit = defineEmits(['jsesh-change', 'justified-change', 'wrap-to-window-width-change'])
 
 const isTauri = () => !!window.__TAURI_INTERNALS__
 
@@ -98,6 +98,7 @@ const selectionBoxes = ref([])
 const isRightToLeft = ref(false)
 const isVertical = ref(false)
 const isJustified = ref(false)
+const isWrapToWindowWidth = ref(false)
 const shadingPopup = ref({
   visible: false,
   anchorRect: { left: 0, top: 0, right: 0, bottom: 0 },
@@ -152,6 +153,15 @@ const enqueue = (task) => {
   return next
 }
 
+const measureSurfaceInnerWidth = () => {
+  const el = surfaceRef.value
+  if (!el) return 0
+  const cs = window.getComputedStyle(el)
+  const padLeft = parseFloat(cs.paddingLeft) || 0
+  const padRight = parseFloat(cs.paddingRight) || 0
+  return Math.max(0, Math.floor(el.clientWidth - padLeft - padRight))
+}
+
 const applySnapshot = (snapshot, { silent = false } = {}) => {
   if (!snapshot) return
   state.value = { ...snapshot.state }
@@ -160,6 +170,9 @@ const applySnapshot = (snapshot, { silent = false } = {}) => {
   const nextJustified = !!snapshot.justified
   const justifiedChanged = nextJustified !== isJustified.value
   isJustified.value = nextJustified
+  const nextWrap = !!snapshot.wrapToWindowWidth
+  const wrapChanged = nextWrap !== isWrapToWindowWidth.value
+  isWrapToWindowWidth.value = nextWrap
   if (typeof snapshot.svg === 'string') {
     svgHtml.value = snapshot.svg
   }
@@ -172,6 +185,9 @@ const applySnapshot = (snapshot, { silent = false } = {}) => {
   }
   if (!silent || justifiedChanged) {
     emit('justified-change', isJustified.value)
+  }
+  if (!silent || wrapChanged) {
+    emit('wrap-to-window-width-change', isWrapToWindowWidth.value)
   }
   nextTick(() => {
     caretRef.value?.scrollIntoView?.({ block: 'nearest', inline: 'nearest' })
@@ -188,6 +204,7 @@ const renderNow = () => {
       showLineBreaks: !!props.showLineBreaks,
       showZoneLimits: !!props.showZoneLimits,
       showPageLimits: !!props.showPageLimits,
+      viewportWidth: measureSurfaceInnerWidth(),
     })
     applySnapshot(snapshot, { silent: true })
     return snapshot
@@ -602,6 +619,21 @@ const focus = () => {
   surfaceRef.value?.focus()
 }
 
+const prepareContextMenu = (clientX, clientY) => {
+  closePopups()
+  surfaceRef.value?.focus()
+  if (!isTauri()) return Promise.resolve(null)
+  const box = canvasWrapRef.value?.getBoundingClientRect() || surfaceRef.value?.getBoundingClientRect()
+  if (!box) return Promise.resolve(null)
+  const x = clientX - box.left
+  const y = clientY - box.top
+  return enqueue(async () => {
+    const snapshot = await invoke('editor_context_menu', { x, y })
+    applySnapshot(snapshot)
+    return snapshot
+  })
+}
+
 const setMdc = (
   mdc,
   {
@@ -674,6 +706,12 @@ const setInnerCursor = (enabled) => runCommand('setInnerCursor', enabled ? 'true
 const toggleInnerCursor = () => runCommand('toggleInnerCursor')
 const setJustified = (enabled) => runCommand('setJustified', enabled ? 'true' : 'false')
 const toggleJustified = () => runCommand('toggleJustified')
+const setWrapToWindowWidth = (enabled) =>
+  setOptions({
+    wrapToWindowWidth: !!enabled,
+    viewportWidth: measureSurfaceInnerWidth(),
+  })
+const toggleWrapToWindowWidth = () => setWrapToWindowWidth(!isWrapToWindowWidth.value)
 
 const mutate = (action, arg = null) => {
   if (!isTauri()) return Promise.resolve({ applied: false, message: '', snapshot: null })
@@ -741,19 +779,40 @@ watch(
   { deep: true },
 )
 
+let resizeObserver = null
+let lastObservedViewportWidth = 0
+
 onMounted(() => {
+  lastObservedViewportWidth = measureSurfaceInnerWidth()
   setOptions({
     arrowPolicy: props.arrowPolicy,
     arrowDirection: props.arrowDirection,
     arrowOrientation: props.arrowOrientation,
     glyphFolder: props.glyphFolder,
     fontPreferences: props.fontPreferences,
+    viewportWidth: lastObservedViewportWidth,
   })
   renderNow()
+  if (typeof ResizeObserver !== 'undefined' && surfaceRef.value) {
+    resizeObserver = new ResizeObserver(() => {
+      const nextWidth = measureSurfaceInnerWidth()
+      if (nextWidth > 0 && nextWidth !== lastObservedViewportWidth) {
+        lastObservedViewportWidth = nextWidth
+        if (isWrapToWindowWidth.value) {
+          setOptions({ viewportWidth: nextWidth })
+        }
+      }
+    })
+    resizeObserver.observe(surfaceRef.value)
+  }
 })
 
 onUnmounted(() => {
   stopDragSelection()
+  if (resizeObserver) {
+    resizeObserver.disconnect()
+    resizeObserver = null
+  }
 })
 
 defineExpose({
@@ -761,7 +820,9 @@ defineExpose({
   isRightToLeft,
   isVertical,
   isJustified,
+  isWrapToWindowWidth,
   focus,
+  prepareContextMenu,
   render: renderNow,
   setMdc,
   setOptions,
@@ -792,6 +853,8 @@ defineExpose({
   toggleInnerCursor,
   setJustified,
   toggleJustified,
+  setWrapToWindowWidth,
+  toggleWrapToWindowWidth,
   mutate,
   preparePossibilities,
   groupAsInsertion,

@@ -58,6 +58,7 @@ export const COMMAND_CATALOG = [
   { id: 'view.toggle_zone_limits', label: 'Show Zone Limits', menuPath: 'View ▸ Show Marks ▸ Zone Limits', shortcut: '', oldPaths: ['View ▸ Show Zone Limits'], keywords: ['zone', 'marks'] },
   { id: 'view.toggle_page_limits', label: 'Show Page Limits', menuPath: 'View ▸ Show Marks ▸ Page Limits', shortcut: '', oldPaths: ['View ▸ Show Page Limits'], keywords: ['page', 'break', 'marks'] },
   { id: 'view.toggle_inner_cursor', label: 'Inner Cursor', menuPath: 'View ▸ Inner Cursor', shortcut: 'Mod+Shift+A', oldPaths: ['View ▸ Inner Cursor'], keywords: ['cursor', 'inner', 'quadrat', 'subsign'] },
+  { id: 'view.toggle_wrap_width', label: 'Wrap to Window Width', menuPath: 'View ▸ Wrap to Window Width', shortcut: '', oldPaths: ['View ▸ Wrap to Window Width'], keywords: ['wrap', 'width', 'soft', 'line', 'window'] },
   { id: 'view.arrows_visual', label: 'Arrows: Visual Direction', menuPath: 'View ▸ Keyboard Arrows ▸ Visual Direction', shortcut: '', oldPaths: ['Toolbar ▸ Keyboard Arrows'], keywords: ['caret', 'navigation'] },
   { id: 'view.arrows_ltr', label: 'Arrows: Logical Left-to-Right', menuPath: 'View ▸ Keyboard Arrows ▸ Logical Left-to-Right', shortcut: '', oldPaths: ['Toolbar ▸ Keyboard Arrows'], keywords: ['caret', 'ltr'] },
   { id: 'view.arrows_rtl', label: 'Arrows: Logical Right-to-Left', menuPath: 'View ▸ Keyboard Arrows ▸ Logical Right-to-Left', shortcut: '', oldPaths: ['Toolbar ▸ Keyboard Arrows'], keywords: ['caret', 'rtl'] },

@@ -1110,6 +1110,7 @@ fn legacy_ligature_combines_into_two_sided_complex_ligature() {
 
 #[test]
 fn shift_enter_inserts_page_break_and_mod_shift_a_is_not_select_all() {
+    let compact = |sess: &EditorSession| sess.state().mdc.replace('\n', "");
     let mut s = EditorSession::new();
     type_keys(&mut s, "A1");
     let mut shift_enter = key("Enter");
@@ -1118,7 +1119,7 @@ fn shift_enter_inserts_page_break_and_mod_shift_a_is_not_select_all() {
     assert!(handled);
     assert_eq!(change, Some(EditorChange { layout: true }));
     type_keys(&mut s, "G17 ");
-    assert_eq!(compact(&s), "A1-!!-G17");
+    assert_eq!(compact(&s), "A1-!!G17");
 
     // In Latin mode, plain Enter inserts a line break while Shift+Enter inserts a page break.
     let mut alpha = EditorSession::new();
@@ -1128,14 +1129,14 @@ fn shift_enter_inserts_page_break_and_mod_shift_a_is_not_select_all() {
     type_keys(&mut alpha, "a");
     assert!(alpha.handle_key(&shift_enter).0);
     type_keys(&mut alpha, "b");
-    assert_eq!(compact(&alpha), "+lhi+s-!-+la+s-!!-+lb+s");
+    assert_eq!(compact(&alpha), "+lhi+s-!+la+s-!!+lb+s");
 
     // Shift+Enter inside a zone falls back to a line break just like insert_page_break().
     let mut zoned = EditorSession::new();
     zoned.set_mdc("%zone(A1-G17)", false);
     zoned.move_caret_path(vec![0, 0, 1], false);
     assert!(zoned.handle_key(&shift_enter).0);
-    assert_eq!(compact(&zoned), "%zone(A1-!-G17)");
+    assert_eq!(compact(&zoned), "%zone(A1-!G17)");
 
     // Ctrl/Meta+Shift+A must not trigger select_all so the host shortcut can toggle inner cursor.
     s.move_caret(1, false);
@@ -1152,5 +1153,126 @@ fn shift_enter_inserts_page_break_and_mod_shift_a_is_not_select_all() {
     assert!(s.handle_key(&mod_a).0);
     assert_eq!(s.selection_range(), (0, s.state().length));
 }
+
+#[test]
+fn inner_cursor_editing_inserts_deletes_undoes_and_edits_cartouches() {
+    let inner_session = |mdc: &str| {
+        let mut s = EditorSession::new();
+        assert!(s.set_mdc(mdc, false));
+        s.set_inner_cursor(true);
+        s
+    };
+
+    // Typing inserts inside a row.
+    let mut s = inner_session("A1*B1*D1");
+    s.move_caret_path(vec![0, 0, 1], false);
+    type_keys(&mut s, "C1 ");
+    assert_eq!(s.state().mdc, "A1*C1*B1*D1");
+    assert_eq!(s.state().caret_path, vec![0, 0, 2]);
+
+    // Successive insertions stay inside the quadrat.
+    type_keys(&mut s, "E1 ");
+    assert_eq!(s.state().mdc, "A1*C1*E1*B1*D1");
+    assert_eq!(s.state().caret_path, vec![0, 0, 3]);
+
+    // Undo and redo restore the inner edit.
+    let mut undo_s = inner_session("A1*B1*D1");
+    undo_s.move_caret_path(vec![0, 0, 1], false);
+    type_keys(&mut undo_s, "C1 ");
+    assert!(undo_s.undo().is_some());
+    assert_eq!(undo_s.state().mdc, "A1*B1*D1");
+    assert!(undo_s.redo().is_some());
+    assert_eq!(undo_s.state().mdc, "A1*C1*B1*D1");
+
+    // Typing between rows and inside a ligature.
+    let mut row_lig = inner_session("A1:B1-C1&D1");
+    row_lig.move_caret_path(vec![0, 1], false);
+    type_keys(&mut row_lig, "E1 ");
+    assert_eq!(row_lig.state().mdc, "A1:E1:B1-C1&D1");
+    row_lig.move_caret_path(vec![1, 0, 0, 1], false);
+    type_keys(&mut row_lig, "F1 ");
+    assert_eq!(row_lig.state().mdc, "A1:E1:B1-C1&F1&D1");
+
+    // Separators are not needed or retained at inner positions; immediate Backspace deletes C1.
+    let mut sep_s = inner_session("A1*B1");
+    sep_s.move_caret_path(vec![0, 0, 1], false);
+    type_keys(&mut sep_s, "C1:");
+    assert_eq!(sep_s.state().mdc, "A1*C1*B1");
+    assert_eq!(sep_s.state().separator, " ");
+    assert!(sep_s.backspace().is_some());
+    assert_eq!(sep_s.state().mdc, "A1*B1");
+
+    // Backspace removes the element before the inner cursor.
+    let mut bs_s = inner_session("X1-A1*B1*C1-Y1");
+    bs_s.move_caret_path(vec![1, 0, 2], false);
+    assert!(bs_s.backspace().is_some());
+    assert_eq!(bs_s.state().mdc, "X1-A1*C1-Y1");
+    assert_eq!(bs_s.state().caret_path, vec![1, 0, 1]);
+
+    // Backspace keeps the cursor inside the row when one sign is left.
+    let mut one_left = inner_session("X1-A1*B1-Y1");
+    one_left.move_caret_path(vec![1, 0, 1], false);
+    assert!(one_left.backspace().is_some());
+    assert_eq!(one_left.state().mdc, "X1-B1-Y1");
+    assert_eq!(one_left.state().caret_path, vec![1, 0, 0]);
+    assert!(!one_left.is_in_scope_gap());
+
+    // Typing at the end of a row appends to the row.
+    let mut row_end = inner_session("X1-A1*B1-Y1");
+    row_end.move_caret_path(vec![1, 0, 2], false);
+    type_keys(&mut row_end, "C1 D1 ");
+    assert_eq!(row_end.state().mdc, "X1-A1*B1*C1*D1-Y1");
+    assert_eq!(row_end.state().caret_path, vec![1, 0, 4]);
+
+    // Typing at the start of a row prepends to the row.
+    let mut row_start = inner_session("X1-A1*B1-Y1");
+    row_start.move_caret_path(vec![1, 0, 0], false);
+    type_keys(&mut row_start, "C1 ");
+    assert_eq!(row_start.state().mdc, "X1-C1*A1*B1-Y1");
+    assert_eq!(row_start.state().caret_path, vec![1, 0, 1]);
+
+    // Typing at the bottom of a quadrat adds a row.
+    let mut row_bottom = inner_session("X1-A1*B1-Y1");
+    row_bottom.move_caret_path(vec![1, 1], false);
+    type_keys(&mut row_bottom, "C1 ");
+    assert_eq!(row_bottom.state().mdc, "X1-A1*B1:C1-Y1");
+    assert_eq!(row_bottom.state().caret_path, vec![1, 2]);
+
+    // Typing outside the quadrat adds a top-level quadrat.
+    let mut outside = inner_session("X1-A1*B1-Y1");
+    outside.move_caret_path(vec![2], false);
+    type_keys(&mut outside, "C1 ");
+    assert_eq!(outside.state().mdc, "X1-A1*B1-C1-Y1");
+
+    // Backspace and Delete do nothing beyond row edges.
+    let mut edges = inner_session("X1-A1*B1-Y1");
+    edges.move_caret_path(vec![1, 0, 0], false);
+    assert!(edges.backspace().is_none());
+    assert_eq!(edges.state().mdc, "X1-A1*B1-Y1");
+    assert_eq!(edges.state().caret_path, vec![1, 0, 0]);
+    edges.move_caret_path(vec![1, 0, 2], false);
+    assert!(edges.delete().is_none());
+    assert_eq!(edges.state().mdc, "X1-A1*B1-Y1");
+    assert_eq!(edges.state().caret_path, vec![1, 0, 2]);
+
+    // Delete removes the element after the inner cursor and undo restores it.
+    let mut del_s = inner_session("A1*B1*C1*D1");
+    del_s.move_caret_path(vec![0, 0, 2], false);
+    assert!(del_s.delete().is_some());
+    assert_eq!(del_s.state().mdc, "A1*B1*D1");
+    assert_eq!(del_s.state().caret_path, vec![0, 0, 2]);
+    assert!(del_s.undo().is_some());
+    assert_eq!(del_s.state().mdc, "A1*B1*C1*D1");
+
+    // Editing inside a cartouche inserts, retains inner scope, and backspaces cleanly.
+    let mut cart = inner_session("<-A1-B1->");
+    cart.move_caret_path(vec![0, 0, 1], false);
+    type_keys(&mut cart, "C1 ");
+    assert_eq!(cart.state().mdc, "<-A1-C1-B1->");
+    assert!(cart.backspace().is_some());
+    assert_eq!(cart.state().mdc, "<-A1-B1->");
+    assert_eq!(cart.state().caret_path, vec![0, 0, 1]);
+}
+
 
 

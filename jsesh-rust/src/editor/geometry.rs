@@ -492,6 +492,24 @@ fn point_in_area(a: Area, x: f64, y: f64) -> bool {
     x >= a.x && x <= a.x + a.width && y >= a.y && y <= a.y + a.height
 }
 
+/// Returns whether `(x, y)` in CSS pixels falls inside any area in `areas`.
+pub fn point_in_areas(areas: &[Area], x: f64, y: f64) -> bool {
+    areas.iter().any(|&area| point_in_area(area, x, y))
+}
+
+/// Returns whether `(x, y)` in CSS pixels falls inside the active selection using a cached root `MDCView`.
+pub fn point_in_selection_for_view(
+    session: &EditorSession,
+    root_view: &MDCView,
+    standard_sign_height: f64,
+    cadrat_height: f64,
+    x: f64,
+    y: f64,
+) -> bool {
+    let boxes = selection_boxes_for_view(session, root_view, standard_sign_height, cadrat_height);
+    point_in_areas(&boxes, x, y)
+}
+
 fn point_to_area_dist_sq(a: Area, x: f64, y: f64) -> f64 {
     let cx = x.clamp(a.x, a.x + a.width);
     let cy = y.clamp(a.y, a.y + a.height);
@@ -947,5 +965,68 @@ mod hierarchical_geometry_tests {
         let row_gap = caret_area_for_path(s.text(), &[0, 1], &laid_pt, flow, 36.0, 10.0);
         assert!(row_gap.width > row_gap.height);
         assert_eq!(row_gap.height, CARET_THICKNESS);
+    }
+
+    #[test]
+    fn point_in_selection_detects_top_level_and_zone_selections() {
+        let glyphs = default_glyph_provider();
+        let measurer = ApproximateTextMeasurer;
+
+        let mut s = EditorSession::new();
+        assert!(s.set_mdc("A1-G17-N35-D21", false));
+        let laid_out = lay_out_model(s.text(), JSeshStyle::default(), glyphs, &measurer).unwrap();
+        let std_h = laid_out.style.geometry.standard_sign_height;
+        let cadrat_h = 36.0;
+        let areas = item_areas_for_scope_with_view(s.text(), &[], &laid_out.view, std_h, cadrat_h);
+
+        s.move_caret(0, false);
+        s.move_caret(4, true);
+        let mid_g17 = (
+            areas[1].x + areas[1].width / 2.0,
+            areas[1].y + areas[1].height / 2.0,
+        );
+        assert!(point_in_selection_for_view(
+            &s,
+            &laid_out.view,
+            std_h,
+            cadrat_h,
+            mid_g17.0,
+            mid_g17.1
+        ));
+        assert!(!point_in_selection_for_view(
+            &s,
+            &laid_out.view,
+            std_h,
+            cadrat_h,
+            5000.0,
+            5000.0
+        ));
+
+        let mut zoned = EditorSession::new();
+        assert!(zoned.set_mdc("A1-%zone(B1-B2-B3)-A2", false));
+        let laid_z = lay_out_model(zoned.text(), JSeshStyle::default(), glyphs, &measurer).unwrap();
+        let std_z = laid_z.style.geometry.standard_sign_height;
+        let zone_areas =
+            item_areas_for_scope_with_view(zoned.text(), &[1, 0], &laid_z.view, std_z, cadrat_h);
+        let top_areas =
+            item_areas_for_scope_with_view(zoned.text(), &[], &laid_z.view, std_z, cadrat_h);
+
+        zoned.select_range_in_scope(&[1, 0], 0, 3);
+        assert!(point_in_selection_for_view(
+            &zoned,
+            &laid_z.view,
+            std_z,
+            cadrat_h,
+            zone_areas[1].x + zone_areas[1].width / 2.0,
+            zone_areas[1].y + zone_areas[1].height / 2.0,
+        ));
+        assert!(!point_in_selection_for_view(
+            &zoned,
+            &laid_z.view,
+            std_z,
+            cadrat_h,
+            top_areas[0].x + top_areas[0].width / 2.0,
+            top_areas[0].y + top_areas[0].height / 2.0,
+        ));
     }
 }

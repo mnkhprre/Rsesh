@@ -23,6 +23,7 @@ pub struct AppMenuState {
     pub open_recent: Mutex<Option<Submenu<Wry>>>,
     pub recent_paths: Mutex<Vec<String>>,
     pub inner_cursor_item: Mutex<Option<CheckMenuItem<Wry>>>,
+    pub wrap_width_item: Mutex<Option<CheckMenuItem<Wry>>>,
     pub line_alignment_items: Mutex<Option<LineAlignmentMenuItems>>,
     pub justify_item: Mutex<Option<CheckMenuItem<Wry>>>,
     pub fill_tab_cell_item: Mutex<Option<CheckMenuItem<Wry>>>,
@@ -35,6 +36,7 @@ impl Default for AppMenuState {
             open_recent: Mutex::new(None),
             recent_paths: Mutex::new(Vec::new()),
             inner_cursor_item: Mutex::new(None),
+            wrap_width_item: Mutex::new(None),
             line_alignment_items: Mutex::new(None),
             justify_item: Mutex::new(None),
             fill_tab_cell_item: Mutex::new(None),
@@ -66,6 +68,17 @@ pub fn sync_inner_cursor_menu(app: &tauri::AppHandle, checked: bool) {
         return;
     };
     if let Ok(guard) = state.inner_cursor_item.lock() {
+        if let Some(item) = guard.as_ref() {
+            let _ = item.set_checked(checked);
+        }
+    };
+}
+
+pub fn sync_wrap_width_menu(app: &tauri::AppHandle, checked: bool) {
+    let Some(state) = app.try_state::<AppMenuState>() else {
+        return;
+    };
+    if let Ok(guard) = state.wrap_width_item.lock() {
         if let Some(item) = guard.as_ref() {
             let _ = item.set_checked(checked);
         }
@@ -330,6 +343,16 @@ pub fn build_app_menu(app: &tauri::AppHandle) -> tauri::Result<Menu<Wry>> {
         }
     }
 
+    let wrap_width_item =
+        CheckMenuItemBuilder::with_id("view.toggle_wrap_width", "Wrap to Window Width")
+            .checked(false)
+            .build(app)?;
+    if let Some(menu_state) = app.try_state::<AppMenuState>() {
+        if let Ok(mut guard) = menu_state.wrap_width_item.lock() {
+            *guard = Some(wrap_width_item.clone());
+        }
+    }
+
     let view_menu = SubmenuBuilder::new(app, "View")
         .item(&MenuItemBuilder::with_id("view.zoom_in", "Zoom In").accelerator("CmdOrCtrl+=").build(app)?)
         .item(&MenuItemBuilder::with_id("view.zoom_out", "Zoom Out").accelerator("CmdOrCtrl+-").build(app)?)
@@ -341,6 +364,7 @@ pub fn build_app_menu(app: &tauri::AppHandle) -> tauri::Result<Menu<Wry>> {
         .separator()
         .item(&show_marks_menu)
         .item(&inner_cursor_item)
+        .item(&wrap_width_item)
         .item(&arrows_menu)
         .build()?;
 

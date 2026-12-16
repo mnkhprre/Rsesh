@@ -29,6 +29,7 @@
       :show-line-breaks="showLineBreaks"
       :show-zone-limits="showZoneLimits"
       :show-page-limits="showPageLimits"
+      :show-wrap-to-window-width="showWrapToWindowWidth"
       :selected-item-count="selectedItemCount"
       @execute-command="executeCommand"
       @open-recent="openRecentFile"
@@ -119,6 +120,7 @@
             :font-preferences="fontPreferencesPayload"
             @jsesh-change="onWysiwygChange"
             @justified-change="isJustified = $event"
+            @wrap-to-window-width-change="showWrapToWindowWidth = $event"
           />
         </div>
 
@@ -550,6 +552,7 @@ const showTabs = ref(false)
 const showLineBreaks = ref(false)
 const showZoneLimits = ref(false)
 const showPageLimits = ref(false)
+const showWrapToWindowWidth = ref(false)
 
 const copySizeStorageKey = 'jsesh_copy_size'
 const loadCopySize = () => {
@@ -738,9 +741,10 @@ const onBasicHieroHover = (code) => {
   basicHieroHoverMessage.value = parts.join(' — ')
 }
 
-const openContextMenu = (event) => {
+const openContextMenu = async (event) => {
   closeTransientPopups()
   wysiwygEditor.value?.closePopups?.()
+  await wysiwygEditor.value?.prepareContextMenu?.(event.clientX, event.clientY)
   const maxX = Math.max(8, window.innerWidth - 230)
   const maxY = Math.max(8, window.innerHeight - 440)
   contextMenu.value = {
@@ -775,6 +779,9 @@ const onWysiwygChange = (event) => {
   wysiwygState.value = { ...detail }
   if (wysiwygEditor.value && typeof wysiwygEditor.value.isJustified === 'boolean') {
     isJustified.value = wysiwygEditor.value.isJustified
+  }
+  if (wysiwygEditor.value && typeof wysiwygEditor.value.isWrapToWindowWidth === 'boolean') {
+    showWrapToWindowWidth.value = wysiwygEditor.value.isWrapToWindowWidth
   }
   selectedItemCount.value = detail.selection
   if (!lineMdcFocused.value && typeof detail.lineMdc === 'string') {
@@ -827,6 +834,7 @@ const setEditorBodyMdc = async (
       }
       wysiwygState.value = { ...editor.state }
       isJustified.value = !!editor.isJustified
+      showWrapToWindowWidth.value = !!editor.isWrapToWindowWidth
       selectedItemCount.value = editor.state.selection
     }
     if (!lineMdcFocused.value) {
@@ -2665,6 +2673,16 @@ const executeCommand = async (id) => {
     case 'view.toggle_line_breaks': showLineBreaks.value = !showLineBreaks.value; break
     case 'view.toggle_zone_limits': showZoneLimits.value = !showZoneLimits.value; break
     case 'view.toggle_page_limits': showPageLimits.value = !showPageLimits.value; break
+    case 'view.toggle_wrap_width':
+      await editor?.toggleWrapToWindowWidth()
+      editor?.focus()
+      if (editor && typeof editor.isWrapToWindowWidth === 'boolean') {
+        showWrapToWindowWidth.value = editor.isWrapToWindowWidth
+      }
+      parseResult.value = showWrapToWindowWidth.value
+        ? 'Wrap to window width enabled'
+        : 'Wrap to window width disabled'
+      break
     case 'view.toggle_inner_cursor':
       await editor?.toggleInnerCursor()
       editor?.focus()
