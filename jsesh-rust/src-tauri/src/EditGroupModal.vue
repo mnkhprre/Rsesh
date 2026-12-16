@@ -13,14 +13,40 @@
         <div class="visual-group-layout">
           <div class="visual-canvas-col">
             <div class="visual-toolbar">
-              <button type="button" class="tb" @click="addSignToVisualGroup">+ Add Sign</button>
-              <button type="button" class="tb" @click="loadVisualGroupFromMdc(mdc)">Sync from MdC</button>
-              <span class="muted">Drag signs on the 0–1000 quadrat grid</span>
+              <button type="button" class="tb" @click="addSignToVisualGroup">+ Add</button>
+              <button type="button" class="tb" :disabled="signs.length === 0" @click="selectPrevSign">Prev</button>
+              <button type="button" class="tb" :disabled="signs.length === 0" @click="selectNextSign">Next</button>
+              <button type="button" class="tb" :disabled="!selectedVisualSign" @click="resetSelectedSign">Reset</button>
+              <button type="button" class="tb" @click="loadVisualGroupFromMdc(mdc)">Sync</button>
+            </div>
+            <div class="visual-toolbar">
+              <div class="visual-mode-group" role="group" aria-label="Group editor tool mode">
+                <button
+                  type="button"
+                  class="tb"
+                  :class="{ primary: toolMode === 'move' }"
+                  @click="toolMode = 'move'"
+                >Move</button>
+                <button
+                  type="button"
+                  class="tb"
+                  :class="{ primary: toolMode === 'resize' }"
+                  @click="toolMode = 'resize'"
+                >Resize</button>
+                <button
+                  type="button"
+                  class="tb"
+                  :class="{ primary: toolMode === 'rotate' }"
+                  @click="toolMode = 'rotate'"
+                >Rotate</button>
+              </div>
+              <span class="muted">{{ toolModeHint }}</span>
             </div>
             <svg
               ref="visualGroupSvgRef"
               class="visual-group-svg"
               viewBox="-120 -120 1240 1240"
+              @pointerdown="onVisualCanvasPointerDown"
               @pointermove="onVisualCanvasPointerMove"
               @pointerup="stopVisualSignDrag"
               @pointercancel="stopVisualSignDrag"
@@ -40,10 +66,11 @@
                   selected: idx === selectedIndex,
                   'is-red': hasSignModifier(sign, 'red'),
                   'is-gray': hasSignModifier(sign, 'i'),
+                  'mode-rotate': toolMode === 'rotate',
                 }"
                 @pointerdown.stop="startVisualSignDrag($event, idx)"
               >
-                <g :transform="visualSignTransform(sign)">
+                <g :transform="visualSignLayout(sign).transform">
                   <template v-if="visualGlyphShapes[sign.code]?.paths?.length">
                     <path
                       v-for="(p, pIdx) in visualGlyphShapes[sign.code].paths"
@@ -65,12 +92,46 @@
                   />
                 </g>
                 <rect
-                  :x="sign.x - 16"
-                  :y="sign.y - 16"
-                  :width="visualSignBoxSize(sign).w + 32"
-                  :height="visualSignBoxSize(sign).h + 32"
+                  :x="visualSignLayout(sign).x - 12"
+                  :y="visualSignLayout(sign).y - 12"
+                  :width="visualSignLayout(sign).w + 24"
+                  :height="visualSignLayout(sign).h + 24"
                   class="visual-sign-hitbox"
                 />
+              </g>
+              <g v-if="selectedSignBox && toolMode !== 'move'" class="visual-handles-layer">
+                <rect
+                  :x="selectedSignBox.x"
+                  :y="selectedSignBox.y"
+                  :width="selectedSignBox.w"
+                  :height="selectedSignBox.h"
+                  class="visual-selection-frame"
+                />
+                <template v-if="toolMode === 'resize'">
+                  <rect
+                    v-for="h in selectedSignHandles"
+                    :key="h.id"
+                    :x="h.x"
+                    :y="h.y"
+                    :width="h.size"
+                    :height="h.size"
+                    class="visual-handle"
+                    :style="{ cursor: h.cursor }"
+                    @pointerdown.stop="startVisualHandleDrag($event, h)"
+                  />
+                </template>
+                <template v-else-if="toolMode === 'rotate'">
+                  <circle
+                    v-for="h in selectedSignHandles"
+                    :key="h.id"
+                    :cx="h.cx"
+                    :cy="h.cy"
+                    :r="h.size / 2"
+                    class="visual-handle"
+                    :style="{ cursor: h.cursor }"
+                    @pointerdown.stop="startVisualHandleDrag($event, h)"
+                  />
+                </template>
               </g>
             </svg>
           </div>
@@ -94,9 +155,38 @@
                 <label>Angle (°)
                   <input v-model.number="selectedVisualSign.angle" type="number" min="0" max="359" step="15" @input="onVisualSignEdited(false)" />
                 </label>
-                <label class="preferences-check visual-rev-check">
+                <label>Word Ending
+                  <select v-model="selectedVisualSign.ending_code" @change="onVisualSignEdited(false)">
+                    <option value="NONE">None</option>
+                    <option value="WORD_END">Word End (_)</option>
+                    <option value="SENTENCE_END">Sentence End (__)</option>
+                  </select>
+                </label>
+              </div>
+              <div class="visual-flags-row">
+                <label class="preferences-check">
                   <input v-model="selectedVisualSign.reversed" type="checkbox" @change="onVisualSignEdited(false)" />
                   Reversed
+                </label>
+                <label class="preferences-check">
+                  <input
+                    type="checkbox"
+                    :checked="hasSignModifier(selectedVisualSign, 'red')"
+                    @change="toggleSelectedSignModifier('red', $event.target.checked)"
+                  />
+                  Red (\red)
+                </label>
+                <label class="preferences-check">
+                  <input
+                    type="checkbox"
+                    :checked="hasSignModifier(selectedVisualSign, 'i')"
+                    @change="toggleSelectedSignModifier('i', $event.target.checked)"
+                  />
+                  Gray (\i)
+                </label>
+                <label class="preferences-check">
+                  <input v-model="selectedVisualSign.is_grammar" type="checkbox" @change="onVisualSignEdited(false)" />
+                  Grammar (=)
                 </label>
               </div>
               <div class="visual-sign-actions">
@@ -139,6 +229,12 @@
 <script setup>
 import { computed, nextTick, onMounted, onUnmounted, ref, watch } from 'vue'
 import { invoke } from '@tauri-apps/api/core'
+import {
+  buildSignHandles,
+  computeResizePositionAndScale,
+  computeRotationAngle,
+  computeSignLayout,
+} from './group-editor-geometry.mjs'
 
 const props = defineProps({
   initialMdc: { type: String, required: true },
@@ -155,6 +251,7 @@ const previewSvg = ref('')
 const errorMsg = ref(props.submitError || '')
 const signs = ref([])
 const selectedIndex = ref(-1)
+const toolMode = ref('move')
 
 const editGroupInputRef = ref(null)
 const visualGroupSvgRef = ref(null)
@@ -162,6 +259,13 @@ const visualGlyphShapes = ref({})
 let visualDragState = null
 let skipNextVisualParse = false
 let previewTimer = null
+let syncSeq = 0
+
+const toolModeHint = computed(() => {
+  if (toolMode.value === 'resize') return 'Drag square handles to resize'
+  if (toolMode.value === 'rotate') return 'Drag sign or circle handles to rotate'
+  return 'Drag signs on the 0–1000 grid'
+})
 
 const selectedVisualSign = computed(() => {
   const idx = selectedIndex.value
@@ -192,6 +296,22 @@ const refreshEditGroupPreview = async (mdcText) => {
   }
 }
 
+const parseSvgScale = (svgEl) => {
+  const useEl = svgEl.querySelector('use')
+  let cur = useEl?.parentElement
+  let sx = 1
+  while (cur && cur !== svgEl) {
+    const tf = cur.getAttribute('transform') || ''
+    const m = tf.match(/scale\(\s*([+-]?\d*\.?\d+)/)
+    if (m) {
+      const parsed = Number(m[1])
+      if (Number.isFinite(parsed) && parsed > 0) sx *= parsed
+    }
+    cur = cur.parentElement
+  }
+  return sx
+}
+
 const fetchVisualGlyphShape = async (code) => {
   const clean = (code || '').trim()
   if (!clean || !props.inTauri) return
@@ -203,13 +323,14 @@ const fetchVisualGlyphShape = async (code) => {
     const vb = (svgEl.getAttribute('viewBox') || '0 0 20 20').trim().split(/[\s,]+/).map(Number)
     const w = Math.max(1, (vb[2] || 20) - 2)
     const h = Math.max(1, (vb[3] || 20) - 2)
+    const svgScale = parseSvgScale(svgEl)
     const paths = Array.from(svgEl.querySelectorAll('path')).map(p => ({
       d: p.getAttribute('d') || '',
       fillRule: p.getAttribute('fill-rule') || 'nonzero',
     })).filter(p => p.d)
     visualGlyphShapes.value = {
       ...visualGlyphShapes.value,
-      [clean]: { w, h, paths },
+      [clean]: { w, h, svgScale, paths },
     }
   } catch {}
 }
@@ -217,41 +338,37 @@ const fetchVisualGlyphShape = async (code) => {
 const hasSignModifier = (sign, name) =>
   Array.isArray(sign?.modifiers) && sign.modifiers.some(m => m?.name === name && m?.value == null)
 
+const toggleSelectedSignModifier = async (name, enabled) => {
+  const sign = selectedVisualSign.value
+  if (!sign) return
+  const existing = Array.isArray(sign.modifiers) ? sign.modifiers : []
+  const filtered = existing.filter(m => !(m?.name === name && m?.value == null))
+  if (enabled) filtered.push({ name, value: null })
+  sign.modifiers = filtered
+  await syncMdcFromVisualSigns()
+}
+
 const ensureVisualGlyphShapes = async (list) => {
   const codes = [...new Set((list || []).map(s => (s.code || '').trim()).filter(Boolean))]
   await Promise.all(codes.filter(c => !visualGlyphShapes.value[c]).map(fetchVisualGlyphShape))
 }
 
-const visualSignBoxSize = (sign) => {
+const visualSignLayout = (sign) => {
   const shape = visualGlyphShapes.value[(sign?.code || '').trim()]
-  const baseW = shape?.w || 12
-  const baseH = shape?.h || 18
-  const scale = ((Number(sign?.scale_percent) || 100) / 100) * (1000 / 18)
-  return {
-    w: Math.max(60, baseW * scale),
-    h: Math.max(60, baseH * scale),
-  }
+  return computeSignLayout(sign, shape)
 }
 
-const visualSignTransform = (sign) => {
-  const clean = (sign?.code || '').trim()
-  const shape = visualGlyphShapes.value[clean]
-  const baseW = shape?.w || 12
-  const baseH = shape?.h || 18
-  const factor = ((Number(sign?.scale_percent) || 100) / 100) * (1000 / 18)
-  const wCanvas = baseW * factor
-  const hCanvas = baseH * factor
-  const cx = wCanvas / 2
-  const cy = hCanvas / 2
-  const angle = (((Number(sign?.angle) || 0) % 360) + 360) % 360
-  const ops = [`translate(${Number(sign?.x) || 0} ${Number(sign?.y) || 0})`]
-  if (angle !== 0) ops.push(`rotate(${angle} ${cx} ${cy})`)
-  if (sign?.reversed) ops.push(`translate(${wCanvas} 0) scale(-1 1)`)
-  ops.push(`scale(${factor})`)
-  return ops.join(' ')
-}
+const selectedSignBox = computed(() => {
+  const sign = selectedVisualSign.value
+  return sign ? visualSignLayout(sign) : null
+})
 
-const loadVisualGroupFromMdc = async (mdcText) => {
+const selectedSignHandles = computed(() => {
+  if (!selectedSignBox.value || toolMode.value === 'move') return []
+  return buildSignHandles(selectedSignBox.value, 26, toolMode.value)
+})
+
+const loadVisualGroupFromMdc = async (mdcText, preserveSelection = false) => {
   const clean = (mdcText || '').trim()
   if (!clean || !props.inTauri) {
     signs.value = []
@@ -261,15 +378,24 @@ const loadVisualGroupFromMdc = async (mdcText) => {
   try {
     const parsed = await invoke('parse_group_for_visual_editor_command', { mdc: clean })
     const list = Array.isArray(parsed) ? parsed.map(s => ({ ...s })) : []
+    const prevIdx = selectedIndex.value
     signs.value = list
-    selectedIndex.value = list.length > 0 ? 0 : -1
+    if (list.length === 0) {
+      selectedIndex.value = -1
+    } else if (preserveSelection && prevIdx >= 0 && prevIdx < list.length) {
+      selectedIndex.value = prevIdx
+    } else {
+      selectedIndex.value = 0
+    }
     await ensureVisualGlyphShapes(list)
   } catch (error) {
-    errorMsg.value = String(error?.message || error)
+    if (!preserveSelection) {
+      errorMsg.value = String(error?.message || error)
+    }
   }
 }
 
-const syncMdcFromVisualSigns = async () => {
+const syncMdcFromVisualSigns = async (refreshPreview = true) => {
   if (!props.inTauri) return
   const cleaned = signs.value
     .filter(s => (s.code || '').trim())
@@ -285,11 +411,15 @@ const syncMdcFromVisualSigns = async () => {
       modifiers: Array.isArray(s.modifiers) ? s.modifiers : [],
     }))
   if (cleaned.length === 0) return
+  const seq = ++syncSeq
   try {
     const serialized = await invoke('serialize_group_from_visual_editor_command', { signs: cleaned })
-    skipNextVisualParse = true
-    mdc.value = serialized
-    refreshEditGroupPreview(serialized)
+    if (seq !== syncSeq) return
+    if (mdc.value !== serialized) {
+      skipNextVisualParse = true
+      mdc.value = serialized
+    }
+    if (refreshPreview) refreshEditGroupPreview(serialized)
   } catch (error) {
     errorMsg.value = String(error?.message || error)
   }
@@ -314,17 +444,64 @@ const clientPointToQuadratCoords = (event) => {
   }
 }
 
+const onVisualCanvasPointerDown = (event) => {
+  if (event.target === visualGroupSvgRef.value || event.target?.classList?.contains('visual-quadrat-bg')) {
+    selectedIndex.value = -1
+  }
+}
+
 const startVisualSignDrag = (event, idx) => {
   selectedIndex.value = idx
   const sign = signs.value[idx]
   if (!sign) return
   const pt = clientPointToQuadratCoords(event)
-  visualDragState = {
-    idx,
-    startPtX: pt.x,
-    startPtY: pt.y,
-    origX: Number(sign.x) || 0,
-    origY: Number(sign.y) || 0,
+  if (toolMode.value === 'rotate') {
+    const box = visualSignLayout(sign)
+    visualDragState = {
+      kind: 'rotate',
+      idx,
+      center: { x: box.x + box.w / 2, y: box.y + box.h / 2 },
+      origPt: pt,
+      origAngle: Number(sign.angle) || 0,
+    }
+  } else {
+    visualDragState = {
+      kind: 'move',
+      idx,
+      startPtX: pt.x,
+      startPtY: pt.y,
+      origX: Number(sign.x) || 0,
+      origY: Number(sign.y) || 0,
+    }
+  }
+  event.currentTarget?.setPointerCapture?.(event.pointerId)
+}
+
+const startVisualHandleDrag = (event, handle) => {
+  const idx = selectedIndex.value
+  const sign = signs.value[idx]
+  const box = selectedSignBox.value
+  if (!sign || !box) return
+  const pt = clientPointToQuadratCoords(event)
+  const center = { x: box.x + box.w / 2, y: box.y + box.h / 2 }
+  if (toolMode.value === 'resize') {
+    visualDragState = {
+      kind: 'resize',
+      idx,
+      center,
+      origHandlePt: { x: handle.cx, y: handle.cy },
+      origX: Number(sign.x) || 0,
+      origY: Number(sign.y) || 0,
+      origScale: Number(sign.scale_percent) || 100,
+    }
+  } else if (toolMode.value === 'rotate') {
+    visualDragState = {
+      kind: 'rotate',
+      idx,
+      center,
+      origPt: pt,
+      origAngle: Number(sign.angle) || 0,
+    }
   }
   event.currentTarget?.setPointerCapture?.(event.pointerId)
 }
@@ -334,15 +511,39 @@ const onVisualCanvasPointerMove = (event) => {
   const sign = signs.value[visualDragState.idx]
   if (!sign) return
   const pt = clientPointToQuadratCoords(event)
-  sign.x = Math.round(visualDragState.origX + (pt.x - visualDragState.startPtX))
-  sign.y = Math.round(visualDragState.origY + (pt.y - visualDragState.startPtY))
-  syncMdcFromVisualSigns()
+  if (visualDragState.kind === 'move') {
+    sign.x = Math.round(visualDragState.origX + (pt.x - visualDragState.startPtX))
+    sign.y = Math.round(visualDragState.origY + (pt.y - visualDragState.startPtY))
+  } else if (visualDragState.kind === 'resize') {
+    const next = computeResizePositionAndScale({
+      center: visualDragState.center,
+      origHandlePt: visualDragState.origHandlePt,
+      currentPt: pt,
+      origX: visualDragState.origX,
+      origY: visualDragState.origY,
+      origScale: visualDragState.origScale,
+    })
+    if (!next) return
+    sign.x = next.x
+    sign.y = next.y
+    sign.scale_percent = next.scale_percent
+  } else if (visualDragState.kind === 'rotate') {
+    const nextAngle = computeRotationAngle({
+      center: visualDragState.center,
+      origPt: visualDragState.origPt,
+      currentPt: pt,
+      origAngle: visualDragState.origAngle,
+    })
+    if (nextAngle == null) return
+    sign.angle = nextAngle
+  }
+  syncMdcFromVisualSigns(false)
 }
 
 const stopVisualSignDrag = () => {
   if (!visualDragState) return
   visualDragState = null
-  syncMdcFromVisualSigns()
+  syncMdcFromVisualSigns(true)
 }
 
 const onVisualSignEdited = async (codeChanged) => {
@@ -350,7 +551,30 @@ const onVisualSignEdited = async (codeChanged) => {
   if (codeChanged && sign?.code?.trim()) {
     await fetchVisualGlyphShape(sign.code.trim())
   }
-  await syncMdcFromVisualSigns()
+  await syncMdcFromVisualSigns(true)
+}
+
+const selectPrevSign = () => {
+  const len = signs.value.length
+  if (len === 0) return
+  selectedIndex.value = selectedIndex.value <= 0 ? len - 1 : selectedIndex.value - 1
+}
+
+const selectNextSign = () => {
+  const len = signs.value.length
+  if (len === 0) return
+  selectedIndex.value = selectedIndex.value < 0 ? 0 : (selectedIndex.value + 1) % len
+}
+
+const resetSelectedSign = async () => {
+  const sign = selectedVisualSign.value
+  if (!sign) return
+  sign.x = 0
+  sign.y = 0
+  sign.scale_percent = 100
+  sign.angle = 0
+  sign.reversed = false
+  await syncMdcFromVisualSigns(true)
 }
 
 const addSignToVisualGroup = async () => {
@@ -368,7 +592,7 @@ const addSignToVisualGroup = async () => {
   signs.value.push(newSign)
   selectedIndex.value = signs.value.length - 1
   await fetchVisualGlyphShape(newSign.code)
-  await syncMdcFromVisualSigns()
+  await syncMdcFromVisualSigns(true)
 }
 
 const moveVisualSign = async (delta) => {
@@ -379,7 +603,7 @@ const moveVisualSign = async (delta) => {
   const [item] = list.splice(idx, 1)
   list.splice(target, 0, item)
   selectedIndex.value = target
-  await syncMdcFromVisualSigns()
+  await syncMdcFromVisualSigns(true)
 }
 
 const removeSelectedVisualSign = async () => {
@@ -388,7 +612,7 @@ const removeSelectedVisualSign = async () => {
   if (idx < 0 || idx >= list.length) return
   list.splice(idx, 1)
   selectedIndex.value = list.length > 0 ? Math.min(idx, list.length - 1) : -1
-  await syncMdcFromVisualSigns()
+  await syncMdcFromVisualSigns(true)
 }
 
 watch(mdc, (val) => {
@@ -399,7 +623,8 @@ watch(mdc, (val) => {
   if (previewTimer) clearTimeout(previewTimer)
   previewTimer = setTimeout(() => {
     refreshEditGroupPreview(val)
-  }, 150)
+    loadVisualGroupFromMdc(val, true)
+  }, 180)
 })
 
 const submit = () => {

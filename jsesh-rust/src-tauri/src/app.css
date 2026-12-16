@@ -765,6 +765,7 @@ body {
 .visual-canvas-col, .visual-inspector-col { display: flex; flex-direction: column; gap: 10px; min-width: 0; }
 .visual-toolbar { display: flex; gap: 6px; align-items: center; flex-wrap: wrap; }
 .visual-toolbar .muted { font-size: 11px; color: #5f6672; }
+.visual-mode-group { display: inline-flex; gap: 4px; }
 .visual-group-svg {
   width: 100%;
   aspect-ratio: 1 / 1;
@@ -777,6 +778,7 @@ body {
 .visual-quadrat-bg { fill: #fff; stroke: #888; stroke-width: 6; }
 .visual-grid-line { stroke: #e0e0e0; stroke-width: 4; stroke-dasharray: 16 14; }
 .visual-sign-item { cursor: grab; }
+.visual-sign-item.mode-rotate { cursor: crosshair; }
 .visual-sign-item:active { cursor: grabbing; }
 .visual-sign-path { fill: #111; }
 .visual-sign-item.selected .visual-sign-path { fill: #1d4ed8; }
@@ -784,7 +786,11 @@ body {
 .visual-sign-item.is-gray:not(.selected) .visual-sign-path { fill: #7a7a7a; }
 .visual-sign-hitbox { fill: transparent; stroke: transparent; stroke-width: 8; }
 .visual-sign-item.selected .visual-sign-hitbox { stroke: #2563eb; stroke-dasharray: 18 12; }
+.visual-selection-frame { fill: none; stroke: #dc2626; stroke-width: 6; pointer-events: none; }
+.visual-handle { fill: #ffffff; stroke: #dc2626; stroke-width: 6; }
+.visual-handle:hover { fill: #fee2e2; }
 .visual-inspector { padding: 8px; border: 1px solid #e5e7eb; border-radius: 5px; background: #f9fafb; display: flex; flex-direction: column; gap: 8px; }
+.visual-flags-row { display: flex; gap: 10px; flex-wrap: wrap; align-items: center; }
 .visual-rev-check { align-self: end; min-height: 30px; }
 .visual-sign-actions { display: flex; gap: 6px; flex-wrap: wrap; }
 .modal-grid-4 { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 6px; margin-bottom: 10px; }
