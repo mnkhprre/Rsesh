@@ -44,8 +44,8 @@
       <button @click="$emit('run-command', 'group.move_to_parent_zone')">Move to Parent Zone</button>
     </template>
     <hr />
-    <button @click="$emit('run-command', 'edit.cut')">Cut</button>
-    <button @click="$emit('run-command', 'edit.copy')">Copy</button>
+    <button :disabled="!hasSelection" @click="$emit('run-command', 'edit.cut')">Cut</button>
+    <button :disabled="!canCopy" @click="$emit('run-command', 'edit.copy')">Copy</button>
     <div class="menu-submenu">
       <button>Copy as ▸</button>
       <div class="menu-submenu-items">
@@ -69,6 +69,8 @@ defineProps({
   y: { type: Number, required: true },
   hasSignAtCaret: { type: Boolean, default: false },
   inZone: { type: Boolean, default: false },
+  hasSelection: { type: Boolean, default: false },
+  canCopy: { type: Boolean, default: false },
 })
 
 defineEmits(['run-command', 'run-rotation'])

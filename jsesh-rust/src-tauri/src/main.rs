@@ -208,6 +208,8 @@ fn main() {
             editor_commands::editor_cancel_insertion,
             documents::export_text_library_command,
             export_commands::copy_formatted_to_clipboard_command,
+            export_commands::editor_copy_to_clipboard_command,
+            editor_commands::editor_paste_from_clipboard,
             font_metrics::font_metrics_targets,
             font_metrics::set_font_metrics,
             state::open_external_url_command,
@@ -1665,5 +1667,201 @@ mod tests {
         assert_eq!(win.ui_menu_state.copy_size, "small");
         assert_eq!(win.ui_menu_state.arrow_policy, "VISUAL");
         assert_eq!(win.ui_menu_state.arrow_direction, "RIGHT_TO_LEFT");
+    }
+
+    #[test]
+    fn clipboard_bundle_includes_fragment_used_embedded_signs_and_all_requested_flavors() {
+        let cache = Mutex::new(GlyphProviderCache::default());
+        let data_dir = default_glyph_data_dir(None);
+        let provider = {
+            let mut guard = cache.lock().unwrap();
+            guard.get_or_load(data_dir, None).expect("load provider")
+        };
+
+        let svg_a = br#"<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 12 18"><path d="M0 0 L12 0 L12 18 L0 18 Z"/></svg>"#;
+        let svg_b = br#"<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 10 10"><path d="M0 0 L10 0 L10 10 L0 10 Z"/></svg>"#;
+        let mut embedded = jsesh_rust::embedded_signs::EmbeddedSigns::default();
+        embedded
+            .add_sign_from_svg(svg_a, Some("A1"), "first")
+            .unwrap(); // sign1
+        embedded
+            .add_sign_from_svg(svg_b, None, "unused")
+            .unwrap(); // sign2
+        let header_props = jsesh_rust::embedded_signs::embedded_signs_to_map(&embedded);
+
+        let sign_db = shared_sign_database().expect("sign database");
+        let mut windows = HashMap::new();
+        let win = ensure_editor_window(&mut windows, "main", sign_db, None);
+        win.header_properties = header_props.clone();
+        assert!(win.session.set_mdc("A1-sign1\\sid4-G17", false));
+        win.session.select_range_in_scope(&[], 0, 2); // selects A1-sign1
+        let items = win.session.selected_items();
+
+        let prefs = ClipboardCopyPrefs {
+            rtf: true,
+            pdf: true,
+            image: true,
+            text: true,
+            text_format: "mdc".to_string(),
+            unicode_approximations: false,
+        };
+        let bundle = build_clipboard_bundle(
+            &*provider,
+            &items,
+            win.philology_is_sign,
+            &header_props,
+            None,
+            Some(false),
+            Some(18.0),
+            false,
+            Some("one_large_picture"),
+            true,
+            None,
+            &prefs,
+        )
+        .expect("clipboard bundle");
+
+        assert_eq!(
+            bundle.formats,
+            vec!["fragment", "rtf", "pdf", "png", "text"]
+        );
+        let fragment: jsesh_rust::embedded_signs::JSeshFragment =
+            serde_json::from_str(bundle.fragment_json.as_deref().unwrap()).expect("fragment json");
+        assert_eq!(fragment.signs.len(), 1);
+        assert_eq!(fragment.signs[0].code, "sign1");
+        assert!(!fragment.mdc.contains("\\sid"));
+        assert_eq!(bundle.plain_text.as_deref(), Some("A1-sign1"));
+
+        let rtf = String::from_utf8_lossy(bundle.rtf.as_deref().unwrap());
+        assert!(rtf.starts_with("{\\rtf1"));
+
+        let pdf_bytes = bundle.pdf.as_deref().unwrap();
+        let pdf_mdc = jsesh_rust::import_mdc_from_pdf_bytes(pdf_bytes).expect("pdf subject mdc");
+        assert!(pdf_mdc.contains("++JSesh_embedded_sign_sign1 "));
+        assert!(!pdf_mdc.contains("++JSesh_embedded_sign_sign2 "));
+        assert!(pdf_mdc.contains("A1-sign1"));
+
+        let png = bundle.png.as_deref().unwrap();
+        assert!(png.starts_with(b"\x89PNG\r\n\x1a\n"));
+    }
+
+    #[test]
+    fn cross_document_paste_adapts_colliding_and_deduped_embedded_signs_and_undoes_cleanly() {
+        let svg_a = br#"<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 12 18"><path d="M0 0 L12 0 L12 18 L0 18 Z"/></svg>"#;
+        let svg_b = br#"<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 10 10"><path d="M0 0 L10 0 L10 10 L0 10 Z"/></svg>"#;
+
+        let mut source_emb = jsesh_rust::embedded_signs::EmbeddedSigns::default();
+        source_emb
+            .add_sign_from_svg(svg_a, Some("A1"), "docA-a")
+            .unwrap(); // sign1
+        source_emb
+            .add_sign_from_svg(svg_b, None, "docA-b")
+            .unwrap(); // sign2
+        let copied_doc = jsesh_rust::parse_mdc_structural("sign1-sign2").unwrap();
+        let fragment =
+            jsesh_rust::embedded_signs::JSeshFragment::from_text(&copied_doc, true, &source_emb);
+        let fragment_b64 =
+            jsesh_rust::base64::encode(serde_json::to_string(&fragment).unwrap().as_bytes());
+
+        // Doc B: sign1 has svg_b (collides in code with Doc A sign1, matches SVG of Doc A sign2!)
+        // sign2 has svg_b too or was removed, so sign1 from Doc A gets fresh sign3, sign2 reuses sign1.
+        let mut target_emb = jsesh_rust::embedded_signs::EmbeddedSigns::default();
+        target_emb
+            .add_sign_from_svg(svg_b, None, "docB-mine")
+            .unwrap(); // sign1
+        target_emb
+            .add_sign_from_svg(svg_b, None, "docB-temp")
+            .unwrap(); // sign2
+        assert!(target_emb.remove_sign("sign2")); // max_id stays 2
+
+        let sign_db = shared_sign_database().expect("sign database");
+        let mut windows = HashMap::new();
+        let win_b = ensure_editor_window(&mut windows, "docB", sign_db, None);
+        let header_str = jsesh_rust::write_jsesh_header(
+            &jsesh_rust::embedded_signs::embedded_signs_to_map(&target_emb),
+        );
+        apply_header_properties(win_b, &header_str);
+        assert!(win_b.session.set_mdc("A1", false));
+
+        let payload = ClipboardReadPayload {
+            fragment_b64: Some(fragment_b64),
+            rtf_b64: None,
+            pdf_b64: None,
+            text: Some("sign1-sign2".to_string()),
+        };
+        let (applied, changed, _) =
+            paste_from_clipboard_helper(win_b, false, &payload).expect("paste fragment");
+        assert!(applied);
+        assert!(changed);
+        assert_eq!(win_b.session.state().mdc, "A1-sign3-sign1");
+
+        let synced =
+            jsesh_rust::embedded_signs::embedded_signs_from_map(&win_b.header_properties);
+        assert_eq!(synced.max_id, 3);
+        assert_eq!(synced.signs.len(), 2);
+        assert_eq!(synced.get("sign1").unwrap().description, "docB-mine");
+        assert_eq!(synced.get("sign3").unwrap().variant_of.as_deref(), Some("A1"));
+        assert_eq!(
+            jsesh_rust::embedded_signs::embedded_sign_svg(synced.get("sign3").unwrap()),
+            svg_a
+        );
+
+        assert!(win_b.session.undo().is_some());
+        assert_eq!(win_b.session.state().mdc, "A1");
+    }
+
+    #[test]
+    fn paste_falls_back_from_non_jsesh_rtf_to_plain_text_and_imports_header_mdc() {
+        let sign_db = shared_sign_database().expect("sign database");
+        let mut windows = HashMap::new();
+        let win = ensure_editor_window(&mut windows, "main", sign_db, None);
+        assert!(win.session.set_mdc("A1", false));
+
+        let non_jsesh_rtf = br#"{\rtf1\ansi Hello from Word}"#;
+        let payload = ClipboardReadPayload {
+            fragment_b64: None,
+            rtf_b64: Some(jsesh_rust::base64::encode(non_jsesh_rtf)),
+            pdf_b64: None,
+            text: Some("G17-N35".to_string()),
+        };
+        let (applied, changed, _) =
+            paste_from_clipboard_helper(win, false, &payload).expect("fallback to text");
+        assert!(applied);
+        assert!(changed);
+        assert_eq!(win.session.state().mdc, "A1-G17-N35");
+
+        // Header-bearing MdC plain text with embedded sign renames colliding sign1 cleanly.
+        let svg_a = br#"<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 12 18"><path d="M0 0 L12 0 L12 18 L0 18 Z"/></svg>"#;
+        let svg_b = br#"<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 10 10"><path d="M0 0 L10 0 L10 10 L0 10 Z"/></svg>"#;
+        let mut existing = jsesh_rust::embedded_signs::EmbeddedSigns::default();
+        existing.add_sign_from_svg(svg_a, None, "existing").unwrap();
+        apply_header_properties(
+            win,
+            &jsesh_rust::write_jsesh_header(&jsesh_rust::embedded_signs::embedded_signs_to_map(
+                &existing,
+            )),
+        );
+
+        let mut incoming = jsesh_rust::embedded_signs::EmbeddedSigns::default();
+        incoming.add_sign_from_svg(svg_b, Some("D21"), "incoming").unwrap();
+        let mdc_with_header = format!(
+            "{}sign1",
+            jsesh_rust::write_jsesh_header(&jsesh_rust::embedded_signs::embedded_signs_to_map(
+                &incoming
+            ))
+        );
+        let header_payload = ClipboardReadPayload {
+            fragment_b64: None,
+            rtf_b64: None,
+            pdf_b64: None,
+            text: Some(mdc_with_header),
+        };
+        let (applied2, _, _) =
+            paste_from_clipboard_helper(win, false, &header_payload).expect("paste header mdc");
+        assert!(applied2);
+        assert_eq!(win.session.state().mdc, "A1-G17-N35-sign2");
+        let synced =
+            jsesh_rust::embedded_signs::embedded_signs_from_map(&win.header_properties);
+        assert_eq!(synced.get("sign2").unwrap().variant_of.as_deref(), Some("D21"));
     }
 }

@@ -901,6 +901,47 @@ impl EditorSession {
         self.accept(" ", false, false)
     }
 
+    pub fn selected_items(&self) -> Vec<TopItem> {
+        let (scope_path, start, end) = self.effective_scope_selection();
+        if end <= start {
+            return Vec::new();
+        }
+        let mut items = resolve_scope_items(&self.text, &scope_path)
+            .and_then(|s| s.get(start..end))
+            .map(|s| s.to_vec())
+            .unwrap_or_default();
+        crate::embedded_signs::strip_sid_in_items(&mut items);
+        items
+    }
+
+    pub fn insert_items(&mut self, items: &[TopItem]) -> (bool, EditorChange) {
+        let flushed = if !self.code.is_empty() {
+            self.accept_separator(" ").layout
+        } else {
+            false
+        };
+        if items.is_empty() {
+            self.clear_code();
+            self.retry = None;
+            return (false, EditorChange { layout: flushed });
+        }
+        self.save_for_undo();
+        if !self.is_in_scope_gap() && items.iter().all(is_cadrat_groupable) {
+            if self.try_inner_insert_items(items) {
+                self.clear_code();
+                self.error = None;
+                self.retry = None;
+                return (true, EditorChange { layout: true });
+            }
+        }
+        self.snap_to_scope_after_quadrat_if_inner();
+        self.replace_selection(items);
+        self.clear_code();
+        self.error = None;
+        self.retry = None;
+        (true, EditorChange { layout: true })
+    }
+
     pub fn insert_mdc(&mut self, mdc: &str) -> EditorChange {
         if !self.code.is_empty() {
             self.accept_separator(" ");
@@ -3911,5 +3952,51 @@ mod hierarchical_tests {
 
         assert!(inner.next_possibility());
         assert_eq!(inner.state().mdc, "A1*S3:B1");
+    }
+
+    #[test]
+    fn selected_items_strips_sid_and_insert_items_is_undoable_and_supports_inner_insert() {
+        let mut s = EditorSession::new();
+        let doc = s.set_document_mdc("A1\\sid10-B1\\sid11-G17\\sid12", MdcDialect::Jsesh, true, Some(12), false, false);
+        assert!(doc.applied);
+        s.select_range_in_scope(&[], 0, 2);
+        let picked = s.selected_items();
+        assert_eq!(picked.len(), 2);
+        assert!(crate::editor::mutations::selected_mdc(&s) == "A1-B1");
+        assert_eq!(
+            to_mdc_with_options(
+                &HieroglyphicText {
+                    top_items: picked.clone(),
+                    ..Default::default()
+                },
+                true
+            ),
+            "A1-B1"
+        );
+
+        // Empty slice returns false without altering selection.
+        let (applied_empty, _) = s.insert_items(&[]);
+        assert!(!applied_empty);
+        assert_eq!(s.state().selection, 2);
+
+        // Non-empty slice replaces selection and is undoable.
+        s.move_caret_path(vec![3], false);
+        let (applied, change) = s.insert_items(&picked);
+        assert!(applied && change.layout);
+        assert!(s.state().mdc.contains("A1-B1-G17-A1-B1") || s.state().mdc.ends_with("-A1\\sid13-B1\\sid14"));
+        assert!(s.undo().is_some());
+        assert_eq!(s.state().mdc, "A1\\sid10-B1\\sid11-G17\\sid12");
+
+        // Inner cursor inserts cadrat-groupable items into cadrat.
+        let mut inner = EditorSession::new();
+        assert!(inner.set_mdc("A1:B1", false));
+        inner.set_inner_cursor(true);
+        inner.move_caret_path(vec![0, 0, 1], false);
+        let one = parse_mdc_structural_with_options("N35", MdcDialect::Other, true)
+            .unwrap()
+            .top_items;
+        let (applied_inner, change_inner) = inner.insert_items(&one);
+        assert!(applied_inner && change_inner.layout);
+        assert_eq!(inner.state().mdc, "A1*N35:B1");
     }
 }

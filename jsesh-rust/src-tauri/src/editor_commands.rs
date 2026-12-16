@@ -176,6 +176,17 @@ pub(crate) struct EditorCommandResponse {
 
 #[derive(Debug, Clone, serde::Serialize)]
 #[serde(rename_all = "camelCase")]
+pub(crate) struct EditorPasteResponse {
+    pub(crate) applied: bool,
+    pub(crate) changed: bool,
+    pub(crate) message: String,
+    pub(crate) header: String,
+    pub(crate) embedded_signs: jsesh_rust::embedded_signs::EmbeddedSigns,
+    pub(crate) snapshot: EditorSnapshot,
+}
+
+#[derive(Debug, Clone, serde::Serialize)]
+#[serde(rename_all = "camelCase")]
 pub(crate) struct EditorMutateResponse {
     pub(crate) applied: bool,
     pub(crate) message: String,
@@ -370,6 +381,18 @@ pub(crate) fn extract_max_sign_id_from_properties(props: &[(String, String)]) ->
         .filter(|&n| n >= 0)
 }
 
+pub(crate) fn rewrite_header_embedded_signs(
+    props: &mut Vec<(String, String)>,
+    embedded: &jsesh_rust::embedded_signs::EmbeddedSigns,
+) {
+    props.retain(|(k, _)| {
+        k != "JSesh_max_embedded_sign_id" && !k.starts_with("JSesh_embedded_sign_")
+    });
+    if !embedded.signs.is_empty() || embedded.max_id > 0 {
+        props.extend(jsesh_rust::embedded_signs::embedded_signs_to_map(embedded));
+    }
+}
+
 pub(crate) fn sync_header_embedded_signs(win_state: &mut EditorWindowState) {
     let parsed = jsesh_rust::embedded_signs::embedded_signs_from_map(&win_state.header_properties);
     if let Ok(mut guard) = win_state.embedded_signs.lock() {
@@ -459,6 +482,11 @@ pub(crate) fn ensure_editor_window<'a>(
 pub(crate) fn sync_editor_menus(app: &tauri::AppHandle, win_state: &EditorWindowState) {
     let state = win_state.session.state();
     menu::sync_undo_redo_menu(app, state.can_undo, state.can_redo);
+    menu::sync_edit_selection_menu(
+        app,
+        state.selection > 0,
+        state.selection > 0 || !state.mdc.trim().is_empty(),
+    );
     menu::sync_copy_size_menu(app, &win_state.ui_menu_state.copy_size);
     menu::sync_view_panels_menu(
         app,
@@ -2171,4 +2199,177 @@ pub(crate) fn editor_cancel_insertion(
     let res = cancel_insertion_helper(win_state, &glyphs_state.0, data_dir)?;
     sync_editor_menus(&app, win_state);
     Ok(res)
+}
+
+fn paste_fragment_helper(
+    win_state: &mut EditorWindowState,
+    fragment: &jsesh_rust::embedded_signs::JSeshFragment,
+    status_label: &str,
+) -> Result<(bool, bool, String), String> {
+    let mut embedded =
+        jsesh_rust::embedded_signs::embedded_signs_from_map(&win_state.header_properties);
+    let (items, plan) = fragment.adapt_to(&embedded)?;
+    if items.is_empty() {
+        return Ok((false, false, "Clipboard is empty".to_string()));
+    }
+    let (applied, ch) = win_state.session.insert_items(&items);
+    if !applied {
+        return Ok((false, ch.layout, "Selection could not be pasted here".to_string()));
+    }
+    if !plan.added.is_empty() {
+        plan.commit(&mut embedded)?;
+        rewrite_header_embedded_signs(&mut win_state.header_properties, &embedded);
+        sync_header_embedded_signs(win_state);
+    }
+    sync_header_sign_id_property(win_state);
+    Ok((true, ch.layout, status_label.to_string()))
+}
+
+fn paste_mdc_with_optional_header(
+    win_state: &mut EditorWindowState,
+    raw_mdc: &str,
+    status_label: &str,
+) -> Result<(bool, bool, String), String> {
+    let (props, body) = jsesh_rust::parse_jsesh_header(raw_mdc);
+    let incoming_embedded = jsesh_rust::embedded_signs::embedded_signs_from_map(&props);
+    if !incoming_embedded.signs.is_empty() {
+        if jsesh_rust::parse_mdc_structural_with_options(
+            body,
+            jsesh_rust::MdcDialect::Other,
+            win_state.philology_is_sign,
+        )
+        .is_ok()
+        {
+            let fragment = jsesh_rust::embedded_signs::JSeshFragment {
+                mdc: body.to_string(),
+                philology_is_sign: win_state.philology_is_sign,
+                signs: incoming_embedded.signs,
+            };
+            return paste_fragment_helper(win_state, &fragment, status_label);
+        }
+    }
+    let source = if !props.is_empty() { body } else { raw_mdc };
+    if source.trim().is_empty() {
+        return Ok((false, false, "Clipboard is empty".to_string()));
+    }
+    let ch = win_state.session.insert_mdc(source);
+    sync_header_sign_id_property(win_state);
+    Ok((
+        ch.layout,
+        ch.layout,
+        if ch.layout {
+            status_label.to_string()
+        } else {
+            "Clipboard text could not be pasted".to_string()
+        },
+    ))
+}
+
+pub(crate) fn paste_from_clipboard_helper(
+    win_state: &mut EditorWindowState,
+    force_plain_text: bool,
+    payload: &crate::export_commands::ClipboardReadPayload,
+) -> Result<(bool, bool, String), String> {
+    win_state.insertion_session = None;
+    if force_plain_text || win_state.session.input_mode() != jsesh_rust::editor::InputMode::Hieroglyphs {
+        let Some(txt) = payload.text.as_deref().filter(|s| !s.is_empty()) else {
+            return Ok((false, false, "Clipboard has no plain text".to_string()));
+        };
+        let ch = win_state.session.insert_plain_text(txt);
+        sync_header_sign_id_property(win_state);
+        return Ok((
+            ch.layout,
+            ch.layout,
+            if ch.layout {
+                "Pasted plain text".to_string()
+            } else {
+                "Nothing pasted".to_string()
+            },
+        ));
+    }
+
+    if let Some(fragment_b64) = payload.fragment_b64.as_deref() {
+        if let Some(bytes) = jsesh_rust::base64::decode(fragment_b64) {
+            if let Ok(fragment) =
+                serde_json::from_slice::<jsesh_rust::embedded_signs::JSeshFragment>(&bytes)
+            {
+                return paste_fragment_helper(win_state, &fragment, "Pasted JSesh selection");
+            }
+        }
+    }
+
+    if let Some(rtf_b64) = payload.rtf_b64.as_deref() {
+        if let Some(bytes) = jsesh_rust::base64::decode(rtf_b64) {
+            if let Ok(mdc) = jsesh_rust::import_mdc_from_rtf_bytes(&bytes) {
+                if !mdc.trim().is_empty() {
+                    return paste_mdc_with_optional_header(win_state, &mdc, "Pasted from RTF");
+                }
+            }
+        }
+    }
+
+    if let Some(pdf_b64) = payload.pdf_b64.as_deref() {
+        if let Some(bytes) = jsesh_rust::base64::decode(pdf_b64) {
+            if let Ok(mdc) = jsesh_rust::import_mdc_from_pdf_bytes(&bytes) {
+                if !mdc.trim().is_empty() {
+                    return paste_mdc_with_optional_header(win_state, &mdc, "Pasted from PDF");
+                }
+            }
+        }
+    }
+
+    if let Some(txt) = payload.text.as_deref().filter(|s| !s.trim().is_empty()) {
+        return paste_mdc_with_optional_header(win_state, txt, "Pasted MdC");
+    }
+
+    Ok((false, false, "Clipboard is empty".to_string()))
+}
+
+#[tauri::command]
+pub(crate) fn editor_paste_from_clipboard(
+    app: tauri::AppHandle,
+    window: tauri::Window,
+    editor_mgr: tauri::State<EditorManagerState>,
+    glyphs_state: tauri::State<GlyphProviderState>,
+    sign_db_state: tauri::State<SignDatabaseState>,
+    force_plain_text: Option<bool>,
+    fallback_text: Option<String>,
+) -> Result<EditorPasteResponse, String> {
+    let mut payload = crate::export_commands::read_clipboard_from_os().unwrap_or_default();
+    if payload.text.as_deref().is_none_or(str::is_empty) {
+        if let Some(fallback) = fallback_text.filter(|s| !s.is_empty()) {
+            payload.text = Some(fallback);
+        }
+    }
+
+    let glossary = app
+        .try_state::<GlossaryState>()
+        .map(|g| Arc::clone(&g.glossary));
+    let data_dir = default_glyph_data_dir(Some(&app));
+    let mut guard = editor_mgr
+        .0
+        .lock()
+        .map_err(|e| format!("Editor lock error: {e}"))?;
+    let win_state = ensure_editor_window(
+        &mut guard,
+        window.label(),
+        Arc::clone(&sign_db_state.0),
+        glossary,
+    );
+    let (applied, layout_changed, message) =
+        paste_from_clipboard_helper(win_state, force_plain_text.unwrap_or(false), &payload)?;
+    sync_header_sign_id_property(win_state);
+    sync_editor_menus(&app, win_state);
+    let header = header_string_from_properties(&win_state.header_properties);
+    let embedded_signs =
+        jsesh_rust::embedded_signs::embedded_signs_from_map(&win_state.header_properties);
+    let snapshot = build_editor_snapshot(win_state, layout_changed, &glyphs_state.0, data_dir)?;
+    Ok(EditorPasteResponse {
+        applied,
+        changed: layout_changed,
+        message,
+        header,
+        embedded_signs,
+        snapshot,
+    })
 }

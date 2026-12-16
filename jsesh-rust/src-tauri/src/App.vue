@@ -30,6 +30,8 @@
       :show-zone-limits="showZoneLimits"
       :show-page-limits="showPageLimits"
       :show-wrap-to-window-width="showWrapToWindowWidth"
+      :arrow-policy="appPreferences.other.arrowKeyPolicy"
+      :arrow-direction="editorArrowDirection"
       :selected-item-count="selectedItemCount"
       @execute-command="executeCommand"
       @open-recent="openRecentFile"
@@ -168,6 +170,8 @@
       :y="contextMenu.y"
       :has-sign-at-caret="wysiwygState.hasSignAtCaret"
       :in-zone="wysiwygState.inZone"
+      :has-selection="selectedItemCount > 0"
+      :can-copy="selectedItemCount > 0 || !!(wysiwygState.mdc || '').trim()"
       @run-command="runContextCommand"
       @run-rotation="runContextRotation"
     />
@@ -1359,90 +1363,96 @@ const defaultCopyFormat = () => {
   return cb.textFormat || 'mdc'
 }
 
-const copyAsFormat = async (format) => {
+const clipboardPrefsPayload = () => {
+  const cb = appPreferences.value.clipboard || {}
+  return {
+    rtf: cb.rtf !== false,
+    pdf: !!cb.pdf,
+    image: !!cb.image,
+    text: cb.text !== false,
+    textFormat: cb.textFormat || 'mdc',
+    unicodeApproximations: !!cb.unicodeApproximations,
+  }
+}
+
+const copyAsFormatFallback = async (format) => {
   const source = await getCopySourceMdc()
   if (!source.trim()) {
     parseResult.value = 'Nothing to copy'
-    return
+    return false
   }
+  if (format === 'mdc' || format === 'unicode' || format === 'unicode17') {
+    await navigator.clipboard.writeText(source)
+    parseResult.value = 'Copied MdC'
+    return true
+  }
+  const targetHeight = copyCadratHeight()
+  if (format === 'svg') {
+    const header = embeddedHeaderOnly()
+    const svg = await renderMdcToSvg(header ? header + source : source, targetHeight)
+    await navigator.clipboard.writeText(svg)
+    parseResult.value = 'Copied SVG'
+    return true
+  }
+  if (format === 'png') {
+    const header = embeddedHeaderOnly()
+    const svg = await renderMdcToSvg(header ? header + source : source, targetHeight * 2)
+    const blob = await rasterizeSvg(svg, 'png', true)
+    if (window.ClipboardItem && navigator.clipboard.write) {
+      await navigator.clipboard.write([new window.ClipboardItem({ 'image/png': blob })])
+      parseResult.value = 'Copied PNG image'
+      return true
+    }
+    parseResult.value = 'PNG clipboard write is not supported in this webview; use Export…'
+    return false
+  }
+  parseResult.value = `Copying ${format.toUpperCase()} requires the desktop app.`
+  return false
+}
+
+const copyToClipboard = async ({ format = null, cut = false } = {}) => {
+  const editor = wysiwygEditor.value
   try {
-    if (format === 'mdc') {
-      await navigator.clipboard.writeText(source)
-      parseResult.value = 'Copied MdC'
-      return
-    }
-    if (format === 'unicode' || format === 'unicode17') {
-      const includeControls = format === 'unicode17'
-      const text = isTauri()
-        ? await invoke('export_to_unicode', {
-            mdc: source,
-            includeFormatControls: includeControls,
-            includeApproximations: !!appPreferences.value.clipboard.unicodeApproximations,
-            rtl: isCurrentDocRtl(),
-          })
-        : source
-      await navigator.clipboard.writeText(text)
-      parseResult.value = includeControls ? 'Copied Unicode V17' : 'Copied Plain Unicode'
-      return
-    }
-    const targetHeight = copyCadratHeight()
-    if (format === 'svg') {
-      const svg = await renderMdcToSvg(source, targetHeight)
-      await navigator.clipboard.writeText(svg)
-      parseResult.value = 'Copied SVG'
-      return
-    }
-    if (format === 'pdf' || format === 'rtf') {
-      if (!isTauri()) {
-        parseResult.value = `Copying ${format.toUpperCase()} requires the desktop app.`
-        return
-      }
-      await invoke('copy_formatted_to_clipboard_command', {
+    if (isTauri() && editor) {
+      const res = await editor.copyToClipboard({
         format,
-        mdc: fullDocumentMdc(),
-        selectionMdc: selectedItemCount.value > 0 ? source : null,
-        cadratHeight: targetHeight,
+        cut: !!cut,
+        cadratHeight: copyCadratHeight(),
         userDir: appPreferences.value.fonts.glyphFolder || null,
         fontPreferences: fontPreferencesPayload.value,
         justified: isJustified.value,
         rtfMode: appPreferences.value.export.granularity,
         rtfRespectTextLayout: appPreferences.value.export.respectTextLayout !== false,
+        clipboardPrefs: clipboardPrefsPayload(),
       })
-      parseResult.value = `Copied ${format.toUpperCase()} to clipboard`
+      if (typeof res?.header === 'string') {
+        documentHeader.value = res.header
+        mdcInput.value = documentHeader.value + (wysiwygState.value.mdc || '')
+      }
+      if (res?.message) parseResult.value = res.message
+      editor.focus()
       return
     }
-    if (format === 'png') {
-      let blob
-      if (isTauri()) {
-        const b64 = await invoke('export_to_png_base64', {
-          mdc: source,
-          scale: 2.0,
-          cadratHeight: targetHeight,
-          background: 'transparent',
-          userDir: appPreferences.value.fonts.glyphFolder || null,
-          fontPreferences: fontPreferencesPayload.value,
-          justified: isJustified.value,
-        })
-        const raw = atob(b64)
-        const bytes = new Uint8Array(raw.length)
-        for (let i = 0; i < raw.length; i++) bytes[i] = raw.charCodeAt(i)
-        blob = new Blob([bytes], { type: 'image/png' })
-      } else {
-        const svg = await renderMdcToSvg(source, targetHeight * 2)
-        blob = await rasterizeSvg(svg, 'png', true)
+    if (cut) {
+      if (selectedItemCount.value > 0) {
+        const ok = await copyAsFormatFallback(defaultCopyFormat())
+        if (ok) {
+          await editor?.deleteSelection()
+          parseResult.value = 'Cut selection'
+        }
       }
-      if (window.ClipboardItem && navigator.clipboard.write) {
-        await navigator.clipboard.write([new window.ClipboardItem({ 'image/png': blob })])
-        parseResult.value = 'Copied PNG image'
-      } else {
-        parseResult.value = 'PNG clipboard write is not supported in this webview; use Export…'
-      }
+      editor?.focus()
+      return
     }
+    await copyAsFormatFallback(format || defaultCopyFormat())
+    editor?.focus()
   } catch (error) {
     console.error('Copy failed:', error)
-    parseResult.value = 'Copy failed: ' + (error.message || error)
+    parseResult.value = 'Copy failed: ' + (error?.message || error)
   }
 }
+
+const copyAsFormat = (format) => copyToClipboard({ format, cut: false })
 
 const openExternalUrl = async (url) => {
   if (isTauri()) {
@@ -1480,7 +1490,29 @@ const exportTextLibrary = async () => {
 }
 
 const pasteFromClipboard = async (forcePlainText = false) => {
+  const editor = wysiwygEditor.value
+  if (!editor) return
   try {
+    if (isTauri()) {
+      let fallbackText = null
+      try {
+        fallbackText = await navigator.clipboard.readText()
+      } catch {}
+      const res = await editor.pasteFromClipboard(!!forcePlainText, fallbackText)
+      editor.focus()
+      if (res) {
+        if (typeof res.header === 'string') {
+          documentHeader.value = res.header
+        }
+        if (res.embeddedSigns) {
+          documentEmbeddedSigns.value = res.embeddedSigns
+        }
+        mdcInput.value = documentHeader.value + (wysiwygState.value.mdc || '')
+        if (res.changed) isDirty.value = true
+        if (res.message) parseResult.value = res.message
+      }
+      return
+    }
     const raw = await navigator.clipboard.readText()
     const isTextMode = (wysiwygState.value.inputMode || 'HIEROGLYPHS') !== 'HIEROGLYPHS'
     if (!raw || (!forcePlainText && !isTextMode && !raw.trim())) {
@@ -1488,8 +1520,6 @@ const pasteFromClipboard = async (forcePlainText = false) => {
       return
     }
     if (forcePlainText || isTextMode) {
-      const editor = wysiwygEditor.value
-      if (!editor) return
       const res = await editor.insertPlainText(raw)
       editor.focus()
       if (res?.changed) {
@@ -1501,7 +1531,7 @@ const pasteFromClipboard = async (forcePlainText = false) => {
     await insertMdcIntoEditor(body || raw, 'Pasted MdC')
   } catch (error) {
     console.error('Paste failed:', error)
-    parseResult.value = 'Paste failed: ' + (error.message || error)
+    parseResult.value = 'Paste failed: ' + (error?.message || error)
   }
 }
 
@@ -2627,14 +2657,8 @@ const executeCommand = async (id) => {
     // Edit
     case 'edit.undo': await undo(); break
     case 'edit.redo': await redo(); break
-    case 'edit.cut':
-      if (selectedItemCount.value > 0) {
-        await copyAsFormat(defaultCopyFormat())
-        await editor?.deleteSelection()
-        parseResult.value = 'Cut selection'
-      }
-      break
-    case 'edit.copy': await copyAsFormat(defaultCopyFormat()); break
+    case 'edit.cut': await copyToClipboard({ format: null, cut: true }); break
+    case 'edit.copy': await copyToClipboard({ format: null, cut: false }); break
     case 'edit.copy_as.pdf': await copyAsFormat('pdf'); break
     case 'edit.copy_as.rtf': await copyAsFormat('rtf'); break
     case 'edit.copy_as.mdc': await copyAsFormat('mdc'); break
@@ -2921,8 +2945,17 @@ const handleKeydown = (e) => {
 
   if (inText) return
 
+  const hasDomSelection = () => {
+    const sel = window.getSelection?.()
+    return !!sel && !sel.isCollapsed && String(sel).length > 0
+  }
+
   if (key === 'z' && !e.shiftKey) { if (!e.defaultPrevented) { e.preventDefault(); undo() } }
   else if (key === 'y' || (key === 'z' && e.shiftKey)) { if (!e.defaultPrevented) { e.preventDefault(); redo() } }
+  else if (key === 'x' && !e.shiftKey && !e.altKey) { if (!hasDomSelection()) { e.preventDefault(); executeCommand('edit.cut') } }
+  else if (key === 'c' && !e.shiftKey && !e.altKey) { if (!hasDomSelection()) { e.preventDefault(); executeCommand('edit.copy') } }
+  else if (key === 'v' && e.shiftKey && !e.altKey) { e.preventDefault(); executeCommand('edit.paste_plain_text') }
+  else if (key === 'v' && !e.shiftKey && !e.altKey) { e.preventDefault(); executeCommand('edit.paste') }
   else if (key === 'a' && e.shiftKey && !e.altKey) { e.preventDefault(); executeCommand('view.toggle_inner_cursor') }
   else if (key === 'u' && !e.shiftKey) { e.preventDefault(); executeCommand('insert.choose_sign') }
   else if (key === 'p' && e.shiftKey) { e.preventDefault(); executeCommand('insert.half_space') }

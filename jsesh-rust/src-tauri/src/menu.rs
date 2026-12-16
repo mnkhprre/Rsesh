@@ -10,6 +10,11 @@ pub struct UndoRedoMenuItems {
     pub redo: MenuItem<Wry>,
 }
 
+pub struct EditSelectionMenuItems {
+    pub cut: MenuItem<Wry>,
+    pub copy: MenuItem<Wry>,
+}
+
 pub struct CopySizeMenuItems {
     pub small: CheckMenuItem<Wry>,
     pub large: CheckMenuItem<Wry>,
@@ -72,6 +77,7 @@ pub struct AppMenuState {
     pub open_recent: Mutex<Option<Submenu<Wry>>>,
     pub recent_paths: Mutex<Vec<String>>,
     pub undo_redo_items: Mutex<Option<UndoRedoMenuItems>>,
+    pub edit_selection_items: Mutex<Option<EditSelectionMenuItems>>,
     pub copy_size_items: Mutex<Option<CopySizeMenuItems>>,
     pub view_panels_items: Mutex<Option<ViewPanelsMenuItems>>,
     pub show_marks_items: Mutex<Option<ShowMarksMenuItems>>,
@@ -92,6 +98,7 @@ impl Default for AppMenuState {
             open_recent: Mutex::new(None),
             recent_paths: Mutex::new(Vec::new()),
             undo_redo_items: Mutex::new(None),
+            edit_selection_items: Mutex::new(None),
             copy_size_items: Mutex::new(None),
             view_panels_items: Mutex::new(None),
             show_marks_items: Mutex::new(None),
@@ -134,6 +141,18 @@ pub fn sync_undo_redo_menu(app: &tauri::AppHandle, can_undo: bool, can_redo: boo
         if let Some(items) = guard.as_ref() {
             let _ = items.undo.set_enabled(can_undo);
             let _ = items.redo.set_enabled(can_redo);
+        }
+    };
+}
+
+pub fn sync_edit_selection_menu(app: &tauri::AppHandle, can_cut: bool, can_copy: bool) {
+    let Some(state) = app.try_state::<AppMenuState>() else {
+        return;
+    };
+    if let Ok(guard) = state.edit_selection_items.lock() {
+        if let Some(items) = guard.as_ref() {
+            let _ = items.cut.set_enabled(can_cut);
+            let _ = items.copy.set_enabled(can_copy);
         }
     };
 }
@@ -518,11 +537,23 @@ pub fn build_app_menu(app: &tauri::AppHandle) -> tauri::Result<Menu<Wry>> {
     let redo_item = MenuItemBuilder::with_id("edit.redo", "Redo")
         .enabled(false)
         .build(app)?;
+    let cut_item = MenuItemBuilder::with_id("edit.cut", "Cut")
+        .enabled(false)
+        .build(app)?;
+    let copy_item = MenuItemBuilder::with_id("edit.copy", "Copy")
+        .enabled(false)
+        .build(app)?;
     if let Some(menu_state) = app.try_state::<AppMenuState>() {
         if let Ok(mut guard) = menu_state.undo_redo_items.lock() {
             *guard = Some(UndoRedoMenuItems {
                 undo: undo_item.clone(),
                 redo: redo_item.clone(),
+            });
+        }
+        if let Ok(mut guard) = menu_state.edit_selection_items.lock() {
+            *guard = Some(EditSelectionMenuItems {
+                cut: cut_item.clone(),
+                copy: copy_item.clone(),
             });
         }
     }
@@ -531,8 +562,8 @@ pub fn build_app_menu(app: &tauri::AppHandle) -> tauri::Result<Menu<Wry>> {
         .item(&undo_item)
         .item(&redo_item)
         .separator()
-        .item(&MenuItemBuilder::with_id("edit.cut", "Cut").build(app)?)
-        .item(&MenuItemBuilder::with_id("edit.copy", "Copy").build(app)?)
+        .item(&cut_item)
+        .item(&copy_item)
         .item(&copy_as_menu)
         .item(&MenuItemBuilder::with_id("edit.paste", "Paste").build(app)?)
         .item(&MenuItemBuilder::with_id("edit.paste_plain_text", "Paste as Plain Text").build(app)?)

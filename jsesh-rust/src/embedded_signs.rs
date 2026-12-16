@@ -12,7 +12,13 @@
 //!
 //! Bounded scope: read/write the header; not yet wired into the sign database.
 
+use std::collections::{HashMap, HashSet};
+
 use serde::{Deserialize, Serialize};
+
+use crate::mdcreader::{parse_mdc_structural_with_options, MdcDialect};
+use crate::model::{HieroglyphicText, TopItem};
+use crate::writer::to_mdc_with_options;
 
 const CODE_PREFIX: &str = "sign";
 const MAX_ID: &str = "JSesh_max_embedded_sign_id";
@@ -214,7 +220,117 @@ pub fn is_valid_variant_of(code: &str) -> bool {
         .all(|c| c.is_ascii_alphanumeric() || c == '-' || c == '_')
 }
 
+fn same_embedded_svg(a: &EmbeddedSign, b: &EmbeddedSign) -> bool {
+    if a.svg == b.svg {
+        return true;
+    }
+    let a_bytes = embedded_sign_svg(a);
+    let b_bytes = embedded_sign_svg(b);
+    !a_bytes.is_empty() && a_bytes == b_bytes
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct EmbeddedSignImport {
+    pub expected_max_id: u32,
+    pub renaming: HashMap<String, String>,
+    pub added: Vec<EmbeddedSign>,
+}
+
+impl EmbeddedSignImport {
+    pub fn commit(&self, target: &mut EmbeddedSigns) -> Result<(), String> {
+        if target.max_id != self.expected_max_id {
+            return Err("The embedded sign list changed since the import was planned".to_string());
+        }
+        for sign in &self.added {
+            target.put(sign.clone());
+        }
+        Ok(())
+    }
+}
+
 impl EmbeddedSigns {
+    pub fn get(&self, code: &str) -> Option<&EmbeddedSign> {
+        self.signs.iter().find(|s| s.code == code)
+    }
+
+    pub fn put(&mut self, sign: EmbeddedSign) {
+        let Some(id) = embedded_sign_id(&sign.code) else {
+            return;
+        };
+        if let Some(existing) = self.signs.iter_mut().find(|s| s.code == sign.code) {
+            *existing = sign;
+        } else {
+            self.signs.push(sign);
+        }
+        self.signs.sort_by_key(|s| embedded_sign_id(&s.code).unwrap_or(u32::MAX));
+        self.max_id = self.max_id.max(id);
+    }
+
+    pub fn restricted_to(&self, codes: &[String]) -> EmbeddedSigns {
+        let wanted: HashSet<&str> = codes.iter().map(String::as_str).collect();
+        let signs = self
+            .signs
+            .iter()
+            .filter(|s| wanted.contains(s.code.as_str()))
+            .cloned()
+            .collect();
+        EmbeddedSigns {
+            max_id: self.max_id,
+            signs,
+        }
+    }
+
+    pub fn plan_import(&self, incoming: &[EmbeddedSign]) -> EmbeddedSignImport {
+        let mut renaming = HashMap::new();
+        let mut added: Vec<EmbeddedSign> = Vec::new();
+        let mut next = self.max_id;
+
+        for sign in incoming {
+            let same = self
+                .get(&sign.code)
+                .filter(|t| same_embedded_svg(t, sign))
+                .or_else(|| self.signs.iter().find(|t| same_embedded_svg(t, sign)))
+                .or_else(|| added.iter().find(|t| same_embedded_svg(t, sign)));
+
+            let assigned_code = if let Some(existing) = same {
+                existing.code.clone()
+            } else {
+                next += 1;
+                let new_code = format!("{CODE_PREFIX}{next}");
+                let mut rendering = sign.rendering.clone();
+                if rendering.is_empty() {
+                    let svg_bytes = embedded_sign_svg(sign);
+                    if !svg_bytes.is_empty() {
+                        if let Ok(r) = rendering_data_from_svg(&svg_bytes) {
+                            if let Ok(json) = serde_json::to_string(&r) {
+                                rendering = crate::base64::encode(json.as_bytes());
+                            }
+                        }
+                    }
+                }
+                added.push(EmbeddedSign {
+                    code: new_code.clone(),
+                    variant_of: sign.variant_of.clone(),
+                    description: sign.description.clone(),
+                    svg: sign.svg.clone(),
+                    rendering,
+                });
+                new_code
+            };
+
+            if assigned_code != sign.code {
+                renaming.insert(sign.code.clone(), assigned_code);
+            }
+        }
+
+        EmbeddedSignImport {
+            expected_max_id: self.max_id,
+            renaming,
+            added,
+        }
+    }
+
     pub fn add_sign_from_svg(
         &mut self,
         svg_bytes: &[u8],
@@ -333,67 +449,244 @@ pub fn extend_possibilities_with_embedded(
     result
 }
 
-pub fn count_embedded_sign_uses(text: &crate::model::HieroglyphicText, code: &str) -> usize {
-    fn count_in_items(items: &[crate::model::TopItem], target: &str) -> usize {
-        let mut total = 0usize;
-        for item in items {
-            total += count_in_item(item, target);
-        }
-        total
+fn visit_items_hieroglyphs(items: &[TopItem], visitor: &mut impl FnMut(&crate::model::Hieroglyph)) {
+    for item in items {
+        visit_item_hieroglyphs(item, visitor);
     }
+}
 
-    fn count_in_item(item: &crate::model::TopItem, target: &str) -> usize {
-        use crate::model::TopItem;
-        match item {
-            TopItem::Hieroglyph(h) => usize::from(h.sign_code.code == target),
-            TopItem::Cadrat(c) => {
-                if !c.h_boxes.is_empty() {
-                    c.h_boxes
-                        .iter()
-                        .map(|b| count_in_items(&b.elements, target))
-                        .sum()
-                } else {
-                    count_in_items(&c.children, target)
+fn visit_item_hieroglyphs(item: &TopItem, visitor: &mut impl FnMut(&crate::model::Hieroglyph)) {
+    match item {
+        TopItem::Hieroglyph(h) => visitor(h),
+        TopItem::Cadrat(c) => {
+            if !c.h_boxes.is_empty() {
+                for b in &c.h_boxes {
+                    visit_items_hieroglyphs(&b.elements, visitor);
                 }
+            } else {
+                visit_items_hieroglyphs(&c.children, visitor);
             }
-            TopItem::Cartouche(c) => count_in_items(&c.text.top_items, target),
-            TopItem::Zone(z) => count_in_items(&z.content.items, target),
-            TopItem::ComplexLigature(l) => {
-                usize::from(l.hieroglyph.sign_code.code == target)
-                    + l.before_group
-                        .as_deref()
-                        .map_or(0, |b| count_in_item(b, target))
-                    + l.after_group
-                        .as_deref()
-                        .map_or(0, |a| count_in_item(a, target))
+        }
+        TopItem::Cartouche(c) => visit_items_hieroglyphs(&c.text.top_items, visitor),
+        TopItem::Zone(z) => visit_items_hieroglyphs(&z.content.items, visitor),
+        TopItem::ComplexLigature(l) => {
+            if let Some(before) = &l.before_group {
+                visit_item_hieroglyphs(before, visitor);
             }
-            TopItem::SubCadrat(s) => count_in_items(&s.content, target),
-            TopItem::Ligature(l) => l
-                .hieroglyphs
-                .iter()
-                .filter(|h| h.sign_code.code == target)
-                .count(),
-            TopItem::AbsoluteGroup(g) => g
-                .hieroglyphs
-                .iter()
-                .filter(|h| h.sign_code.code == target)
-                .count(),
-            TopItem::Overwrite(o) => {
-                usize::from(o.first.sign_code.code == target)
-                    + usize::from(o.second.sign_code.code == target)
+            visitor(&l.hieroglyph);
+            if let Some(after) = &l.after_group {
+                visit_item_hieroglyphs(after, visitor);
             }
-            TopItem::Insert(i) => {
-                count_in_items(&i.first_items, target) + count_in_items(&i.second_items, target)
+        }
+        TopItem::SubCadrat(s) => visit_items_hieroglyphs(&s.content, visitor),
+        TopItem::Ligature(l) => {
+            for h in &l.hieroglyphs {
+                visitor(h);
             }
-            TopItem::Stack(s) => {
-                count_in_items(&s.first_items, target) + count_in_items(&s.second_items, target)
+        }
+        TopItem::AbsoluteGroup(g) => {
+            for h in &g.hieroglyphs {
+                visitor(h);
             }
-            TopItem::Philology(p) => count_in_items(&p.content, target),
-            _ => 0,
+        }
+        TopItem::Overwrite(o) => {
+            visitor(&o.first);
+            visitor(&o.second);
+        }
+        TopItem::Insert(i) => {
+            visit_items_hieroglyphs(&i.first_items, visitor);
+            visit_items_hieroglyphs(&i.second_items, visitor);
+        }
+        TopItem::Stack(s) => {
+            visit_items_hieroglyphs(&s.first_items, visitor);
+            visit_items_hieroglyphs(&s.second_items, visitor);
+        }
+        TopItem::Philology(p) => visit_items_hieroglyphs(&p.content, visitor),
+        _ => {}
+    }
+}
+
+fn visit_items_hieroglyphs_mut(
+    items: &mut [TopItem],
+    visitor: &mut impl FnMut(&mut crate::model::Hieroglyph),
+) {
+    for item in items.iter_mut() {
+        visit_item_hieroglyphs_mut(item, visitor);
+    }
+}
+
+fn visit_item_hieroglyphs_mut(
+    item: &mut TopItem,
+    visitor: &mut impl FnMut(&mut crate::model::Hieroglyph),
+) {
+    match item {
+        TopItem::Hieroglyph(h) => visitor(h),
+        TopItem::Cadrat(c) => {
+            if !c.h_boxes.is_empty() {
+                for b in &mut c.h_boxes {
+                    visit_items_hieroglyphs_mut(&mut b.elements, visitor);
+                }
+                c.children = c
+                    .h_boxes
+                    .iter()
+                    .flat_map(|b| b.elements.iter().cloned())
+                    .collect();
+            } else {
+                visit_items_hieroglyphs_mut(&mut c.children, visitor);
+            }
+        }
+        TopItem::Cartouche(c) => visit_items_hieroglyphs_mut(&mut c.text.top_items, visitor),
+        TopItem::Zone(z) => visit_items_hieroglyphs_mut(&mut z.content.items, visitor),
+        TopItem::ComplexLigature(l) => {
+            if let Some(before) = &mut l.before_group {
+                visit_item_hieroglyphs_mut(before, visitor);
+            }
+            visitor(&mut l.hieroglyph);
+            if let Some(after) = &mut l.after_group {
+                visit_item_hieroglyphs_mut(after, visitor);
+            }
+        }
+        TopItem::SubCadrat(s) => visit_items_hieroglyphs_mut(&mut s.content, visitor),
+        TopItem::Ligature(l) => {
+            for h in &mut l.hieroglyphs {
+                visitor(h);
+            }
+        }
+        TopItem::AbsoluteGroup(g) => {
+            for h in &mut g.hieroglyphs {
+                visitor(h);
+            }
+        }
+        TopItem::Overwrite(o) => {
+            visitor(&mut o.first);
+            visitor(&mut o.second);
+        }
+        TopItem::Insert(i) => {
+            visit_items_hieroglyphs_mut(&mut i.first_items, visitor);
+            visit_items_hieroglyphs_mut(&mut i.second_items, visitor);
+        }
+        TopItem::Stack(s) => {
+            visit_items_hieroglyphs_mut(&mut s.first_items, visitor);
+            visit_items_hieroglyphs_mut(&mut s.second_items, visitor);
+        }
+        TopItem::Philology(p) => visit_items_hieroglyphs_mut(&mut p.content, visitor),
+        _ => {}
+    }
+}
+
+pub fn count_embedded_sign_uses(text: &HieroglyphicText, code: &str) -> usize {
+    let mut total = 0usize;
+    visit_items_hieroglyphs(&text.top_items, &mut |h| {
+        if h.sign_code.code == code {
+            total += 1;
+        }
+    });
+    total
+}
+
+pub fn used_embedded_sign_codes_in_items(items: &[TopItem]) -> Vec<String> {
+    let mut seen = HashSet::new();
+    let mut codes = Vec::new();
+    visit_items_hieroglyphs(items, &mut |h| {
+        if is_embedded_sign_code(&h.sign_code.code) && seen.insert(h.sign_code.code.clone()) {
+            codes.push(h.sign_code.code.clone());
+        }
+    });
+    codes
+}
+
+pub fn used_embedded_sign_codes(text: &HieroglyphicText) -> Vec<String> {
+    used_embedded_sign_codes_in_items(&text.top_items)
+}
+
+pub fn rename_sign_codes_in_items(items: &mut [TopItem], renaming: &HashMap<String, String>) {
+    if renaming.is_empty() {
+        return;
+    }
+    visit_items_hieroglyphs_mut(items, &mut |h| {
+        if let Some(next) = renaming.get(&h.sign_code.code) {
+            h.sign_code.code = next.clone();
+        }
+    });
+}
+
+pub fn rename_sign_codes_in_text(
+    text: &mut HieroglyphicText,
+    renaming: &HashMap<String, String>,
+) {
+    rename_sign_codes_in_items(&mut text.top_items, renaming);
+}
+
+pub fn strip_sid_in_items(items: &mut [TopItem]) {
+    visit_items_hieroglyphs_mut(items, &mut |h| {
+        h.modifiers.retain(|m| m.name != "sid");
+    });
+}
+
+fn default_true() -> bool {
+    true
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct JSeshFragment {
+    pub mdc: String,
+    #[serde(default = "default_true")]
+    pub philology_is_sign: bool,
+    #[serde(default)]
+    pub signs: Vec<EmbeddedSign>,
+}
+
+impl JSeshFragment {
+    pub fn from_items(
+        items: &[TopItem],
+        philology_is_sign: bool,
+        source_signs: &EmbeddedSigns,
+    ) -> Self {
+        let mut cleaned = items.to_vec();
+        strip_sid_in_items(&mut cleaned);
+        let mdc = to_mdc_with_options(
+            &HieroglyphicText {
+                top_items: cleaned,
+                ..Default::default()
+            },
+            philology_is_sign,
+        );
+        let used = used_embedded_sign_codes_in_items(items);
+        let signs = source_signs.restricted_to(&used).signs;
+        Self {
+            mdc,
+            philology_is_sign,
+            signs,
         }
     }
 
-    count_in_items(&text.top_items, code)
+    pub fn from_text(
+        text: &HieroglyphicText,
+        philology_is_sign: bool,
+        source_signs: &EmbeddedSigns,
+    ) -> Self {
+        Self::from_items(&text.top_items, philology_is_sign, source_signs)
+    }
+
+    pub fn items(&self) -> Result<Vec<TopItem>, String> {
+        let parsed =
+            parse_mdc_structural_with_options(&self.mdc, MdcDialect::Other, self.philology_is_sign)
+                .map_err(|e| format!("Failed to parse JSesh fragment MdC: {e:?}"))?;
+        Ok(parsed.top_items)
+    }
+
+    pub fn adapt_to(
+        &self,
+        target: &EmbeddedSigns,
+    ) -> Result<(Vec<TopItem>, EmbeddedSignImport), String> {
+        let mut items = self.items()?;
+        let plan = target.plan_import(&self.signs);
+        if !plan.renaming.is_empty() {
+            rename_sign_codes_in_items(&mut items, &plan.renaming);
+        }
+        Ok((items, plan))
+    }
 }
 
 #[cfg(test)]
@@ -500,5 +793,122 @@ mod tests {
             extend_possibilities_with_embedded(vec!["A1".into()], "A1", &signs),
             vec!["A1"]
         );
+    }
+
+    #[test]
+    fn renamer_is_simultaneous_and_sees_ligatures_cartouches_zones_and_cadrats() {
+        let mut text = parse_mdc_structural(
+            "sign1-sign2&&A1-<-sign1:sign2->-%zone[dir=rtl](sign1*sign2)-A1",
+        )
+        .unwrap();
+        let renaming = HashMap::from([
+            ("sign1".to_string(), "sign2".to_string()),
+            ("sign2".to_string(), "sign3".to_string()),
+        ]);
+        rename_sign_codes_in_text(&mut text, &renaming);
+        let result = to_mdc_with_options(&text, true);
+        assert!(result.contains("sign2-sign3**A1") || result.contains("sign2-sign3&&A1"), "got: {result}");
+        assert!(result.contains("sign2:sign3"), "got: {result}");
+        assert!(result.contains("sign2*sign3"), "got: {result}");
+        assert!(!result.contains("sign1"), "got: {result}");
+    }
+
+    #[test]
+    fn restricted_to_keeps_used_signs_and_preserves_max_id() {
+        let mut signs = EmbeddedSigns::default();
+        let svg_a = br#"<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 12 18"><path d="M0 0 L12 0 L12 18 L0 18 Z"/></svg>"#;
+        let svg_b = br#"<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 10 10"><path d="M0 0 L10 0 L10 10 L0 10 Z"/></svg>"#;
+        signs.add_sign_from_svg(svg_a, Some("A1"), "first").unwrap();
+        signs.add_sign_from_svg(svg_b, None, "").unwrap();
+        signs.add_sign_from_svg(svg_a, None, "unused").unwrap();
+
+        let restricted = signs.restricted_to(&["sign2".to_string()]);
+        assert_eq!(restricted.max_id, 3);
+        assert_eq!(restricted.signs.len(), 1);
+        assert_eq!(restricted.signs[0].code, "sign2");
+    }
+
+    #[test]
+    fn plan_import_deduplicates_allocates_fresh_ids_and_detects_concurrent_conflict() {
+        let svg_a = br#"<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 12 18"><path d="M0 0 L12 0 L12 18 L0 18 Z"/></svg>"#;
+        let svg_b = br#"<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 10 10"><path d="M0 0 L10 0 L10 10 L0 10 Z"/></svg>"#;
+
+        let mut source = EmbeddedSigns::default();
+        source.add_sign_from_svg(svg_a, Some("A1"), "a").unwrap(); // sign1
+        source.add_sign_from_svg(svg_b, None, "").unwrap(); // sign2
+        source.add_sign_from_svg(svg_a, None, "dup").unwrap(); // sign3 (same SVG as sign1)
+
+        let mut target = EmbeddedSigns::default();
+        target.add_sign_from_svg(svg_b, None, "mine").unwrap(); // sign1
+        target.add_sign_from_svg(svg_b, None, "").unwrap(); // sign2
+        assert!(target.remove_sign("sign2")); // max_id is still 2
+
+        let plan = target.plan_import(&source.signs);
+        assert_eq!(plan.renaming.get("sign1").map(String::as_str), Some("sign3"));
+        assert_eq!(plan.renaming.get("sign2").map(String::as_str), Some("sign1"));
+        assert_eq!(plan.renaming.get("sign3"), None); // sign3 stays sign3
+        assert_eq!(plan.added.len(), 1);
+        assert_eq!(plan.added[0].code, "sign3");
+
+        // Concurrent change to target causes commit() to fail safely.
+        let mut stale_target = target.clone();
+        stale_target.add_sign_from_svg(svg_a, None, "concurrent").unwrap();
+        assert!(plan.commit(&mut stale_target).is_err());
+
+        plan.commit(&mut target).unwrap();
+        assert_eq!(target.max_id, 3);
+        assert_eq!(target.signs.len(), 2);
+        assert_eq!(target.get("sign1").unwrap().description, "mine");
+        assert_eq!(target.get("sign3").unwrap().variant_of.as_deref(), Some("A1"));
+    }
+
+    #[test]
+    fn jsesh_fragment_copy_and_paste_in_another_document() {
+        let svg_a = br#"<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 12 18"><path d="M0 0 L12 0 L12 18 L0 18 Z"/></svg>"#;
+        let svg_b = br#"<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 10 10"><path d="M0 0 L10 0 L10 10 L0 10 Z"/></svg>"#;
+
+        let mut source = EmbeddedSigns::default();
+        source.add_sign_from_svg(svg_a, Some("A1"), "a").unwrap(); // sign1
+        source.add_sign_from_svg(svg_b, None, "").unwrap(); // sign2
+        source.add_sign_from_svg(svg_a, None, "unused").unwrap(); // sign3
+
+        let copied = parse_mdc_structural("A1-sign1\\sid4-sign2&&A1-<-sign1:sign2->").unwrap();
+        let fragment = JSeshFragment::from_text(&copied, true, &source);
+        let codes: Vec<&str> = fragment.signs.iter().map(|s| s.code.as_str()).collect();
+        assert_eq!(codes, vec!["sign1", "sign2"]);
+        assert!(!fragment.mdc.contains("\\sid"));
+
+        let roundtrip: JSeshFragment =
+            serde_json::from_str(&serde_json::to_string(&fragment).unwrap()).unwrap();
+
+        let mut target = EmbeddedSigns::default();
+        target.add_sign_from_svg(svg_b, None, "mine").unwrap(); // sign1
+        target.add_sign_from_svg(svg_b, None, "").unwrap(); // sign2
+        assert!(target.remove_sign("sign2"));
+
+        let mut session = crate::editor::EditorSession::new();
+        assert!(session.set_mdc("sign1", false));
+        let (items, plan) = roundtrip.adapt_to(&target).unwrap();
+        let (inserted, _) = session.insert_items(&items);
+        assert!(inserted);
+        plan.commit(&mut target).unwrap();
+
+        assert_eq!(
+            plan.renaming,
+            HashMap::from([
+                ("sign1".to_string(), "sign3".to_string()),
+                ("sign2".to_string(), "sign1".to_string()),
+            ])
+        );
+        let mdc = session.state().mdc;
+        assert!(
+            mdc.starts_with("sign1-A1-sign3-sign1**A1-<-sign3:sign1->")
+                || mdc.starts_with("sign1-A1-sign3-sign1&&A1-<-sign3:sign1->"),
+            "unexpected mdc: {mdc}"
+        );
+        assert_eq!(target.signs.len(), 2);
+        assert_eq!(embedded_sign_svg(target.get("sign3").unwrap()), svg_a);
+        assert_eq!(target.get("sign3").unwrap().variant_of.as_deref(), Some("A1"));
+        assert_eq!(target.get("sign1").unwrap().description, "mine");
     }
 }

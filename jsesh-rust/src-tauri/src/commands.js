@@ -33,7 +33,7 @@ export const COMMAND_CATALOG = [
   { id: 'edit.copy_size.large', label: 'Copy Size: Large (45 px)', menuPath: 'Edit ▸ Copy as ▸ Size: Large (45 px)', shortcut: '', oldPaths: ['Edit ▸ Copy as ▸ Large size'], keywords: ['clipboard', 'cadrat', 'size'] },
   { id: 'edit.copy_size.wysiwyg', label: 'Copy Size: WYSIWYG', menuPath: 'Edit ▸ Copy as ▸ Size: WYSIWYG', shortcut: '', oldPaths: ['Edit ▸ Copy as ▸ WYSIWYG size'], keywords: ['clipboard', 'cadrat', 'size'] },
   { id: 'edit.paste', label: 'Paste', menuPath: 'Edit ▸ Paste', shortcut: 'Mod+V', oldPaths: ['Edit ▸ Paste'], keywords: ['clipboard'] },
-  { id: 'edit.paste_plain_text', label: 'Paste as Plain Text', menuPath: 'Edit ▸ Paste as Plain Text', shortcut: '', oldPaths: [], keywords: ['clipboard', 'latin', 'text', 'plain'] },
+  { id: 'edit.paste_plain_text', label: 'Paste as Plain Text', menuPath: 'Edit ▸ Paste as Plain Text', shortcut: 'Mod+Shift+V', oldPaths: [], keywords: ['clipboard', 'latin', 'text', 'plain'] },
   { id: 'edit.delete', label: 'Delete', menuPath: 'Edit ▸ Delete', shortcut: 'Del', oldPaths: ['Edit ▸ Delete'], keywords: ['remove'] },
   { id: 'edit.select_all', label: 'Select All', menuPath: 'Edit ▸ Select All', shortcut: 'Mod+A', oldPaths: ['Edit ▸ Select All'], keywords: ['selection'] },
   { id: 'edit.select_current_line', label: 'Select Current Line', menuPath: 'Edit ▸ Select Current Line', shortcut: '', oldPaths: [], keywords: ['selection', 'line'] },

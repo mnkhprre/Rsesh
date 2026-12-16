@@ -40,8 +40,8 @@
       <div class="menu-dropdown">
         <button @click="$emit('execute-command', 'edit.undo')" :disabled="!wysiwygState.canUndo">Undo</button>
         <button @click="$emit('execute-command', 'edit.redo')" :disabled="!wysiwygState.canRedo">Redo</button>
-        <button @click="$emit('execute-command', 'edit.cut')">Cut</button>
-        <button @click="$emit('execute-command', 'edit.copy')">Copy</button>
+        <button @click="$emit('execute-command', 'edit.cut')" :disabled="selectedItemCount === 0">Cut</button>
+        <button @click="$emit('execute-command', 'edit.copy')" :disabled="selectedItemCount === 0 && !(wysiwygState.mdc || '').trim()">Copy</button>
         <div class="menu-submenu">
           <button>Copy as ▸</button>
           <div class="menu-submenu-items">
@@ -88,6 +88,14 @@
         <button @click="$emit('execute-command', 'view.toggle_page_limits')">{{ showPageLimits ? '✓ ' : '' }}Page Limits</button>
         <button @click="$emit('execute-command', 'view.toggle_inner_cursor')">{{ wysiwygState.innerCursor ? '✓ ' : '' }}Inner Cursor</button>
         <button @click="$emit('execute-command', 'view.toggle_wrap_width')">{{ showWrapToWindowWidth ? '✓ ' : '' }}Wrap to Window Width</button>
+        <div class="menu-submenu">
+          <button>Keyboard Arrows ▸</button>
+          <div class="menu-submenu-items">
+            <button @click="$emit('execute-command', 'view.arrows_visual')">{{ arrowPolicy === 'VISUAL' ? '✓ ' : '' }}Visual Direction</button>
+            <button @click="$emit('execute-command', 'view.arrows_ltr')">{{ arrowPolicy !== 'VISUAL' && arrowDirection !== 'RIGHT_TO_LEFT' ? '✓ ' : '' }}Logical Left-to-Right</button>
+            <button @click="$emit('execute-command', 'view.arrows_rtl')">{{ arrowPolicy !== 'VISUAL' && arrowDirection === 'RIGHT_TO_LEFT' ? '✓ ' : '' }}Logical Right-to-Left</button>
+          </div>
+        </div>
       </div>
     </div>
 
@@ -115,7 +123,35 @@
         <button @click="$emit('execute-command', 'insert.next_line_number')">Next Line Number</button>
         <button @click="$emit('execute-command', 'insert.red_point')">Red Point (o)</button>
         <button @click="$emit('execute-command', 'insert.black_point')">Black Point (O)</button>
-        <button @click="$emit('execute-command', 'insert.tab')">Tab (%tab)</button>
+        <div class="menu-submenu">
+          <button>Shading Mark ▸</button>
+          <div class="menu-submenu-items">
+            <button @click="$emit('execute-command', 'insert.shading.full')">Full (//)</button>
+            <button @click="$emit('execute-command', 'insert.shading.horizontal')">Horizontal (h/)</button>
+            <button @click="$emit('execute-command', 'insert.shading.vertical')">Vertical (v/)</button>
+            <button @click="$emit('execute-command', 'insert.shading.quarter')">Quarter (/)</button>
+          </div>
+        </div>
+        <div class="menu-submenu">
+          <button>Kerning ▸</button>
+          <div class="menu-submenu-items">
+            <button @click="$emit('execute-command', 'insert.kerning.horizontal')">Horizontal (%hkern)</button>
+            <button @click="$emit('execute-command', 'insert.kerning.vertical')">Vertical (%vkern)</button>
+          </div>
+        </div>
+        <div class="menu-submenu">
+          <button>Tab ▸</button>
+          <div class="menu-submenu-items">
+            <button @click="$emit('execute-command', 'insert.tab')">Tab (%tab)</button>
+            <button @click="$emit('execute-command', 'insert.tab_next')">Move to Next Stop</button>
+            <button @click="$emit('execute-command', 'insert.tab_prev')">Move to Previous Stop</button>
+            <hr />
+            <button @click="$emit('execute-command', 'insert.tab_align.start')">Align Start</button>
+            <button @click="$emit('execute-command', 'insert.tab_align.center')">Align Center</button>
+            <button @click="$emit('execute-command', 'insert.tab_align.end')">Align End</button>
+            <button @click="$emit('execute-command', 'insert.tab_align.justify')">Justify</button>
+          </div>
+        </div>
         <div class="menu-submenu">
           <button>Cartouche ▸</button>
           <div class="menu-submenu-items">
@@ -255,6 +291,12 @@
             <button @click="$emit('execute-command', 'format.line_alignment.justify')">{{ wysiwygState.lineAlignment === 'JUSTIFY' ? '✓ ' : '' }}Justified</button>
           </div>
         </div>
+        <div class="menu-submenu">
+          <button>Size ▸</button>
+          <div class="menu-submenu-items">
+            <button v-for="pct in [240, 200, 150, 120, 100, 80, 70, 50, 35, 25]" :key="pct" @click="$emit('execute-command', `format.size.${pct}`)">{{ pct }}%</button>
+          </div>
+        </div>
         <button @click="$emit('execute-command', 'format.rotation')">Rotation…</button>
         <div class="menu-submenu">
           <button>Sign Flags ▸</button>
@@ -270,10 +312,29 @@
         <button @click="$emit('execute-command', 'format.unshade')">Unshade</button>
         <button @click="$emit('execute-command', 'format.shading')">Shading…</button>
         <button @click="$emit('execute-command', 'format.sign_shading')">Sign Shading…</button>
-        <button @click="$emit('execute-command', 'format.philology.markers')">Philology Markers &amp; Arrows…</button>
-        <button @click="$emit('execute-command', 'format.word.end')">Word End (_)</button>
-        <button @click="$emit('execute-command', 'format.word.sentence')">Sentence End (__)</button>
-        <button @click="$emit('execute-command', 'format.word.grammar')">Toggle Grammar (=)</button>
+        <div class="menu-submenu">
+          <button>Philology ▸</button>
+          <div class="menu-submenu-items">
+            <button @click="$emit('execute-command', 'format.philology.erased')">Erased Signs ([[…]])</button>
+            <button @click="$emit('execute-command', 'format.philology.superfluous')">Editor Superfluous ([{…}])</button>
+            <button @click="$emit('execute-command', 'format.philology.readable')">Previously Readable (["…"])</button>
+            <button @click="$emit('execute-command', 'format.philology.scribe')">Scribe Addition (['…'])</button>
+            <button @click="$emit('execute-command', 'format.philology.editor')">Editor Addition ([&amp;…&amp;])</button>
+            <button @click="$emit('execute-command', 'format.philology.minor')">Minor Addition ([(…)])</button>
+            <button @click="$emit('execute-command', 'format.philology.dubious')">Dubious ([?…?])</button>
+            <hr />
+            <button @click="$emit('execute-command', 'format.philology.markers')">Start/End Marker &amp; Arrows…</button>
+          </div>
+        </div>
+        <div class="menu-submenu">
+          <button>Word and Grammar ▸</button>
+          <div class="menu-submenu-items">
+            <button @click="$emit('execute-command', 'format.word.inside')">Inside Word</button>
+            <button @click="$emit('execute-command', 'format.word.end')">Word End (_)</button>
+            <button @click="$emit('execute-command', 'format.word.sentence')">Sentence End (__)</button>
+            <button @click="$emit('execute-command', 'format.word.grammar')">Toggle Grammar (=)</button>
+          </div>
+        </div>
         <button
           @click="$emit('execute-command', 'format.fill_tab_cell')"
           :disabled="!wysiwygState.cartoucheFill || wysiwygState.cartoucheFill === 'NONE'"
@@ -318,6 +379,7 @@
     <div class="menu-group">
       <span class="menu-item">Window</span>
       <div class="menu-dropdown">
+        <button v-if="inTauri" @click="$emit('execute-command', 'window.new')">New Window</button>
         <button @click="$emit('execute-command', 'window.glossary')">Glossary…</button>
         <button @click="$emit('execute-command', 'window.sign_info_editor')">Sign Information Editor…</button>
       </div>
@@ -358,6 +420,8 @@ defineProps({
   showZoneLimits: { type: Boolean, default: false },
   showPageLimits: { type: Boolean, default: false },
   showWrapToWindowWidth: { type: Boolean, default: false },
+  arrowPolicy: { type: String, default: 'LOGICAL_SWITCHABLE' },
+  arrowDirection: { type: String, default: 'LEFT_TO_RIGHT' },
   selectedItemCount: { type: Number, default: 0 },
 })
 

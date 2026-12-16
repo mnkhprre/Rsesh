@@ -751,6 +751,41 @@ const resetFind = () => {
   return enqueue(() => invoke('editor_reset_find'))
 }
 
+const copyToClipboard = (options = {}) => {
+  if (!isTauri()) return Promise.resolve(null)
+  closePopups()
+  return enqueue(async () => {
+    const res = await invoke('editor_copy_to_clipboard_command', {
+      request: {
+        format: options.format ?? null,
+        cut: !!options.cut,
+        cadratHeight: options.cadratHeight ?? null,
+        userDir: options.userDir ?? (props.glyphFolder || null),
+        fontPreferences: options.fontPreferences ?? (props.fontPreferences || null),
+        justified: options.justified ?? isJustified.value,
+        rtfMode: options.rtfMode ?? null,
+        rtfRespectTextLayout: options.rtfRespectTextLayout ?? true,
+        clipboardPrefs: options.clipboardPrefs ?? null,
+      },
+    })
+    if (res?.snapshot) applySnapshot(res.snapshot)
+    return res
+  })
+}
+
+const pasteFromClipboard = (forcePlainText = false, fallbackText = null) => {
+  if (!isTauri()) return Promise.resolve(null)
+  closePopups()
+  return enqueue(async () => {
+    const res = await invoke('editor_paste_from_clipboard', {
+      forcePlainText: !!forcePlainText,
+      fallbackText: fallbackText || null,
+    })
+    if (res?.snapshot) applySnapshot(res.snapshot)
+    return res
+  })
+}
+
 watch(
   () => [
     props.cadratHeight,
@@ -864,6 +899,8 @@ defineExpose({
   getCurrentZone,
   findInDocument,
   resetFind,
+  copyToClipboard,
+  pasteFromClipboard,
 })
 </script>
 
