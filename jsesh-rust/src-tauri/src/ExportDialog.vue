@@ -84,6 +84,10 @@
                 <option value="picture_per_cadrat">One picture per quadrat</option>
               </select>
             </label>
+            <label class="preferences-check">
+              <input v-model="draft.rtfRespectTextLayout" type="checkbox" />
+              Respect text layout (single picture for RTL / columns)
+            </label>
           </template>
 
           <template v-else-if="draft.format === 'svg' || draft.format === 'eps' || draft.format === 'html'">
@@ -185,6 +189,7 @@ const draft = reactive({
   scale: props.initialOptions.scale || 1.0,
   paginated: !!props.initialOptions.paginated,
   rtfMode: props.initialOptions.rtfMode || 'one_large_picture',
+  rtfRespectTextLayout: props.initialOptions.rtfRespectTextLayout ?? true,
   background: props.initialOptions.background ?? false,
   transparent: props.initialOptions.transparent ?? true,
   unicodeControls: props.initialOptions.unicodeControls ?? true,

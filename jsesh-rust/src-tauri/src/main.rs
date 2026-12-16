@@ -593,6 +593,7 @@ mod tests {
             None,
             None,
             None,
+            None,
             Some(true),
             None,
             None,
@@ -735,6 +736,7 @@ mod tests {
             None,
             None,
             None,
+            None,
             Some("Test PDF".to_string()),
             Some("JSesh tester".to_string()),
             Some("hieroglyphs, MdC".to_string()),
@@ -801,6 +803,7 @@ mod tests {
             &eps_path,
             Some("eps".to_string()),
             Some(1.5),
+            None,
             None,
             None,
             None,
@@ -886,18 +889,66 @@ mod tests {
             let mut guard = cache.lock().unwrap();
             guard.get_or_load(data_dir, None).expect("load provider")
         };
-        let (pdf_kind, pdf_bytes) =
-            render_clipboard_bytes(&*provider, "pdf", "A1-G17", Some(18.0), None, None)
-                .expect("pdf clip");
+        let (pdf_kind, pdf_bytes) = render_clipboard_bytes(
+            &*provider,
+            "pdf",
+            "A1-G17",
+            Some(18.0),
+            None,
+            None,
+            None,
+            None,
+        )
+        .expect("pdf clip");
         assert_eq!(pdf_kind, "pdf");
         assert!(pdf_bytes.starts_with(b"%PDF-"));
 
-        let (rtf_kind, rtf_bytes) =
-            render_clipboard_bytes(&*provider, "rtf", "A1-G17", Some(18.0), None, None)
-                .expect("rtf clip");
+        let (rtf_kind, rtf_bytes) = render_clipboard_bytes(
+            &*provider,
+            "rtf",
+            "A1-G17",
+            Some(18.0),
+            None,
+            None,
+            None,
+            None,
+        )
+        .expect("rtf clip");
         assert_eq!(rtf_kind, "rtf");
         assert!(rtf_bytes.starts_with(b"{\\rtf"));
-        assert!(render_clipboard_bytes(&*provider, "exe", "A1", None, None, None).is_err());
+        assert!(render_clipboard_bytes(&*provider, "exe", "A1", None, None, None, None, None).is_err());
+
+        // Clipboard RTF respects granularity + respectTextLayout for RTL documents.
+        let (_, rtl_respect_on) = render_clipboard_bytes(
+            &*provider,
+            "rtf",
+            "++JSesh_dir rl +s\nA1-G17",
+            Some(18.0),
+            None,
+            None,
+            Some("picture-per-cadrat".to_string()),
+            Some(true),
+        )
+        .expect("rtf rtl respect on");
+        let (_, rtl_respect_off) = render_clipboard_bytes(
+            &*provider,
+            "rtf",
+            "++JSesh_dir rl +s\nA1-G17",
+            Some(18.0),
+            None,
+            None,
+            Some("picture-per-cadrat".to_string()),
+            Some(false),
+        )
+        .expect("rtf rtl respect off");
+        assert_eq!(
+            String::from_utf8_lossy(&rtl_respect_on).matches("\\pict\\pngblip").count(),
+            1
+        );
+        assert_eq!(
+            String::from_utf8_lossy(&rtl_respect_off).matches("\\pict\\pngblip").count(),
+            2
+        );
 
         assert_eq!(
             validate_external_url("https://jsesh.qenherkhopeshef.org/tutorials").unwrap(),
@@ -981,6 +1032,7 @@ mod tests {
             None,
             None,
             None,
+            None,
             win.font_preferences.clone(),
             None,
             None,
@@ -1005,6 +1057,8 @@ mod tests {
                 base_font: Some("Courier".to_string()),
                 ..Default::default()
             }),
+            None,
+            None,
             None,
         )
         .expect("rtf");
@@ -1091,6 +1145,7 @@ mod tests {
             None,
             None,
             None,
+            None,
             Some(false),
         )
         .expect("export plain svg");
@@ -1112,6 +1167,7 @@ mod tests {
             None,
             None,
             None,
+            None,
             Some(true),
         )
         .expect("export justified svg");
@@ -1120,12 +1176,28 @@ mod tests {
             std::fs::read_to_string(&just_svg_path).expect("just svg")
         );
 
-        let (_, plain_rtf) =
-            render_clipboard_bytes(&*provider, "rtf", body, Some(18.0), None, Some(false))
-                .expect("plain rtf");
-        let (_, just_rtf) =
-            render_clipboard_bytes(&*provider, "rtf", body, Some(18.0), None, Some(true))
-                .expect("just rtf");
+        let (_, plain_rtf) = render_clipboard_bytes(
+            &*provider,
+            "rtf",
+            body,
+            Some(18.0),
+            None,
+            Some(false),
+            None,
+            None,
+        )
+        .expect("plain rtf");
+        let (_, just_rtf) = render_clipboard_bytes(
+            &*provider,
+            "rtf",
+            body,
+            Some(18.0),
+            None,
+            Some(true),
+            None,
+            None,
+        )
+        .expect("just rtf");
         assert_ne!(plain_rtf, just_rtf);
 
         let _ = std::fs::remove_dir_all(&temp_dir);

@@ -295,6 +295,7 @@ pub enum RtfExportMode {
 #[derive(Debug, Clone)]
 pub struct RtfExportOptions {
     pub mode: RtfExportMode,
+    pub respect_text_layout: bool,
     pub cadrat_height: f64,
     pub png_scale: f64,
     pub style: Option<JSeshStyle>,
@@ -306,6 +307,7 @@ impl Default for RtfExportOptions {
     fn default() -> Self {
         Self {
             mode: RtfExportMode::OneLargePicture,
+            respect_text_layout: true,
             cadrat_height: 18.0,
             png_scale: 2.0,
             style: None,
@@ -3458,15 +3460,39 @@ fn rtf_primary_font_name(family: &str, fallback: &str) -> String {
     }
 }
 
+fn resolve_rtf_base_style(
+    header_properties: &[(String, String)],
+    options: &RtfExportOptions,
+) -> JSeshStyle {
+    let base_style = JSeshStyle::default();
+    let mut style = if header_properties.is_empty() {
+        base_style
+    } else {
+        let prefs = document_preferences_from_map(header_properties);
+        apply_document_preferences(&prefs, &base_style)
+    };
+    if let Some(custom) = options.style.as_ref() {
+        style = custom.clone();
+    }
+    if let Some(fp) = options.font_preferences.as_ref() {
+        apply_font_preferences(fp, &mut style);
+    }
+    style
+}
+
+fn should_export_rtf_as_one_picture(options: &RtfExportOptions, style: &JSeshStyle) -> bool {
+    options.mode == RtfExportMode::OneLargePicture
+        || (options.respect_text_layout
+            && (style.options.text_direction == TextDirection::RightToLeft
+                || style.options.text_orientation == TextOrientation::Vertical))
+}
+
 fn render_model_to_rtf(
     text: &HieroglyphicText,
     options: &RtfExportOptions,
     glyphs: Option<&dyn GlyphProvider>,
 ) -> Result<String, String> {
-    let mut rtf_style = options.style.clone().unwrap_or_default();
-    if let Some(fp) = options.font_preferences.as_ref() {
-        apply_font_preferences(fp, &mut rtf_style);
-    }
+    let rtf_style = resolve_rtf_base_style(&text.metadata.header_properties, options);
     let base_font_name = rtf_primary_font_name(&rtf_style.fonts.plain_font.family, "Times New Roman");
     let translit_font_name =
         rtf_primary_font_name(&rtf_style.fonts.transliteration_font.family, "Helvetica");
@@ -3478,86 +3504,92 @@ fn render_model_to_rtf(
          \\pard\\plain\\f0\\fs{base_fs} "
     );
 
-    match options.mode {
-        RtfExportMode::OneLargePicture => {
-            let png_opts = PngExportOptions {
-                scale: options.png_scale,
-                cadrat_height: Some(options.cadrat_height * options.png_scale),
-                background: Some("#ffffff".to_string()),
-                padding: 2.0,
-                style: options.style.clone(),
-                font_preferences: options.font_preferences.clone(),
-                justified: options.justified,
-                max_width: None,
-                max_height: None,
-            };
-            let png = export_model_to_png_with_glyphs(text, &png_opts, glyphs)?;
-            append_rtf_png(&mut rtf, &png, options.png_scale);
-        }
-        RtfExportMode::GroupedCadrats | RtfExportMode::PicturePerCadrat => {
-            let group_mode = options.mode == RtfExportMode::GroupedCadrats;
-            let mut buffer: Vec<TopItem> = Vec::new();
-            for item in &text.top_items {
-                match item {
-                    TopItem::LineBreak(_) => {
+    if should_export_rtf_as_one_picture(options, &rtf_style) {
+        let png_opts = PngExportOptions {
+            scale: options.png_scale,
+            cadrat_height: Some(options.cadrat_height * options.png_scale),
+            background: Some("#ffffff".to_string()),
+            padding: 2.0,
+            style: options.style.clone(),
+            font_preferences: options.font_preferences.clone(),
+            justified: options.justified,
+            max_width: None,
+            max_height: None,
+        };
+        let png = export_model_to_png_with_glyphs(text, &png_opts, glyphs)?;
+        append_rtf_png(&mut rtf, &png, options.png_scale);
+    } else {
+        let group_mode = options.mode == RtfExportMode::GroupedCadrats;
+        // Chunked RTF embeds inline pictures in standard LTR horizontal reading order.
+        let mut chunk_style = rtf_style.clone();
+        chunk_style.options.text_direction = TextDirection::LeftToRight;
+        chunk_style.options.text_orientation = TextOrientation::Horizontal;
+        let mut buffer: Vec<TopItem> = Vec::new();
+        for item in &text.top_items {
+            match item {
+                TopItem::LineBreak(_) => {
+                    flush_rtf_items(
+                        &mut rtf,
+                        &mut buffer,
+                        &text.metadata.header_properties,
+                        &chunk_style,
+                        options,
+                        glyphs,
+                    )?;
+                    rtf.push_str("\\par\n");
+                }
+                TopItem::PageBreak(_) => {
+                    flush_rtf_items(
+                        &mut rtf,
+                        &mut buffer,
+                        &text.metadata.header_properties,
+                        &chunk_style,
+                        options,
+                        glyphs,
+                    )?;
+                    rtf.push_str("\\page\n");
+                }
+                TopItem::AlphabeticText(alpha) => {
+                    flush_rtf_items(
+                        &mut rtf,
+                        &mut buffer,
+                        &text.metadata.header_properties,
+                        &chunk_style,
+                        options,
+                        glyphs,
+                    )?;
+                    let script_code = alpha.script.as_deref().unwrap_or("l");
+                    append_rtf_alphabetic(
+                        &mut rtf,
+                        script_code,
+                        &alpha.text,
+                        Some(&rtf_style),
+                        None,
+                    );
+                }
+                other => {
+                    buffer.push(other.clone());
+                    if !group_mode {
                         flush_rtf_items(
                             &mut rtf,
                             &mut buffer,
                             &text.metadata.header_properties,
+                            &chunk_style,
                             options,
                             glyphs,
                         )?;
-                        rtf.push_str("\\par\n");
-                    }
-                    TopItem::PageBreak(_) => {
-                        flush_rtf_items(
-                            &mut rtf,
-                            &mut buffer,
-                            &text.metadata.header_properties,
-                            options,
-                            glyphs,
-                        )?;
-                        rtf.push_str("\\page\n");
-                    }
-                    TopItem::AlphabeticText(alpha) => {
-                        flush_rtf_items(
-                            &mut rtf,
-                            &mut buffer,
-                            &text.metadata.header_properties,
-                            options,
-                            glyphs,
-                        )?;
-                        let script_code = alpha.script.as_deref().unwrap_or("l");
-                        append_rtf_alphabetic(
-                            &mut rtf,
-                            script_code,
-                            &alpha.text,
-                            options.style.as_ref(),
-                            options.font_preferences.as_ref(),
-                        );
-                    }
-                    other => {
-                        buffer.push(other.clone());
-                        if !group_mode {
-                            flush_rtf_items(
-                                &mut rtf,
-                                &mut buffer,
-                                &text.metadata.header_properties,
-                                options,
-                                glyphs,
-                            )?;
-                        }
                     }
                 }
             }
-            flush_rtf_items(
-                &mut rtf,
-                &mut buffer,
-                &text.metadata.header_properties,
-                options,
-                glyphs,
-            )?;
         }
+        flush_rtf_items(
+            &mut rtf,
+            &mut buffer,
+            &text.metadata.header_properties,
+            &chunk_style,
+            options,
+            glyphs,
+        )?;
     }
 
     rtf.push('}');
@@ -3568,6 +3600,7 @@ fn flush_rtf_items(
     rtf: &mut String,
     items: &mut Vec<TopItem>,
     header_properties: &[(String, String)],
+    chunk_style: &JSeshStyle,
     options: &RtfExportOptions,
     glyphs: Option<&dyn GlyphProvider>,
 ) -> Result<(), String> {
@@ -3598,7 +3631,7 @@ fn flush_rtf_items(
         cadrat_height: Some(options.cadrat_height * options.png_scale),
         background: Some("#ffffff".to_string()),
         padding: 2.0,
-        style: options.style.clone(),
+        style: Some(chunk_style.clone()),
         font_preferences: options.font_preferences.clone(),
         justified: options.justified,
         max_width: None,

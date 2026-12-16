@@ -1108,4 +1108,49 @@ fn legacy_ligature_combines_into_two_sided_complex_ligature() {
     assert!(!legacy_ligature(&mut s, true).applied);
 }
 
+#[test]
+fn shift_enter_inserts_page_break_and_mod_shift_a_is_not_select_all() {
+    let mut s = EditorSession::new();
+    type_keys(&mut s, "A1");
+    let mut shift_enter = key("Enter");
+    shift_enter.shift_key = true;
+    let (handled, change) = s.handle_key(&shift_enter);
+    assert!(handled);
+    assert_eq!(change, Some(EditorChange { layout: true }));
+    type_keys(&mut s, "G17 ");
+    assert_eq!(compact(&s), "A1-!!-G17");
+
+    // In Latin mode, plain Enter inserts a line break while Shift+Enter inserts a page break.
+    let mut alpha = EditorSession::new();
+    alpha.set_input_mode(InputMode::Latin);
+    type_keys(&mut alpha, "hi");
+    assert!(alpha.handle_key(&key("Enter")).0);
+    type_keys(&mut alpha, "a");
+    assert!(alpha.handle_key(&shift_enter).0);
+    type_keys(&mut alpha, "b");
+    assert_eq!(compact(&alpha), "+lhi+s-!-+la+s-!!-+lb+s");
+
+    // Shift+Enter inside a zone falls back to a line break just like insert_page_break().
+    let mut zoned = EditorSession::new();
+    zoned.set_mdc("%zone(A1-G17)", false);
+    zoned.move_caret_path(vec![0, 0, 1], false);
+    assert!(zoned.handle_key(&shift_enter).0);
+    assert_eq!(compact(&zoned), "%zone(A1-!-G17)");
+
+    // Ctrl/Meta+Shift+A must not trigger select_all so the host shortcut can toggle inner cursor.
+    s.move_caret(1, false);
+    let mut mod_shift_a = key("a");
+    mod_shift_a.ctrl_key = true;
+    mod_shift_a.shift_key = true;
+    let (handled_mod_shift_a, change_mod_shift_a) = s.handle_key(&mod_shift_a);
+    assert!(!handled_mod_shift_a);
+    assert_eq!(change_mod_shift_a, None);
+    assert_eq!(s.selection_range(), (1, 1));
+
+    let mut mod_a = key("a");
+    mod_a.ctrl_key = true;
+    assert!(s.handle_key(&mod_a).0);
+    assert_eq!(s.selection_range(), (0, s.state().length));
+}
+
 

@@ -1655,7 +1655,7 @@ impl EditorSession {
         if e.ctrl_key || e.meta_key {
             let lower = key.to_ascii_lowercase();
             match lower.as_str() {
-                "z" => {
+                "z" if !e.alt_key => {
                     let change = if e.shift_key {
                         self.redo()
                     } else {
@@ -1663,8 +1663,8 @@ impl EditorSession {
                     };
                     return (true, change);
                 }
-                "y" => return (true, self.redo()),
-                "a" => return (true, Some(self.select_all())),
+                "y" if !e.shift_key && !e.alt_key => return (true, self.redo()),
+                "a" if !e.shift_key && !e.alt_key => return (true, Some(self.select_all())),
                 _ => return (false, None),
             }
         }
@@ -1676,7 +1676,8 @@ impl EditorSession {
                 "Backspace" => return (true, self.backspace()),
                 "Delete" => return (true, self.delete()),
                 "Escape" => return (true, Some(self.escape())),
-                "Enter" => return (true, Some(self.insert_new_line())),
+                "Enter" if e.shift_key && !e.alt_key => return (true, Some(self.insert_page_break())),
+                "Enter" if !e.alt_key => return (true, Some(self.insert_new_line())),
                 _ => {}
             }
             if key == "^" && self.input_mode == InputMode::Transliteration && !e.alt_key {
@@ -1705,6 +1706,7 @@ impl EditorSession {
                 }
                 return (true, Some(self.accept_separator(" ")));
             }
+            "Enter" if e.shift_key && !e.alt_key => return (true, Some(self.insert_page_break())),
             "-" | "Enter" => return (true, Some(self.accept(" ", true, false))),
             ":" | "*" | "&" => return (true, Some(self.accept_separator(key))),
             "!" => return (true, Some(self.insert_new_line())),

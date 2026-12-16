@@ -39,8 +39,8 @@
           </select>
         </label>
         <p class="preferences-note">RTF export currently embeds PNG images only.</p>
-        <label class="preferences-check"><input v-model="preferencesDraft.export.respectTextLayout" type="checkbox" disabled /> Respect text layout</label>
-        <p class="preferences-note">Document layout header settings are always applied on export.</p>
+        <label class="preferences-check"><input v-model="preferencesDraft.export.respectTextLayout" type="checkbox" /> Respect text layout (small/large copy and file)</label>
+        <p class="preferences-note">When enabled, right-to-left and vertical documents export as a single picture in RTF.</p>
         <div class="preferences-grid">
           <label>Small quadrat height (pt)<input v-model.number="preferencesDraft.export.quadratHeightSmall" type="number" min="1" step="1" /></label>
           <label>Large quadrat height (pt)<input v-model.number="preferencesDraft.export.quadratHeightLarge" type="number" min="1" step="1" /></label>

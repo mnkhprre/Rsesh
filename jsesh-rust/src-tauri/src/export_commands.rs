@@ -237,6 +237,18 @@ pub(crate) fn export_to_png_base64(
     )
 }
 
+fn parse_rtf_mode(mode: &str) -> jsesh_rust::RtfExportMode {
+    match mode.trim().to_ascii_lowercase().as_str() {
+        "grouped" | "grouped_cadrats" | "grouped-cadrats" => {
+            jsesh_rust::RtfExportMode::GroupedCadrats
+        }
+        "per_cadrat" | "picture_per_cadrat" | "picture-per-cadrat" => {
+            jsesh_rust::RtfExportMode::PicturePerCadrat
+        }
+        _ => jsesh_rust::RtfExportMode::OneLargePicture,
+    }
+}
+
 #[allow(clippy::too_many_arguments)]
 pub(crate) fn export_document_file_helper(
     glyphs: &dyn GlyphProvider,
@@ -247,6 +259,7 @@ pub(crate) fn export_document_file_helper(
     cadrat_height: Option<f64>,
     paginated: Option<bool>,
     rtf_mode: Option<String>,
+    rtf_respect_text_layout: Option<bool>,
     background: Option<bool>,
     transparent: Option<bool>,
     font_preferences: Option<jsesh_rust::render::style::FontPreferences>,
@@ -304,11 +317,10 @@ pub(crate) fn export_document_file_helper(
         };
     }
     if let Some(mode) = rtf_mode.as_deref() {
-        options.rtf.mode = match mode.trim().to_ascii_lowercase().as_str() {
-            "grouped" | "grouped_cadrats" => jsesh_rust::RtfExportMode::GroupedCadrats,
-            "per_cadrat" | "picture_per_cadrat" => jsesh_rust::RtfExportMode::PicturePerCadrat,
-            _ => jsesh_rust::RtfExportMode::OneLargePicture,
-        };
+        options.rtf.mode = parse_rtf_mode(mode);
+    }
+    if let Some(respect) = rtf_respect_text_layout {
+        options.rtf.respect_text_layout = respect;
     }
     if let Some(fp) = font_preferences {
         options.svg.font_preferences = Some(fp.clone());
@@ -342,6 +354,7 @@ pub(crate) fn export_document_file(
     cadrat_height: Option<f64>,
     paginated: Option<bool>,
     rtf_mode: Option<String>,
+    rtf_respect_text_layout: Option<bool>,
     background: Option<bool>,
     transparent: Option<bool>,
     data_dir: Option<String>,
@@ -376,6 +389,7 @@ pub(crate) fn export_document_file(
         cadrat_height,
         paginated,
         rtf_mode,
+        rtf_respect_text_layout,
         background,
         transparent,
         font_prefs,
@@ -494,6 +508,7 @@ pub(crate) fn quick_pdf_export_command(
     )
 }
 
+#[allow(clippy::too_many_arguments)]
 pub(crate) fn render_clipboard_bytes(
     provider: &dyn GlyphProvider,
     format: &str,
@@ -501,6 +516,8 @@ pub(crate) fn render_clipboard_bytes(
     cadrat_height: Option<f64>,
     font_preferences: Option<jsesh_rust::render::style::FontPreferences>,
     justified: Option<bool>,
+    rtf_mode: Option<String>,
+    rtf_respect_text_layout: Option<bool>,
 ) -> Result<(&'static str, Vec<u8>), String> {
     let h = cadrat_height
         .filter(|v| *v > 0.0 && v.is_finite())
@@ -523,6 +540,12 @@ pub(crate) fn render_clipboard_bytes(
             opts.cadrat_height = h;
             opts.font_preferences = font_preferences;
             opts.justified = justified;
+            if let Some(mode) = rtf_mode.as_deref() {
+                opts.mode = parse_rtf_mode(mode);
+            }
+            if let Some(respect) = rtf_respect_text_layout {
+                opts.respect_text_layout = respect;
+            }
             let rtf = jsesh_rust::export_to_rtf_with_glyphs(mdc, &opts, Some(provider))?;
             Ok(("rtf", rtf.into_bytes()))
         }
@@ -682,6 +705,8 @@ pub(crate) fn copy_formatted_to_clipboard_command(
     user_dir: Option<String>,
     font_preferences: Option<jsesh_rust::render::style::FontPreferences>,
     justified: Option<bool>,
+    rtf_mode: Option<String>,
+    rtf_respect_text_layout: Option<bool>,
 ) -> Result<(), String> {
     let data_path = default_glyph_data_dir(Some(&app));
     let user_path = resolve_user_glyph_dir(user_dir, &editor_mgr, window.label());
@@ -712,6 +737,8 @@ pub(crate) fn copy_formatted_to_clipboard_command(
         cadrat_height,
         font_prefs,
         justified_opt,
+        rtf_mode,
+        rtf_respect_text_layout,
     )?;
     write_formatted_bytes_to_clipboard(kind, &bytes)
 }

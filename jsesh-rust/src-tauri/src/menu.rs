@@ -321,6 +321,7 @@ pub fn build_app_menu(app: &tauri::AppHandle) -> tauri::Result<Menu<Wry>> {
         .build()?;
 
     let inner_cursor_item = CheckMenuItemBuilder::with_id("view.toggle_inner_cursor", "Inner Cursor")
+        .accelerator("CmdOrCtrl+Shift+A")
         .checked(false)
         .build(app)?;
     if let Some(menu_state) = app.try_state::<AppMenuState>() {

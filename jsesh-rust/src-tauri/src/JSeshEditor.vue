@@ -204,7 +204,10 @@ const willSessionHandleKey = (e) => {
     return true
   }
   if (e.ctrlKey || e.metaKey) {
-    return ['z', 'y', 'a'].includes(e.key.toLowerCase())
+    const lower = e.key.toLowerCase()
+    if (lower === 'z') return !e.altKey
+    if (lower === 'y' || lower === 'a') return !e.shiftKey && !e.altKey
+    return false
   }
   if (
     [

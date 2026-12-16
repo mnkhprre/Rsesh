@@ -536,3 +536,53 @@ fn svg_pdf_png_eps_and_rtf_exports_honor_justified_option_and_shade_gaps() {
     assert!(rtf.contains("\\pict\\pngblip"));
 }
 
+#[test]
+fn rtf_respect_text_layout_switches_rtl_and_vertical_between_single_and_chunked() {
+    let rtl_mdc = "++JSesh_dir rl +s\nA1-G17-+ltxt+s-N35";
+    let rtl_single = export_to_rtf(
+        rtl_mdc,
+        &RtfExportOptions {
+            mode: RtfExportMode::GroupedCadrats,
+            respect_text_layout: true,
+            ..RtfExportOptions::default()
+        },
+    )
+    .expect("rtl rtf single");
+    assert_eq!(rtl_single.matches("\\pict\\pngblip").count(), 1);
+
+    let rtl_chunked = export_to_rtf(
+        rtl_mdc,
+        &RtfExportOptions {
+            mode: RtfExportMode::GroupedCadrats,
+            respect_text_layout: false,
+            ..RtfExportOptions::default()
+        },
+    )
+    .expect("rtl rtf chunked");
+    assert_eq!(rtl_chunked.matches("\\pict\\pngblip").count(), 2);
+    assert!(rtl_chunked.contains("txt"));
+
+    let vertical_mdc = "++JSesh_layout columns +s\nA1-G17-N35";
+    let col_single = export_to_rtf(
+        vertical_mdc,
+        &RtfExportOptions {
+            mode: RtfExportMode::PicturePerCadrat,
+            respect_text_layout: true,
+            ..RtfExportOptions::default()
+        },
+    )
+    .expect("vertical rtf single");
+    assert_eq!(col_single.matches("\\pict\\pngblip").count(), 1);
+
+    let col_chunked = export_to_rtf(
+        vertical_mdc,
+        &RtfExportOptions {
+            mode: RtfExportMode::PicturePerCadrat,
+            respect_text_layout: false,
+            ..RtfExportOptions::default()
+        },
+    )
+    .expect("vertical rtf chunked");
+    assert_eq!(col_chunked.matches("\\pict\\pngblip").count(), 3);
+}
+

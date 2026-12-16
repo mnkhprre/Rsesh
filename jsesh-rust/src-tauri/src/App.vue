@@ -439,6 +439,7 @@ const loadExportPreferences = (appPrefs) => {
       : appPrefs?.export?.granularity === 'grouped-cadrats'
         ? 'grouped_cadrats'
         : 'one_large_picture',
+    rtfRespectTextLayout: appPrefs?.export?.respectTextLayout !== false,
     background: false,
     transparent: true,
     unicodeControls: (appPrefs?.clipboard?.textFormat || 'unicode17') === 'unicode17',
@@ -986,6 +987,15 @@ const savePreferences = (updated) => {
     return
   }
   applyLiveUiPreferences(appPreferences.value)
+  saveExportPreferencesLocal({
+    ...exportPreferences.value,
+    rtfMode: appPreferences.value.export.granularity === 'picture-per-cadrat'
+      ? 'picture_per_cadrat'
+      : appPreferences.value.export.granularity === 'grouped-cadrats'
+        ? 'grouped_cadrats'
+        : 'one_large_picture',
+    rtfRespectTextLayout: appPreferences.value.export.respectTextLayout !== false,
+  })
   showPreferences.value = false
   editorArrowDirection.value = appPreferences.value.other.arrowKeyDirection
   editorArrowOrientation.value = appPreferences.value.other.arrowKeyOrientation || 'HORIZONTAL'
@@ -1387,6 +1397,8 @@ const copyAsFormat = async (format) => {
         userDir: appPreferences.value.fonts.glyphFolder || null,
         fontPreferences: fontPreferencesPayload.value,
         justified: isJustified.value,
+        rtfMode: appPreferences.value.export.granularity,
+        rtfRespectTextLayout: appPreferences.value.export.respectTextLayout !== false,
       })
       parseResult.value = `Copied ${format.toUpperCase()} to clipboard`
       return
@@ -1969,6 +1981,7 @@ const executeMergedExport = async (opts, explicitPath = '') => {
         cadratHeight: opts.cadratHeight,
         paginated: !!opts.paginated,
         rtfMode: opts.rtfMode,
+        rtfRespectTextLayout: opts.rtfRespectTextLayout !== false,
         background: !!opts.background,
         transparent: !!opts.transparent,
         userDir,
@@ -2889,6 +2902,7 @@ const handleKeydown = (e) => {
 
   if (key === 'z' && !e.shiftKey) { if (!e.defaultPrevented) { e.preventDefault(); undo() } }
   else if (key === 'y' || (key === 'z' && e.shiftKey)) { if (!e.defaultPrevented) { e.preventDefault(); redo() } }
+  else if (key === 'a' && e.shiftKey && !e.altKey) { e.preventDefault(); executeCommand('view.toggle_inner_cursor') }
   else if (key === 'u' && !e.shiftKey) { e.preventDefault(); executeCommand('insert.choose_sign') }
   else if (key === 'p' && e.shiftKey) { e.preventDefault(); executeCommand('insert.half_space') }
   else if (key === 'p' && !e.shiftKey) { e.preventDefault(); executeCommand('insert.space') }
