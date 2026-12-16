@@ -191,6 +191,42 @@ pub(crate) struct EditorFindResponse {
     pub(crate) snapshot: EditorSnapshot,
 }
 
+#[derive(Debug, Clone, serde::Serialize)]
+#[serde(rename_all = "camelCase")]
+pub(crate) struct EditorPossibilitiesResponse {
+    pub(crate) ready: bool,
+    pub(crate) candidates: Vec<String>,
+    pub(crate) selected_index: usize,
+    pub(crate) snapshot: EditorSnapshot,
+}
+
+#[derive(Debug, Clone, serde::Serialize)]
+#[serde(rename_all = "camelCase")]
+pub(crate) struct InsertionChoiceDto {
+    pub(crate) mdc: String,
+    pub(crate) direction: String,
+    pub(crate) target: u8,
+    pub(crate) scale_percent: i64,
+    pub(crate) fits: bool,
+    pub(crate) uses_dw: bool,
+    pub(crate) uses_dh: bool,
+    pub(crate) svg: String,
+}
+
+#[derive(Debug, Clone, serde::Serialize)]
+#[serde(rename_all = "camelCase")]
+pub(crate) struct EditorInsertionResponse {
+    pub(crate) mode: String,
+    pub(crate) applied: bool,
+    pub(crate) message: String,
+    pub(crate) header: String,
+    pub(crate) choices: Vec<InsertionChoiceDto>,
+    pub(crate) selected_index: usize,
+    pub(crate) dw: i32,
+    pub(crate) dh: i32,
+    pub(crate) snapshot: EditorSnapshot,
+}
+
 #[derive(Debug, Clone, Default, serde::Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub(crate) struct EditorSetOptionsPayload {
@@ -380,6 +416,7 @@ pub(crate) fn ensure_editor_window<'a>(
             font_preferences: None,
             justified: false,
             last_found_index: None,
+            insertion_session: None,
         }
     })
 }
@@ -565,6 +602,7 @@ pub(crate) fn editor_set_mdc(
         Arc::clone(&sign_db_state.0),
         glossary,
     );
+    win_state.insertion_session = None;
     let undo = undoable.unwrap_or(false);
     let has_doc_metadata = header.is_some()
         || clear_header == Some(true)
@@ -826,6 +864,7 @@ pub(crate) fn editor_handle_key(
         Arc::clone(&sign_db_state.0),
         glossary,
     );
+    win_state.insertion_session = None;
     let (handled, change) = win_state.session.handle_key(&key_input);
     let snapshot = match change {
         Some(ch) => {
@@ -869,6 +908,7 @@ pub(crate) fn editor_mouse_down(
         Arc::clone(&sign_db_state.0),
         glossary,
     );
+    win_state.insertion_session = None;
     let flow = jsesh_rust::editor::TextFlow {
         vertical: win_state.session.is_vertical(),
         right_to_left: win_state.session.is_right_to_left(),
@@ -922,6 +962,7 @@ pub(crate) fn editor_command(
         Arc::clone(&sign_db_state.0),
         glossary,
     );
+    win_state.insertion_session = None;
     let mut changed = true;
     let layout = match command.as_str() {
         "insertSign" => win_state
@@ -1067,6 +1108,7 @@ pub(crate) fn editor_mutate(
         Arc::clone(&sign_db_state.0),
         glossary,
     );
+    win_state.insertion_session = None;
     let outcome = if action == "groupAsInsertion" {
         let provider = {
             let mut g = glyphs_state
@@ -1087,6 +1129,10 @@ pub(crate) fn editor_mutate(
             "applyShadingMask" => {
                 let mask = arg.as_ref().and_then(|v| v.as_u64()).unwrap_or(0) as u8;
                 jsesh_rust::editor::apply_shading_mask(s, mask)
+            }
+            "shadeZone" => {
+                let shade = arg.as_ref().and_then(|v| v.as_bool()).unwrap_or(true);
+                jsesh_rust::editor::shade_zone(s, shade)
             }
             "applyRotationAngle" => {
                 let angle = arg
@@ -1348,4 +1394,519 @@ pub(crate) fn editor_reset_find(
         win_state.last_found_index = None;
     }
     Ok(())
+}
+
+pub(crate) fn prepare_possibilities_helper(
+    win_state: &mut EditorWindowState,
+    glyph_cache: &Mutex<GlyphProviderCache>,
+    data_dir: PathBuf,
+) -> Result<EditorPossibilitiesResponse, String> {
+    win_state.insertion_session = None;
+    match win_state.session.prepare_choice_of_possibility() {
+        Some((candidates, selected_index, layout_changed)) => {
+            sync_header_sign_id_property(win_state);
+            let snapshot = build_editor_snapshot(win_state, layout_changed, glyph_cache, data_dir)?;
+            Ok(EditorPossibilitiesResponse {
+                ready: true,
+                candidates,
+                selected_index,
+                snapshot,
+            })
+        }
+        None => {
+            let snapshot = build_editor_snapshot(win_state, false, glyph_cache, data_dir)?;
+            Ok(EditorPossibilitiesResponse {
+                ready: false,
+                candidates: Vec::new(),
+                selected_index: 0,
+                snapshot,
+            })
+        }
+    }
+}
+
+#[tauri::command]
+pub(crate) fn editor_prepare_possibilities(
+    app: tauri::AppHandle,
+    window: tauri::Window,
+    editor_mgr: tauri::State<EditorManagerState>,
+    glyphs_state: tauri::State<GlyphProviderState>,
+    sign_db_state: tauri::State<SignDatabaseState>,
+) -> Result<EditorPossibilitiesResponse, String> {
+    let glossary = app
+        .try_state::<GlossaryState>()
+        .map(|g| Arc::clone(&g.glossary));
+    let data_dir = default_glyph_data_dir(Some(&app));
+    let mut guard = editor_mgr
+        .0
+        .lock()
+        .map_err(|e| format!("Editor lock error: {e}"))?;
+    let win_state = ensure_editor_window(
+        &mut guard,
+        window.label(),
+        Arc::clone(&sign_db_state.0),
+        glossary,
+    );
+    let res = prepare_possibilities_helper(win_state, &glyphs_state.0, data_dir)?;
+    sync_editor_menus(&app, win_state);
+    Ok(res)
+}
+
+#[tauri::command]
+pub(crate) fn editor_select_possibility(
+    app: tauri::AppHandle,
+    window: tauri::Window,
+    editor_mgr: tauri::State<EditorManagerState>,
+    glyphs_state: tauri::State<GlyphProviderState>,
+    sign_db_state: tauri::State<SignDatabaseState>,
+    index: usize,
+) -> Result<EditorSnapshot, String> {
+    let glossary = app
+        .try_state::<GlossaryState>()
+        .map(|g| Arc::clone(&g.glossary));
+    let data_dir = default_glyph_data_dir(Some(&app));
+    let mut guard = editor_mgr
+        .0
+        .lock()
+        .map_err(|e| format!("Editor lock error: {e}"))?;
+    let win_state = ensure_editor_window(
+        &mut guard,
+        window.label(),
+        Arc::clone(&sign_db_state.0),
+        glossary,
+    );
+    let changed = win_state.session.select_possibility(index);
+    if changed {
+        sync_header_sign_id_property(win_state);
+    }
+    sync_editor_menus(&app, win_state);
+    build_editor_snapshot(win_state, changed, &glyphs_state.0, data_dir)
+}
+
+fn load_overlay_provider(
+    glyph_cache: &Mutex<GlyphProviderCache>,
+    data_dir: &PathBuf,
+    user_dir: Option<PathBuf>,
+) -> Result<Arc<jsesh_rust::FileGlyphProvider>, String> {
+    let mut guard = glyph_cache
+        .lock()
+        .map_err(|e| format!("Glyph provider lock error: {e}"))?;
+    guard.get_or_load(data_dir.clone(), user_dir)
+}
+
+fn build_insertion_choice_dtos(
+    ins_state: &jsesh_rust::editor::InsertionSessionState,
+    provider: &dyn jsesh_rust::GlyphProvider,
+    header_properties: &[(String, String)],
+    font_preferences: Option<jsesh_rust::render::style::FontPreferences>,
+) -> Vec<InsertionChoiceDto> {
+    let embedded = jsesh_rust::embedded_signs::embedded_signs_from_map(header_properties);
+    let embedded_opt = (!embedded.signs.is_empty()).then_some(&embedded);
+    let overlay =
+        jsesh_rust::render::glyph_drawer::EmbeddedGlyphOverlay::new(provider, embedded_opt);
+    ins_state
+        .choices
+        .iter()
+        .map(|choice| {
+            let model = jsesh_rust::HieroglyphicText {
+                top_items: vec![jsesh_rust::TopItem::Insert(choice.insert.clone())],
+                ..Default::default()
+            };
+            let mdc = jsesh_rust::writer::to_mdc_top_item(&model.top_items[0]);
+            let svg = jsesh_rust::render_hieroglyphic_text_to_svg(
+                &model,
+                &jsesh_rust::RenderOptions {
+                    glyphs: Some(&overlay),
+                    cadrat_height: Some(32.0),
+                    background: false,
+                    font_preferences: font_preferences.clone(),
+                    ..jsesh_rust::RenderOptions::default()
+                },
+            )
+            .unwrap_or_default();
+            InsertionChoiceDto {
+                mdc,
+                direction: choice.insert.direction.code().to_string(),
+                target: choice.insert.target,
+                scale_percent: (choice.scale * 100.0).round() as i64,
+                fits: choice.fits,
+                uses_dw: choice.insert.direction.uses_dw(),
+                uses_dh: choice.insert.direction.uses_dh(),
+                svg,
+            }
+        })
+        .collect()
+}
+
+fn build_insertion_popup_response(
+    win_state: &mut EditorWindowState,
+    mode: &str,
+    applied: bool,
+    message: String,
+    layout_changed: bool,
+    provider: &dyn jsesh_rust::GlyphProvider,
+    glyph_cache: &Mutex<GlyphProviderCache>,
+    data_dir: PathBuf,
+) -> Result<EditorInsertionResponse, String> {
+    let (choices, selected_index, dw, dh) = match &win_state.insertion_session {
+        Some(ins_state) => (
+            build_insertion_choice_dtos(
+                ins_state,
+                provider,
+                &win_state.header_properties,
+                win_state.font_preferences.clone(),
+            ),
+            ins_state.selected_index,
+            ins_state.dw,
+            ins_state.dh,
+        ),
+        None => (Vec::new(), 0, 0, 0),
+    };
+    let header = header_string_from_properties(&win_state.header_properties);
+    let snapshot = build_editor_snapshot(win_state, layout_changed, glyph_cache, data_dir)?;
+    Ok(EditorInsertionResponse {
+        mode: mode.to_string(),
+        applied,
+        message,
+        header,
+        choices,
+        selected_index,
+        dw,
+        dh,
+        snapshot,
+    })
+}
+
+pub(crate) fn prepare_or_group_insertion_helper(
+    win_state: &mut EditorWindowState,
+    glyph_cache: &Mutex<GlyphProviderCache>,
+    data_dir: PathBuf,
+) -> Result<EditorInsertionResponse, String> {
+    let provider = load_overlay_provider(glyph_cache, &data_dir, win_state.user_glyph_dir.clone())?;
+    let embedded =
+        jsesh_rust::embedded_signs::embedded_signs_from_map(&win_state.header_properties);
+    let embedded_opt = (!embedded.signs.is_empty()).then_some(&embedded);
+    let overlay =
+        jsesh_rust::render::glyph_drawer::EmbeddedGlyphOverlay::new(&*provider, embedded_opt);
+
+    if jsesh_rust::editor::has_insertion_before_caret(&win_state.session) {
+        if let Some(ins_state) =
+            jsesh_rust::editor::prepare_choice_of_insertion_with_glyphs(&win_state.session, &overlay)
+        {
+            win_state.insertion_session = Some(ins_state);
+            return build_insertion_popup_response(
+                win_state,
+                "popup",
+                false,
+                "Choose insertion layout".to_string(),
+                false,
+                &*provider,
+                glyph_cache,
+                data_dir,
+            );
+        }
+        win_state.insertion_session = None;
+        return build_insertion_popup_response(
+            win_state,
+            "noop",
+            false,
+            "No insertion alternatives available".to_string(),
+            false,
+            &*provider,
+            glyph_cache,
+            data_dir,
+        );
+    }
+
+    win_state.insertion_session = None;
+    let outcome =
+        jsesh_rust::editor::group_as_insertion_with_glyphs(&mut win_state.session, &overlay);
+    if outcome.applied {
+        sync_header_sign_id_property(win_state);
+    }
+    let mode = if outcome.applied { "grouped" } else { "noop" };
+    build_insertion_popup_response(
+        win_state,
+        mode,
+        outcome.applied,
+        outcome.message,
+        outcome.applied,
+        &*provider,
+        glyph_cache,
+        data_dir,
+    )
+}
+
+#[tauri::command]
+pub(crate) fn editor_prepare_or_group_insertion(
+    app: tauri::AppHandle,
+    window: tauri::Window,
+    editor_mgr: tauri::State<EditorManagerState>,
+    glyphs_state: tauri::State<GlyphProviderState>,
+    sign_db_state: tauri::State<SignDatabaseState>,
+) -> Result<EditorInsertionResponse, String> {
+    let glossary = app
+        .try_state::<GlossaryState>()
+        .map(|g| Arc::clone(&g.glossary));
+    let data_dir = default_glyph_data_dir(Some(&app));
+    let mut guard = editor_mgr
+        .0
+        .lock()
+        .map_err(|e| format!("Editor lock error: {e}"))?;
+    let win_state = ensure_editor_window(
+        &mut guard,
+        window.label(),
+        Arc::clone(&sign_db_state.0),
+        glossary,
+    );
+    let res = prepare_or_group_insertion_helper(win_state, &glyphs_state.0, data_dir)?;
+    sync_editor_menus(&app, win_state);
+    Ok(res)
+}
+
+pub(crate) fn select_insertion_helper(
+    win_state: &mut EditorWindowState,
+    index: usize,
+    glyph_cache: &Mutex<GlyphProviderCache>,
+    data_dir: PathBuf,
+) -> Result<EditorInsertionResponse, String> {
+    let provider = load_overlay_provider(glyph_cache, &data_dir, win_state.user_glyph_dir.clone())?;
+    let mut changed = false;
+    if let Some(mut ins_state) = win_state.insertion_session.take() {
+        changed =
+            jsesh_rust::editor::select_insertion(&mut ins_state, &mut win_state.session, index);
+        win_state.insertion_session = Some(ins_state);
+        if changed {
+            sync_header_sign_id_property(win_state);
+        }
+    }
+    build_insertion_popup_response(
+        win_state,
+        "popup",
+        changed,
+        if changed {
+            "Updated insertion layout".to_string()
+        } else {
+            String::new()
+        },
+        changed,
+        &*provider,
+        glyph_cache,
+        data_dir,
+    )
+}
+
+#[tauri::command]
+pub(crate) fn editor_select_insertion(
+    app: tauri::AppHandle,
+    window: tauri::Window,
+    editor_mgr: tauri::State<EditorManagerState>,
+    glyphs_state: tauri::State<GlyphProviderState>,
+    sign_db_state: tauri::State<SignDatabaseState>,
+    index: usize,
+) -> Result<EditorInsertionResponse, String> {
+    let glossary = app
+        .try_state::<GlossaryState>()
+        .map(|g| Arc::clone(&g.glossary));
+    let data_dir = default_glyph_data_dir(Some(&app));
+    let mut guard = editor_mgr
+        .0
+        .lock()
+        .map_err(|e| format!("Editor lock error: {e}"))?;
+    let win_state = ensure_editor_window(
+        &mut guard,
+        window.label(),
+        Arc::clone(&sign_db_state.0),
+        glossary,
+    );
+    let res = select_insertion_helper(win_state, index, &glyphs_state.0, data_dir)?;
+    sync_editor_menus(&app, win_state);
+    Ok(res)
+}
+
+pub(crate) fn select_insertion_direction_helper(
+    win_state: &mut EditorWindowState,
+    direction: &str,
+    glyph_cache: &Mutex<GlyphProviderCache>,
+    data_dir: PathBuf,
+) -> Result<EditorInsertionResponse, String> {
+    let dir = jsesh_rust::shared_vocabulary::InsertionDirection::from_code(direction.trim())
+        .ok_or_else(|| format!("Unknown insertion direction: {direction}"))?;
+    let provider = load_overlay_provider(glyph_cache, &data_dir, win_state.user_glyph_dir.clone())?;
+    let mut changed = false;
+    if let Some(mut ins_state) = win_state.insertion_session.take() {
+        changed = jsesh_rust::editor::select_insertion_direction(
+            &mut ins_state,
+            &mut win_state.session,
+            dir,
+        );
+        win_state.insertion_session = Some(ins_state);
+        if changed {
+            sync_header_sign_id_property(win_state);
+        }
+    }
+    build_insertion_popup_response(
+        win_state,
+        "popup",
+        changed,
+        if changed {
+            format!("Insertion direction: {}", dir.code())
+        } else {
+            String::new()
+        },
+        changed,
+        &*provider,
+        glyph_cache,
+        data_dir,
+    )
+}
+
+#[tauri::command]
+pub(crate) fn editor_select_insertion_direction(
+    app: tauri::AppHandle,
+    window: tauri::Window,
+    editor_mgr: tauri::State<EditorManagerState>,
+    glyphs_state: tauri::State<GlyphProviderState>,
+    sign_db_state: tauri::State<SignDatabaseState>,
+    direction: String,
+) -> Result<EditorInsertionResponse, String> {
+    let glossary = app
+        .try_state::<GlossaryState>()
+        .map(|g| Arc::clone(&g.glossary));
+    let data_dir = default_glyph_data_dir(Some(&app));
+    let mut guard = editor_mgr
+        .0
+        .lock()
+        .map_err(|e| format!("Editor lock error: {e}"))?;
+    let win_state = ensure_editor_window(
+        &mut guard,
+        window.label(),
+        Arc::clone(&sign_db_state.0),
+        glossary,
+    );
+    let res =
+        select_insertion_direction_helper(win_state, &direction, &glyphs_state.0, data_dir)?;
+    sync_editor_menus(&app, win_state);
+    Ok(res)
+}
+
+pub(crate) fn change_insertion_enlargement_helper(
+    win_state: &mut EditorWindowState,
+    delta_dw: i32,
+    delta_dh: i32,
+    glyph_cache: &Mutex<GlyphProviderCache>,
+    data_dir: PathBuf,
+) -> Result<EditorInsertionResponse, String> {
+    let provider = load_overlay_provider(glyph_cache, &data_dir, win_state.user_glyph_dir.clone())?;
+    let embedded =
+        jsesh_rust::embedded_signs::embedded_signs_from_map(&win_state.header_properties);
+    let embedded_opt = (!embedded.signs.is_empty()).then_some(&embedded);
+    let overlay =
+        jsesh_rust::render::glyph_drawer::EmbeddedGlyphOverlay::new(&*provider, embedded_opt);
+    let mut changed = false;
+    if let Some(mut ins_state) = win_state.insertion_session.take() {
+        changed = jsesh_rust::editor::change_insertion_enlargement_with_glyphs(
+            &mut ins_state,
+            &mut win_state.session,
+            delta_dw,
+            delta_dh,
+            &overlay,
+        );
+        win_state.insertion_session = Some(ins_state);
+        if changed {
+            sync_header_sign_id_property(win_state);
+        }
+    }
+    build_insertion_popup_response(
+        win_state,
+        "popup",
+        changed,
+        if changed {
+            "Updated insertion enlargement".to_string()
+        } else {
+            String::new()
+        },
+        changed,
+        &*provider,
+        glyph_cache,
+        data_dir,
+    )
+}
+
+#[tauri::command]
+pub(crate) fn editor_change_insertion_enlargement(
+    app: tauri::AppHandle,
+    window: tauri::Window,
+    editor_mgr: tauri::State<EditorManagerState>,
+    glyphs_state: tauri::State<GlyphProviderState>,
+    sign_db_state: tauri::State<SignDatabaseState>,
+    delta_dw: i32,
+    delta_dh: i32,
+) -> Result<EditorInsertionResponse, String> {
+    let glossary = app
+        .try_state::<GlossaryState>()
+        .map(|g| Arc::clone(&g.glossary));
+    let data_dir = default_glyph_data_dir(Some(&app));
+    let mut guard = editor_mgr
+        .0
+        .lock()
+        .map_err(|e| format!("Editor lock error: {e}"))?;
+    let win_state = ensure_editor_window(
+        &mut guard,
+        window.label(),
+        Arc::clone(&sign_db_state.0),
+        glossary,
+    );
+    let res = change_insertion_enlargement_helper(
+        win_state,
+        delta_dw,
+        delta_dh,
+        &glyphs_state.0,
+        data_dir,
+    )?;
+    sync_editor_menus(&app, win_state);
+    Ok(res)
+}
+
+pub(crate) fn cancel_insertion_helper(
+    win_state: &mut EditorWindowState,
+    glyph_cache: &Mutex<GlyphProviderCache>,
+    data_dir: PathBuf,
+) -> Result<EditorSnapshot, String> {
+    let mut changed = false;
+    if let Some(mut ins_state) = win_state.insertion_session.take() {
+        changed =
+            jsesh_rust::editor::cancel_choice_of_insertion(&mut ins_state, &mut win_state.session);
+        if changed {
+            sync_header_sign_id_property(win_state);
+        }
+    }
+    build_editor_snapshot(win_state, changed, glyph_cache, data_dir)
+}
+
+#[tauri::command]
+pub(crate) fn editor_cancel_insertion(
+    app: tauri::AppHandle,
+    window: tauri::Window,
+    editor_mgr: tauri::State<EditorManagerState>,
+    glyphs_state: tauri::State<GlyphProviderState>,
+    sign_db_state: tauri::State<SignDatabaseState>,
+) -> Result<EditorSnapshot, String> {
+    let glossary = app
+        .try_state::<GlossaryState>()
+        .map(|g| Arc::clone(&g.glossary));
+    let data_dir = default_glyph_data_dir(Some(&app));
+    let mut guard = editor_mgr
+        .0
+        .lock()
+        .map_err(|e| format!("Editor lock error: {e}"))?;
+    let win_state = ensure_editor_window(
+        &mut guard,
+        window.label(),
+        Arc::clone(&sign_db_state.0),
+        glossary,
+    );
+    let res = cancel_insertion_helper(win_state, &glyphs_state.0, data_dir)?;
+    sync_editor_menus(&app, win_state);
+    Ok(res)
 }

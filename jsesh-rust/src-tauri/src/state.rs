@@ -64,6 +64,7 @@ pub(crate) struct EditorWindowState {
     pub(crate) font_preferences: Option<jsesh_rust::render::style::FontPreferences>,
     pub(crate) justified: bool,
     pub(crate) last_found_index: Option<usize>,
+    pub(crate) insertion_session: Option<jsesh_rust::editor::InsertionSessionState>,
 }
 
 #[derive(Default)]

@@ -164,6 +164,7 @@ fn main() {
             editor_commands::can_redo_command,
             export_commands::render_to_svg,
             export_commands::render_mdc_to_svg,
+            export_commands::render_mdc_batch_to_svg,
             export_commands::export_to_unicode,
             export_commands::export_to_png_base64,
             export_commands::export_document_file,
@@ -205,6 +206,13 @@ fn main() {
             editor_commands::serialize_group_from_visual_editor_command,
             editor_commands::editor_find_in_document,
             editor_commands::editor_reset_find,
+            editor_commands::editor_prepare_possibilities,
+            editor_commands::editor_select_possibility,
+            editor_commands::editor_prepare_or_group_insertion,
+            editor_commands::editor_select_insertion,
+            editor_commands::editor_select_insertion_direction,
+            editor_commands::editor_change_insertion_enlargement,
+            editor_commands::editor_cancel_insertion,
             documents::export_text_library_command,
             export_commands::copy_formatted_to_clipboard_command,
             font_metrics::font_metrics_targets,
@@ -1269,5 +1277,66 @@ mod tests {
         assert!(mdc_after_recovery.contains("N35"));
 
         let _ = std::fs::remove_dir_all(&temp_dir);
+    }
+
+    #[test]
+    fn tauri_possibilities_batch_svg_and_interactive_insertion_flow() {
+        let sign_db = shared_sign_database().expect("sign database");
+        let mut windows = HashMap::new();
+        let win = ensure_editor_window(&mut windows, "main", Arc::clone(&sign_db), None);
+        let glyph_cache = Mutex::new(GlyphProviderCache::default());
+        let data_dir = default_glyph_data_dir(None);
+
+        // 1. Possibility popup prepare & select + batch SVG thumbnails
+        win.session.type_character("n");
+        let prep = prepare_possibilities_helper(win, &glyph_cache, data_dir.clone())
+            .expect("prepare possibilities");
+        assert!(prep.ready);
+        assert!(prep.candidates.len() > 1);
+        assert_eq!(prep.selected_index, 0);
+
+        let provider = {
+            let mut g = glyph_cache.lock().unwrap();
+            g.get_or_load(data_dir.clone(), None).unwrap()
+        };
+        let thumbs = render_mdc_batch_to_svg_helper(
+            &*provider,
+            &win.header_properties,
+            None,
+            &prep.candidates[..prep.candidates.len().min(3)],
+            Some(28.0),
+        );
+        assert!(!thumbs.is_empty());
+
+        // 2. Two-mode group.insert: first groups, second opens popup with SVG choices
+        assert!(win.session.set_mdc("D21-X1", false));
+        win.session.move_caret_path(vec![2], false);
+        let first_call =
+            prepare_or_group_insertion_helper(win, &glyph_cache, data_dir.clone())
+                .expect("group as insertion");
+        assert_eq!(first_call.mode, "grouped");
+        assert!(first_call.applied);
+
+        let second_call =
+            prepare_or_group_insertion_helper(win, &glyph_cache, data_dir.clone())
+                .expect("open insertion popup");
+        assert_eq!(second_call.mode, "popup");
+        assert!(!second_call.choices.is_empty());
+        assert!(second_call.choices.iter().all(|c| !c.svg.is_empty()));
+
+        let dir_res = select_insertion_direction_helper(win, "be", &glyph_cache, data_dir.clone())
+            .expect("select be direction");
+        assert!(dir_res.snapshot.state.mdc.contains("dir=be"));
+
+        let enl_res =
+            change_insertion_enlargement_helper(win, 10, 5, &glyph_cache, data_dir.clone())
+                .expect("change enlargement");
+        assert_eq!(enl_res.dw, 10);
+        assert_eq!(enl_res.dh, 5);
+        assert!(enl_res.snapshot.state.mdc.contains("dw=10"));
+
+        let canceled =
+            cancel_insertion_helper(win, &glyph_cache, data_dir).expect("cancel insertion");
+        assert_eq!(canceled.state.mdc, first_call.snapshot.state.mdc);
     }
 }

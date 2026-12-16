@@ -91,6 +91,7 @@
       <span class="menu-item">Insert</span>
       <div class="menu-dropdown">
         <button @click="$emit('execute-command', 'insert.choose_sign')">Choose Sign from List…</button>
+        <button @click="$emit('execute-command', 'insert.choose_possibility')">Choose Possibility…</button>
         <div class="menu-submenu">
           <button>Input Mode ▸</button>
           <div class="menu-submenu-items">

@@ -35,12 +35,40 @@
         }"
       ></div>
     </div>
+    <CaretShadingPopup
+      :visible="shadingPopup.visible"
+      :anchor-rect="shadingPopup.anchorRect"
+      @select-mask="onShadingSelectMask"
+      @shade-zone="onShadingShadeZone"
+      @close="closeShadingPopup"
+    />
+    <ChoiceGridPopup
+      :visible="choicePopup.visible"
+      :kind="choicePopup.kind"
+      :anchor-rect="choicePopup.anchorRect"
+      :items="choicePopup.items"
+      :all-choices="choicePopup.allChoices"
+      :selected-index="choicePopup.selectedIndex"
+      :selected-direction="choicePopup.selectedDirection"
+      :dw="choicePopup.dw"
+      :dh="choicePopup.dh"
+      :uses-dw="choicePopup.usesDw"
+      :uses-dh="choicePopup.usesDh"
+      @preview-index="onChoicePreviewIndex"
+      @commit="onChoiceCommit"
+      @cancel="onChoiceCancel"
+      @blur-close="onChoiceBlurClose"
+      @select-direction="onSelectInsertionDirection"
+      @change-enlargement="onChangeInsertionEnlargement"
+    />
   </div>
 </template>
 
 <script setup>
 import { nextTick, onMounted, onUnmounted, ref, watch } from 'vue'
 import { invoke } from '@tauri-apps/api/core'
+import CaretShadingPopup from './CaretShadingPopup.vue'
+import ChoiceGridPopup from './ChoiceGridPopup.vue'
 
 const props = defineProps({
   cadratHeight: { type: Number, default: 45 },
@@ -70,6 +98,24 @@ const selectionBoxes = ref([])
 const isRightToLeft = ref(false)
 const isVertical = ref(false)
 const isJustified = ref(false)
+const shadingPopup = ref({
+  visible: false,
+  anchorRect: { left: 0, top: 0, right: 0, bottom: 0 },
+})
+const choicePopup = ref({
+  visible: false,
+  kind: 'possibilities',
+  anchorRect: { left: 0, top: 0, right: 0, bottom: 0 },
+  items: [],
+  allChoices: [],
+  selectedIndex: 0,
+  originalIndex: 0,
+  dw: 0,
+  dh: 0,
+  usesDw: false,
+  usesDh: false,
+  selectedDirection: '',
+})
 const state = ref({
   mdc: '',
   code: '',
@@ -176,8 +222,242 @@ const willSessionHandleKey = (e) => {
   return [...e.key].length === 1 && !e.altKey
 }
 
+const getCaretAnchorRect = () => {
+  const rect = caretRef.value?.getBoundingClientRect?.()
+  if (rect && (rect.width > 0 || rect.height > 0)) {
+    return {
+      left: rect.left,
+      top: rect.top,
+      right: rect.right,
+      bottom: rect.bottom,
+    }
+  }
+  const fallback = surfaceRef.value?.getBoundingClientRect?.()
+  return {
+    left: fallback?.left ?? 24,
+    top: fallback?.top ?? 24,
+    right: fallback?.left ?? 24,
+    bottom: (fallback?.top ?? 24) + 24,
+  }
+}
+
+const closePopups = () => {
+  shadingPopup.value.visible = false
+  choicePopup.value.visible = false
+}
+
+const openCaretShadingPopup = async () => {
+  if (!isTauri()) return
+  closePopups()
+  await nextTick()
+  shadingPopup.value = {
+    visible: true,
+    anchorRect: getCaretAnchorRect(),
+  }
+}
+
+const closeShadingPopup = () => {
+  shadingPopup.value.visible = false
+  focus()
+}
+
+const onShadingSelectMask = async (mask) => {
+  shadingPopup.value.visible = false
+  await mutate('applyShadingMask', mask)
+  focus()
+}
+
+const onShadingShadeZone = async (shaded) => {
+  shadingPopup.value.visible = false
+  await mutate('shadeZone', !!shaded)
+  focus()
+}
+
+const buildInsertionItems = (choices) =>
+  (Array.isArray(choices) ? choices : []).map((choice, idx) => ({
+    key: `${choice.direction}-${choice.target}-${idx}`,
+    label: `${choice.direction} ${choice.scalePercent}%`,
+    svg: choice.svg || '',
+    fits: !!choice.fits,
+    choice,
+  }))
+
+const applyInsertionPopupResponse = async (res, { setOriginal = false } = {}) => {
+  if (res?.snapshot) applySnapshot(res.snapshot)
+  const choices = Array.isArray(res?.choices) ? res.choices : []
+  const selectedIndex = Number.isInteger(res?.selectedIndex) ? res.selectedIndex : 0
+  const selected = choices[selectedIndex] || null
+  await nextTick()
+  choicePopup.value = {
+    visible: choices.length > 0,
+    kind: 'insertion',
+    anchorRect: getCaretAnchorRect(),
+    items: buildInsertionItems(choices),
+    allChoices: choices,
+    selectedIndex,
+    originalIndex: setOriginal ? selectedIndex : choicePopup.value.originalIndex,
+    dw: Number.isFinite(res?.dw) ? res.dw : 0,
+    dh: Number.isFinite(res?.dh) ? res.dh : 0,
+    usesDw: !!selected?.usesDw,
+    usesDh: !!selected?.usesDh,
+    selectedDirection: selected?.direction || '',
+  }
+}
+
+const preparePossibilities = () => {
+  if (!isTauri()) return Promise.resolve({ ready: false })
+  closePopups()
+  return enqueue(async () => {
+    const res = await invoke('editor_prepare_possibilities')
+    if (res?.snapshot) applySnapshot(res.snapshot)
+    if (!res?.ready || !Array.isArray(res.candidates) || res.candidates.length === 0) {
+      return { ready: false }
+    }
+    const svgMap = await invoke('render_mdc_batch_to_svg', {
+      mdcs: res.candidates,
+      cadratHeight: props.cadratHeight || 45,
+    })
+    await nextTick()
+    const idx = Number.isInteger(res.selectedIndex) ? res.selectedIndex : 0
+    choicePopup.value = {
+      visible: true,
+      kind: 'possibilities',
+      anchorRect: getCaretAnchorRect(),
+      items: res.candidates.map((mdc) => ({
+        key: mdc,
+        label: mdc,
+        svg: svgMap?.[mdc] || '',
+        fits: true,
+      })),
+      allChoices: [],
+      selectedIndex: idx,
+      originalIndex: idx,
+      dw: 0,
+      dh: 0,
+      usesDw: false,
+      usesDh: false,
+      selectedDirection: '',
+    }
+    return { ready: true, count: res.candidates.length }
+  })
+}
+
+const groupAsInsertion = () => {
+  if (!isTauri()) return Promise.resolve({ mode: 'noop', applied: false, message: '', snapshot: null })
+  closePopups()
+  return enqueue(async () => {
+    const res = await invoke('editor_prepare_or_group_insertion')
+    if (res?.mode === 'popup') {
+      await applyInsertionPopupResponse(res, { setOriginal: true })
+      return res
+    }
+    if (res?.snapshot) applySnapshot(res.snapshot)
+    return res
+  })
+}
+
+const onChoicePreviewIndex = (idx) => {
+  if (!isTauri() || !choicePopup.value.visible) return
+  const kind = choicePopup.value.kind
+  choicePopup.value.selectedIndex = idx
+  if (kind === 'insertion') {
+    const selected = choicePopup.value.allChoices[idx]
+    if (selected) {
+      choicePopup.value.selectedDirection = selected.direction || ''
+      choicePopup.value.usesDw = !!selected.usesDw
+      choicePopup.value.usesDh = !!selected.usesDh
+    }
+  }
+  enqueue(async () => {
+    if (kind === 'possibilities') {
+      const snap = await invoke('editor_select_possibility', { index: idx })
+      if (snap) applySnapshot(snap)
+    } else if (kind === 'insertion') {
+      const res = await invoke('editor_select_insertion', { index: idx })
+      if (res?.mode === 'popup') {
+        await applyInsertionPopupResponse(res)
+      } else if (res?.snapshot) {
+        applySnapshot(res.snapshot)
+      }
+    }
+  })
+}
+
+const onChoiceCommit = () => {
+  choicePopup.value.visible = false
+  focus()
+}
+
+const onChoiceCancel = () => {
+  const kind = choicePopup.value.kind
+  const orig = choicePopup.value.originalIndex
+  choicePopup.value.visible = false
+  if (isTauri()) {
+    enqueue(async () => {
+      if (kind === 'possibilities') {
+        const snap = await invoke('editor_select_possibility', { index: orig })
+        if (snap) applySnapshot(snap)
+      } else if (kind === 'insertion') {
+        const snap = await invoke('editor_cancel_insertion')
+        if (snap) applySnapshot(snap)
+      }
+    })
+  }
+  focus()
+}
+
+const onChoiceBlurClose = () => {
+  choicePopup.value.visible = false
+}
+
+const onSelectInsertionDirection = (direction) => {
+  if (!isTauri() || !choicePopup.value.visible || choicePopup.value.kind !== 'insertion') return
+  enqueue(async () => {
+    const res = await invoke('editor_select_insertion_direction', { direction })
+    if (res?.mode === 'popup') {
+      await applyInsertionPopupResponse(res)
+    }
+  })
+}
+
+const onChangeInsertionEnlargement = ({ deltaDw = 0, deltaDh = 0 }) => {
+  if (!isTauri() || !choicePopup.value.visible || choicePopup.value.kind !== 'insertion') return
+  enqueue(async () => {
+    const res = await invoke('editor_change_insertion_enlargement', { deltaDw, deltaDh })
+    if (res?.mode === 'popup') {
+      await applyInsertionPopupResponse(res)
+    }
+  })
+}
+
 const onKeyDown = (e) => {
   if (!isTauri()) return
+  if (shadingPopup.value.visible || choicePopup.value.visible) return
+  if (
+    e.key === ' ' &&
+    e.shiftKey &&
+    !e.ctrlKey &&
+    !e.metaKey &&
+    !e.altKey &&
+    state.value.inputMode === 'HIEROGLYPHS'
+  ) {
+    e.preventDefault()
+    e.stopPropagation()
+    preparePossibilities()
+    return
+  }
+  if (
+    e.key === '#' &&
+    !e.ctrlKey &&
+    !e.metaKey &&
+    !e.altKey &&
+    state.value.inputMode === 'HIEROGLYPHS'
+  ) {
+    e.preventDefault()
+    e.stopPropagation()
+    openCaretShadingPopup()
+    return
+  }
   if (!willSessionHandleKey(e)) return
   e.preventDefault()
   if ((e.ctrlKey || e.metaKey) && ['z', 'y'].includes(e.key.toLowerCase())) {
@@ -250,6 +530,7 @@ const onWindowMouseUp = () => {
 }
 
 const onMouseDown = (e) => {
+  closePopups()
   if (e.button !== 0) return
   e.preventDefault()
   surfaceRef.value?.focus()
@@ -478,6 +759,9 @@ defineExpose({
   setJustified,
   toggleJustified,
   mutate,
+  preparePossibilities,
+  groupAsInsertion,
+  closePopups,
   getSelectedMdc,
   getTargetGroupMdc,
   getCurrentZone,

@@ -1475,7 +1475,7 @@ impl<'a> Layout<'a> {
     }
 }
 
-fn mirror_outlines(outlines: Vec<Outline>, width: f64) -> Vec<Outline> {
+pub(crate) fn mirror_outlines(outlines: Vec<Outline>, width: f64) -> Vec<Outline> {
     outlines
         .into_iter()
         .map(|o| Outline {

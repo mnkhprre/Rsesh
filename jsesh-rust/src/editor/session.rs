@@ -155,12 +155,14 @@ struct Retry {
     scope_path: Vec<usize>,
     start: usize,
     end: usize,
+    inner_caret_path: Option<Vec<usize>>,
 }
 
 #[derive(Debug, Clone)]
 struct Snapshot {
     text: HieroglyphicText,
     caret_path: Vec<usize>,
+    sign_ids: SignIdManager,
 }
 
 pub struct EditorSession {
@@ -442,9 +444,12 @@ impl EditorSession {
 
     /// Enclosing zones around the caret, innermost first.
     fn enclosing_zones(&self) -> Vec<&crate::model::Zone> {
+        self.enclosing_zones_at_path(&self.caret_path)
+    }
+
+    fn enclosing_zones_at_path(&self, path: &[usize]) -> Vec<&crate::model::Zone> {
         let mut zones = Vec::new();
         let mut current: &[TopItem] = &self.text.top_items;
-        let path = &self.caret_path;
         let mut idx = 0usize;
         while idx + 1 < path.len() {
             let item_idx = path[idx];
@@ -461,17 +466,47 @@ impl EditorSession {
                     current = &c.text.top_items;
                     idx += 2;
                 }
+                TopItem::SubCadrat(s) if path.get(idx + 1) == Some(&0) => {
+                    current = &s.content;
+                    idx += 2;
+                }
+                TopItem::Philology(p) if path.get(idx + 1) == Some(&0) => {
+                    current = &p.content;
+                    idx += 2;
+                }
+                TopItem::Insert(ins) if path.get(idx + 1).is_some_and(|&s| s <= 1) => {
+                    current = if path[idx + 1] == 0 {
+                        &ins.first_items
+                    } else {
+                        &ins.second_items
+                    };
+                    idx += 2;
+                }
+                TopItem::Stack(st) if path.get(idx + 1).is_some_and(|&s| s <= 1) => {
+                    current = if path[idx + 1] == 0 {
+                        &st.first_items
+                    } else {
+                        &st.second_items
+                    };
+                    idx += 2;
+                }
                 TopItem::Cadrat(cad) if idx + 4 < path.len() => {
                     let r = path[idx + 1];
                     let e = path[idx + 2];
                     let slot = path[idx + 3];
-                    let Some(hb) = cad.h_boxes.get(r) else {
-                        break;
-                    };
-                    let Some(el) = hb.elements.get(e) else {
+                    let Some(el) = (if !cad.h_boxes.is_empty() {
+                        cad.h_boxes.get(r).and_then(|hb| hb.elements.get(e))
+                    } else if r == 0 {
+                        cad.children.get(e)
+                    } else {
+                        None
+                    }) else {
                         break;
                     };
                     match el {
+                        TopItem::Cartouche(cart) if slot == 0 => current = &cart.text.top_items,
+                        TopItem::SubCadrat(sub) if slot == 0 => current = &sub.content,
+                        TopItem::Philology(p) if slot == 0 => current = &p.content,
                         TopItem::Insert(ins) if slot <= 1 => {
                             current = if slot == 0 {
                                 &ins.first_items
@@ -520,9 +555,9 @@ impl EditorSession {
             .unwrap_or(TextOrientation::Horizontal)
     }
 
-    /// Effective text direction at the caret, matching `JMDCEditorWorkflow.getTextDirectionAtCaret`.
-    pub fn text_direction_at_caret(&self) -> TextDirection {
-        for zone in self.enclosing_zones() {
+    /// Effective text direction at a specific path, matching `VisualArrowKeyPolicy.directionAt`.
+    pub fn text_direction_at_path(&self, path: &[usize]) -> TextDirection {
+        for zone in self.enclosing_zones_at_path(path) {
             for (name, val) in zone.properties.layout_settings.iter().rev() {
                 if name == "dir" {
                     if let crate::layout_settings::SettingValue::Direction(d) = *val {
@@ -543,10 +578,15 @@ impl EditorSession {
             .unwrap_or(TextDirection::LeftToRight)
     }
 
+    /// Effective text direction at the caret, matching `JMDCEditorWorkflow.getTextDirectionAtCaret`.
+    pub fn text_direction_at_caret(&self) -> TextDirection {
+        self.text_direction_at_path(&self.caret_path)
+    }
+
     pub fn arrow_context(&self) -> ArrowContext {
         ArrowContext {
-            is_right_to_left: self.is_right_to_left(),
-            is_vertical: self.is_vertical(),
+            is_right_to_left: self.text_direction_at_caret() == TextDirection::RightToLeft,
+            is_vertical: self.text_orientation_at_caret() == TextOrientation::Vertical,
         }
     }
 
@@ -1077,10 +1117,24 @@ impl EditorSession {
             };
             self.save_for_undo();
             if !self.is_in_scope_gap() && items.iter().all(is_cadrat_groupable) {
+                let orig_caret_path = self.caret_path.clone();
                 if self.try_inner_insert_items(&items) {
+                    let prev_sep = self.separator.clone();
                     self.code.clear();
                     self.separator = separator.to_string();
-                    self.retry = None;
+                    self.retry = if cycle && candidates.len() > 1 {
+                        Some(Retry {
+                            candidates,
+                            index: 0,
+                            separator: prev_sep,
+                            scope_path: Vec::new(),
+                            start: 0,
+                            end: 0,
+                            inner_caret_path: Some(orig_caret_path),
+                        })
+                    } else {
+                        None
+                    };
                     return EditorChange { layout: true };
                 }
             }
@@ -1096,6 +1150,7 @@ impl EditorSession {
                     scope_path,
                     start,
                     end,
+                    inner_caret_path: None,
                 });
             }
             self.code.clear();
@@ -1113,33 +1168,82 @@ impl EditorSession {
     }
 
     pub fn next_possibility(&mut self) -> bool {
-        let Some(retry) = self.retry.clone() else {
+        let Some(retry) = &self.retry else {
             return false;
         };
+        if retry.candidates.is_empty() {
+            return false;
+        }
+        let next_index = (retry.index + 1) % retry.candidates.len();
+        self.select_possibility(next_index)
+    }
+
+    /// Prepares the interactive possibility grid (`Shift+Space`).
+    ///
+    /// Commits any pending code first (with cycling enabled), then returns all
+    /// candidate MdC strings and the active index when multiple possibilities exist.
+    pub fn prepare_choice_of_possibility(&mut self) -> Option<(Vec<String>, usize, bool)> {
+        if self.input_mode != InputMode::Hieroglyphs {
+            return None;
+        }
+        let mut layout_changed = false;
+        if !self.code.is_empty() {
+            layout_changed = self.accept(" ", true, true).layout;
+        }
+        if !self.code.is_empty() || self.separator != " " {
+            return None;
+        }
+        let retry = self.retry.as_ref()?;
+        if retry.candidates.len() < 2 || self.undo_stack.is_empty() {
+            return None;
+        }
+        Some((retry.candidates.clone(), retry.index, layout_changed))
+    }
+
+    /// Replaces the currently retried insertion with `retry.candidates[index]`,
+    /// preserving the active `Retry` state so further selections or `Space` cycling continue cleanly.
+    pub fn select_possibility(&mut self, index: usize) -> bool {
+        let Some(mut retry) = self.retry.clone() else {
+            return false;
+        };
+        if index >= retry.candidates.len() {
+            return false;
+        }
+        if index == retry.index {
+            return true;
+        }
         let Some(previous) = self.undo_stack.last().cloned() else {
             return false;
         };
-        let index = (retry.index + 1) % retry.candidates.len();
         let Some(items) = self.read(&retry.candidates[index]) else {
             return true;
         };
         self.text = previous.text;
-        self.insert_and_group_in_scope(
-            &retry.scope_path,
-            retry.start,
-            retry.end,
-            &items,
-            &retry.separator,
-        );
-        self.retry = Some(Retry {
-            candidates: retry.candidates,
-            index,
-            separator: retry.separator,
-            scope_path: retry.scope_path,
-            start: retry.start,
-            end: retry.end,
-        });
+        self.sign_ids = previous.sign_ids;
+        if let Some(orig_caret_path) = &retry.inner_caret_path {
+            self.caret_path = canonicalize_path(&self.text, orig_caret_path, self.granularity);
+            self.mark_path = None;
+            if !self.try_inner_insert_items(&items) {
+                self.snap_to_scope_after_quadrat_if_inner();
+                let (scope_path, start, end) = self.effective_scope_selection();
+                self.insert_and_group_in_scope(&scope_path, start, end, &items, &retry.separator);
+            }
+        } else {
+            self.insert_and_group_in_scope(
+                &retry.scope_path,
+                retry.start,
+                retry.end,
+                &items,
+                &retry.separator,
+            );
+        }
+        retry.index = index;
+        self.retry = Some(retry);
         true
+    }
+
+    pub fn clear_retry(&mut self) {
+        self.retry = None;
     }
 
     pub fn type_character(&mut self, character: &str) -> EditorChange {
@@ -1419,21 +1523,105 @@ impl EditorSession {
 
     pub fn move_key(&mut self, key: &str, extend: bool) -> Option<EditorChange> {
         if key.starts_with("Arrow") {
-            let command = self.arrow_policy.resolve(key, &self.arrow_context())?;
+            let ctx = self.arrow_context();
+            let command = self.arrow_policy.resolve(key, &ctx)?;
             let target_path = match command {
-                ArrowCommand::Next => self.adjacent_stop_path(1),
-                ArrowCommand::Previous => self.adjacent_stop_path(-1),
+                ArrowCommand::Next | ArrowCommand::Previous => {
+                    let delta = if command == ArrowCommand::Next { 1 } else { -1 };
+                    let normal = self.adjacent_stop_path(delta);
+                    if matches!(self.arrow_policy, ArrowKeyPolicy::Visual)
+                        && !ctx.is_vertical
+                        && matches!(key, "ArrowLeft" | "ArrowRight")
+                    {
+                        self.zone_boundary_target(
+                            &normal,
+                            key == "ArrowRight",
+                            command == ArrowCommand::Next,
+                        )
+                        .unwrap_or(normal)
+                    } else {
+                        normal
+                    }
+                }
                 ArrowCommand::NextLine => self.vertical_position(true),
                 ArrowCommand::PreviousLine => self.vertical_position(false),
             };
             return Some(self.move_caret_path(target_path, extend));
         }
-        let target_path = match key {
-            "Home" => vec![0],
-            "End" => vec![self.text.top_items.len()],
+        let scope_path = self.active_scope_path();
+        let local_target = match key {
+            "Home" => {
+                let items =
+                    resolve_scope_items(&self.text, &scope_path).unwrap_or(&self.text.top_items);
+                let local = self.caret().min(items.len());
+                scope_line_start(items, local)
+            }
+            "End" => {
+                let items =
+                    resolve_scope_items(&self.text, &scope_path).unwrap_or(&self.text.top_items);
+                let local = self.caret().min(items.len());
+                scope_line_end(items, local)
+            }
             _ => return None,
         };
+        let mut target_path = scope_path;
+        target_path.push(local_target);
         Some(self.move_caret_path(target_path, extend))
+    }
+
+    /// Visual horizontal boundary adjustment when crossing into or out of a zone whose
+    /// direction differs from the surrounding text (`VisualArrowKeyPolicy.zoneBoundaryTarget`).
+    fn zone_boundary_target(
+        &self,
+        normal: &[usize],
+        to_right: bool,
+        forward: bool,
+    ) -> Option<Vec<usize>> {
+        let from = &self.caret_path;
+        let source = active_scope_prefix(&self.text, from);
+        let destination = active_scope_prefix(&self.text, normal);
+        if source == destination {
+            return None;
+        }
+        if is_zone_scope(&self.text, &source) && !normal.starts_with(&source) {
+            // Leaving a zone.
+            let outer = &source[..source.len() - 2];
+            let index = source[source.len() - 2];
+            let mut outer_pos = outer.to_vec();
+            outer_pos.push(index);
+            let inner_ltr = self.text_direction_at_path(from) == TextDirection::LeftToRight;
+            let outer_ltr = self.text_direction_at_path(&outer_pos) == TextDirection::LeftToRight;
+            if inner_ltr == outer_ltr {
+                return None;
+            }
+            let outer_forward = to_right == outer_ltr;
+            let mut target = outer.to_vec();
+            target.push(if outer_forward { index + 1 } else { index });
+            return Some(target);
+        }
+        if !from.starts_with(&destination) {
+            // Entering a zone: find outermost scope in `destination` chain not containing `from`.
+            let chain = scope_chain(&self.text, normal);
+            if let Some(entered) = chain.into_iter().find(|sc| !from.starts_with(sc)) {
+                if is_zone_scope(&self.text, &entered) {
+                    let count = resolve_scope_items(&self.text, &entered)
+                        .map(|items| items.len())
+                        .unwrap_or(0);
+                    let mut entered_pos = entered.clone();
+                    entered_pos.push(0);
+                    let inner_ltr =
+                        self.text_direction_at_path(&entered_pos) == TextDirection::LeftToRight;
+                    let outer_ltr =
+                        self.text_direction_at_path(from) == TextDirection::LeftToRight;
+                    if inner_ltr != outer_ltr {
+                        let mut target = entered;
+                        target.push(if forward { count } else { 0 });
+                        return Some(target);
+                    }
+                }
+            }
+        }
+        None
     }
 
     /// The stop `delta` places from the caret, in text order.
@@ -1517,7 +1705,47 @@ impl EditorSession {
             self.mark_path = None;
         }
         self.retry = None;
+        self.follow_caret();
         EditorChange { layout }
+    }
+
+    /// Adapts `input_mode` to the element around the caret after explicit cursor moves
+    /// (`JMDCEditorWorkflow.followCaret`).
+    fn follow_caret(&mut self) {
+        if !self.is_in_scope_gap() {
+            self.input_mode = InputMode::Hieroglyphs;
+            return;
+        }
+        let scope_path = self.active_scope_path();
+        let Some(items) = resolve_scope_items(&self.text, &scope_path) else {
+            return;
+        };
+        let c = self.caret();
+        let reference = c
+            .checked_sub(1)
+            .and_then(|idx| items.get(idx))
+            .filter(|item| !item.is_break())
+            .or_else(|| items.get(c));
+        match reference {
+            Some(TopItem::AlphabeticText(a)) => {
+                if let Some(mode) = match a.script.as_deref() {
+                    Some("l") | None => Some(InputMode::Latin),
+                    Some("i") => Some(InputMode::Italic),
+                    Some("b") => Some(InputMode::Bold),
+                    Some("t") => Some(InputMode::Transliteration),
+                    _ => None,
+                } {
+                    self.input_mode = mode;
+                }
+            }
+            Some(TopItem::Superscript(_)) => {
+                self.input_mode = InputMode::LineNumber;
+            }
+            Some(item) if is_cadrat_groupable(item) => {
+                self.input_mode = InputMode::Hieroglyphs;
+            }
+            _ => {}
+        }
     }
 
     pub fn select_all(&mut self) -> EditorChange {
@@ -1803,6 +2031,32 @@ impl EditorSession {
         true
     }
 
+    pub fn replace_range_in_scope_undoable(
+        &mut self,
+        scope_path: &[usize],
+        start: usize,
+        end: usize,
+        items: &[TopItem],
+    ) {
+        self.clear_code();
+        self.retry = None;
+        self.save_for_undo();
+        self.replace_range_in_scope(scope_path, start, end, items);
+    }
+
+    pub fn revert_last_undo_step(&mut self) -> bool {
+        let Some(previous) = self.undo_stack.pop() else {
+            return false;
+        };
+        self.text = previous.text;
+        self.sign_ids = previous.sign_ids;
+        self.caret_path = canonicalize_path(&self.text, &previous.caret_path, self.granularity);
+        self.mark_path = None;
+        self.clear_code();
+        self.retry = None;
+        true
+    }
+
     fn clear_code(&mut self) {
         self.code.clear();
         self.separator = " ".to_string();
@@ -1820,6 +2074,7 @@ impl EditorSession {
         Snapshot {
             text: self.text.clone(),
             caret_path: self.caret_path.clone(),
+            sign_ids: self.sign_ids.clone(),
         }
     }
 
@@ -1836,6 +2091,7 @@ impl EditorSession {
             self.undo_stack.push(current);
         }
         self.text = previous.text;
+        self.sign_ids = previous.sign_ids;
         self.caret_path = canonicalize_path(&self.text, &previous.caret_path, self.granularity);
         self.mark_path = None;
         self.clear_code();
@@ -2283,6 +2539,131 @@ pub fn resolve_scope_items_mut<'a>(
         }
     }
     Some(current)
+}
+
+fn is_zone_scope(text: &HieroglyphicText, scope_path: &[usize]) -> bool {
+    if scope_path.len() < 2 || scope_path[scope_path.len() - 1] != 0 {
+        return false;
+    }
+    let outer = &scope_path[..scope_path.len() - 2];
+    let index = scope_path[scope_path.len() - 2];
+    resolve_scope_items(text, outer)
+        .and_then(|items| items.get(index))
+        .is_some_and(|item| matches!(item, TopItem::Zone(_)))
+}
+
+fn scope_chain(text: &HieroglyphicText, path: &[usize]) -> Vec<Vec<usize>> {
+    let mut chain = Vec::new();
+    let mut current: &[TopItem] = &text.top_items;
+    let mut prefix = Vec::new();
+    let mut idx = 0usize;
+    while idx + 1 < path.len() {
+        let item_idx = path[idx];
+        let Some(item) = current.get(item_idx) else {
+            break;
+        };
+        match item {
+            TopItem::Zone(z) if path.get(idx + 1) == Some(&0) => {
+                prefix.extend_from_slice(&[item_idx, 0]);
+                chain.push(prefix.clone());
+                current = &z.content.items;
+                idx += 2;
+            }
+            TopItem::Cartouche(c) if path.get(idx + 1) == Some(&0) => {
+                prefix.extend_from_slice(&[item_idx, 0]);
+                chain.push(prefix.clone());
+                current = &c.text.top_items;
+                idx += 2;
+            }
+            TopItem::SubCadrat(s) if path.get(idx + 1) == Some(&0) && idx + 2 < path.len() => {
+                prefix.extend_from_slice(&[item_idx, 0]);
+                chain.push(prefix.clone());
+                current = &s.content;
+                idx += 2;
+            }
+            TopItem::Philology(p) if path.get(idx + 1) == Some(&0) && idx + 2 < path.len() => {
+                prefix.extend_from_slice(&[item_idx, 0]);
+                chain.push(prefix.clone());
+                current = &p.content;
+                idx += 2;
+            }
+            TopItem::Insert(ins) if idx + 2 < path.len() && path[idx + 1] <= 1 => {
+                let slot = path[idx + 1];
+                prefix.extend_from_slice(&[item_idx, slot]);
+                chain.push(prefix.clone());
+                current = if slot == 0 {
+                    &ins.first_items
+                } else {
+                    &ins.second_items
+                };
+                idx += 2;
+            }
+            TopItem::Stack(st) if idx + 2 < path.len() && path[idx + 1] <= 1 => {
+                let slot = path[idx + 1];
+                prefix.extend_from_slice(&[item_idx, slot]);
+                chain.push(prefix.clone());
+                current = if slot == 0 {
+                    &st.first_items
+                } else {
+                    &st.second_items
+                };
+                idx += 2;
+            }
+            TopItem::Cadrat(c) if idx + 4 < path.len() => {
+                let r = path[idx + 1];
+                let e = path[idx + 2];
+                let slot = path[idx + 3];
+                let Some(el) = (if !c.h_boxes.is_empty() {
+                    c.h_boxes.get(r).and_then(|hb| hb.elements.get(e))
+                } else if r == 0 {
+                    c.children.get(e)
+                } else {
+                    None
+                }) else {
+                    break;
+                };
+                match el {
+                    TopItem::Cartouche(cart) if slot == 0 => {
+                        prefix.extend_from_slice(&[item_idx, r, e, 0]);
+                        chain.push(prefix.clone());
+                        current = &cart.text.top_items;
+                    }
+                    TopItem::SubCadrat(sub) if slot == 0 => {
+                        prefix.extend_from_slice(&[item_idx, r, e, 0]);
+                        chain.push(prefix.clone());
+                        current = &sub.content;
+                    }
+                    TopItem::Philology(p) if slot == 0 => {
+                        prefix.extend_from_slice(&[item_idx, r, e, 0]);
+                        chain.push(prefix.clone());
+                        current = &p.content;
+                    }
+                    TopItem::Insert(ins) if slot <= 1 => {
+                        prefix.extend_from_slice(&[item_idx, r, e, slot]);
+                        chain.push(prefix.clone());
+                        current = if slot == 0 {
+                            &ins.first_items
+                        } else {
+                            &ins.second_items
+                        };
+                    }
+                    TopItem::Stack(st) if slot <= 1 => {
+                        prefix.extend_from_slice(&[item_idx, r, e, slot]);
+                        chain.push(prefix.clone());
+                        current = if slot == 0 {
+                            &st.first_items
+                        } else {
+                            &st.second_items
+                        };
+                    }
+                    _ => break,
+                }
+                idx += 4;
+            }
+            _ => break,
+        }
+    }
+    chain
 }
 
 pub fn active_scope_prefix(text: &HieroglyphicText, path: &[usize]) -> Vec<usize> {
@@ -2893,5 +3274,120 @@ mod hierarchical_tests {
         let cleared = crate::editor::set_current_line_mdc(&mut s, "");
         assert!(cleared.applied);
         assert_eq!(s.state().mdc, "B1-B2");
+    }
+
+    #[test]
+    fn zone_direction_arrow_context_and_visual_boundary() {
+        let mut s = EditorSession::new();
+        s.arrow_policy = ArrowKeyPolicy::Visual;
+        assert!(s.set_mdc("A1-%zone[layout=lines,dir=rl](B1-C1)-D1", false));
+
+        // Entering an RTL zone from the left via ArrowRight lands on its left visual edge (end of zone)
+        s.move_caret_path(vec![1], false);
+        assert!(!s.arrow_context().is_right_to_left);
+        s.move_key("ArrowRight", false);
+        assert_eq!(s.caret_path(), &[1, 0, 2]);
+        assert!(s.arrow_context().is_right_to_left);
+
+        // Moving ArrowRight inside the RTL zone goes toward index 0 (visual right)
+        s.move_key("ArrowRight", false);
+        assert_eq!(s.caret_path(), &[1, 0, 1]);
+        s.move_key("ArrowRight", false);
+        assert_eq!(s.caret_path(), &[1, 0, 0]);
+
+        // Leaving the RTL zone through its right visual edge jumps after the zone ([2])
+        s.move_key("ArrowRight", false);
+        assert_eq!(s.caret_path(), &[2]);
+        assert!(!s.arrow_context().is_right_to_left);
+
+        // Entering the RTL zone from the right via ArrowLeft lands on index 0 (right edge)
+        s.move_key("ArrowLeft", false);
+        assert_eq!(s.caret_path(), &[1, 0, 0]);
+
+        // Leaving the RTL zone through its left visual edge via ArrowLeft jumps before the zone ([1])
+        s.move_caret_path(vec![1, 0, 2], false);
+        s.move_key("ArrowLeft", false);
+        assert_eq!(s.caret_path(), &[1]);
+    }
+
+    #[test]
+    fn home_and_end_stay_on_current_line_and_scope() {
+        let mut s = EditorSession::new();
+        assert!(s.set_mdc("A1-B1!\nC1-D1-E1!\nF1", false));
+        s.move_caret_path(vec![4], false); // between C1 and D1 on line 2
+        s.move_key("Home", false);
+        assert_eq!(s.caret_path(), &[3]);
+        s.move_key("End", false);
+        assert_eq!(s.caret_path(), &[6]);
+
+        // Inside cartouche scope, Home/End stay in cartouche
+        assert!(s.set_mdc("A1-<-B1-C1->-D1", false));
+        s.move_caret_path(vec![1, 0, 1], false);
+        s.move_key("Home", false);
+        assert_eq!(s.caret_path(), &[1, 0, 0]);
+        s.move_key("End", false);
+        assert_eq!(s.caret_path(), &[1, 0, 2]);
+    }
+
+    #[test]
+    fn follow_caret_syncs_input_mode_and_ignores_comments() {
+        let mut s = EditorSession::new();
+        assert!(s.set_mdc("A1-+iword+s-++note+s-|12-B1", false));
+
+        s.move_caret_path(vec![2], false); // right after +iword+s
+        assert_eq!(s.input_mode(), InputMode::Italic);
+
+        s.move_caret_path(vec![3], false); // right after ++note+s -> keeps Italic
+        assert_eq!(s.input_mode(), InputMode::Italic);
+
+        s.move_caret_path(vec![4], false); // right after |12
+        assert_eq!(s.input_mode(), InputMode::LineNumber);
+
+        s.move_caret_path(vec![5], false); // right after B1
+        assert_eq!(s.input_mode(), InputMode::Hieroglyphs);
+    }
+
+    #[test]
+    fn possibility_popup_prepare_select_and_inner_cursor_retry() {
+        let mut s = EditorSession::new();
+        s.set_possibilities(Arc::new(|code| {
+            if code == "n" {
+                vec!["N35".to_string(), "S3".to_string(), "M17".to_string()]
+            } else {
+                vec![code.to_string()]
+            }
+        }));
+        s.type_character("n");
+        let (candidates, idx, changed) = s.prepare_choice_of_possibility().unwrap();
+        assert!(changed);
+        assert_eq!(candidates, vec!["N35", "S3", "M17"]);
+        assert_eq!(idx, 0);
+        assert_eq!(s.state().mdc, "N35");
+
+        assert!(s.select_possibility(2));
+        assert_eq!(s.state().mdc, "M17");
+        assert!(s.select_possibility(1));
+        assert_eq!(s.state().mdc, "S3");
+
+        // Inner cursor retry works inside a cadrat
+        let mut inner = EditorSession::new();
+        inner.set_possibilities(Arc::new(|code| {
+            if code == "n" {
+                vec!["N35".to_string(), "S3".to_string()]
+            } else {
+                vec![code.to_string()]
+            }
+        }));
+        assert!(inner.set_mdc("A1:B1", false));
+        inner.set_inner_cursor(true);
+        inner.move_caret_path(vec![0, 0, 1], false);
+        inner.type_character("n");
+        let (inner_cands, inner_idx, _) = inner.prepare_choice_of_possibility().unwrap();
+        assert_eq!(inner_cands, vec!["N35", "S3"]);
+        assert_eq!(inner_idx, 0);
+        assert_eq!(inner.state().mdc, "A1*N35:B1");
+
+        assert!(inner.next_possibility());
+        assert_eq!(inner.state().mdc, "A1*S3:B1");
     }
 }

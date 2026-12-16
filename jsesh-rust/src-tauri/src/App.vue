@@ -731,6 +731,7 @@ const onBasicHieroHover = (code) => {
 
 const openContextMenu = (event) => {
   closeTransientPopups()
+  wysiwygEditor.value?.closePopups?.()
   const maxX = Math.max(8, window.innerWidth - 230)
   const maxY = Math.max(8, window.innerHeight - 440)
   contextMenu.value = {
@@ -2610,6 +2611,14 @@ const executeCommand = async (id) => {
         signPalettePaneRef.value?.focusSearch()
       })
       break
+    case 'insert.choose_possibility': {
+      const res = await editor?.preparePossibilities()
+      if (!res?.ready) {
+        parseResult.value = 'No possibilities at caret'
+        editor?.focus()
+      }
+      break
+    }
     case 'insert.basic_hieroglyphs':
       basicHieroglyphsMenuRef.value?.toggle?.()
       break
@@ -2688,7 +2697,16 @@ const executeCommand = async (id) => {
     case 'group.horizontal': await editor?.group('*'); editor?.focus(); parseResult.value = 'Grouped horizontally'; break
     case 'group.vertical': await editor?.group(':'); editor?.focus(); parseResult.value = 'Grouped vertically'; break
     case 'group.center_vertically': await runEditorMutation('centerTargetGroup'); break
-    case 'group.insert': await runEditorMutation('groupAsInsertion'); break
+    case 'group.insert': {
+      const res = await editor?.groupAsInsertion()
+      if (typeof res?.header === 'string') {
+        documentHeader.value = res.header
+        mdcInput.value = documentHeader.value + (wysiwygState.value.mdc || '')
+      }
+      if (res?.message) parseResult.value = res.message
+      if (res?.mode !== 'popup') editor?.focus()
+      break
+    }
     case 'group.ligature': await editor?.group('&'); editor?.focus(); parseResult.value = 'Created ligature'; break
     case 'group.ligature_elements': await runEditorMutation('ligatureElements'); break
     case 'group.legacy_before': await runEditorMutation('legacyLigature', true); break

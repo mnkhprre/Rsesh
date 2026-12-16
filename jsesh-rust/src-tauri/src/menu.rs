@@ -421,6 +421,7 @@ pub fn build_app_menu(app: &tauri::AppHandle) -> tauri::Result<Menu<Wry>> {
 
     let insert_menu = SubmenuBuilder::new(app, "Insert")
         .item(&MenuItemBuilder::with_id("insert.choose_sign", "Choose Sign from List…").accelerator("CmdOrCtrl+U").build(app)?)
+        .item(&MenuItemBuilder::with_id("insert.choose_possibility", "Choose Possibility…").build(app)?)
         .item(&input_mode_menu)
         .separator()
         .item(&MenuItemBuilder::with_id("insert.space", "Space (..)").accelerator("CmdOrCtrl+P").build(app)?)

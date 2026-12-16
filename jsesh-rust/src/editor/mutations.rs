@@ -10,18 +10,20 @@ use crate::layout_settings::{LayoutDirection, LayoutOrientation, SettingValue};
 use crate::mdcreader::parse_mdc_structural;
 use crate::model::{
     Cadrat, HBox, Hieroglyph, HieroglyphPosition, HieroglyphicText, Insert, Ligature, Modifier,
-    TopItem, TopItemState, Zone,
+    TextDirection, TopItem, TopItemState, Zone,
 };
 use crate::render::glyph_drawer::resolve_hieroglyph_info;
 use crate::render::insert::{
     enlarged_frame, fit_insertion, FitRequest, HorizontalSide, VerticalSide, ViewOutlineExtractor,
+    MAX_RESOLUTION,
 };
+use crate::render::layout::mirror_outlines;
 use crate::render::style::JSeshStyle;
 use crate::render::text::InstalledTextMeasurer;
 use crate::render::view::Rect;
 use crate::render::{default_glyph_provider, lay_out_model};
 use crate::shared_vocabulary::{InsertionDirection, WordEnding};
-use crate::writer::to_mdc_with_options;
+use crate::writer::{to_mdc_top_item, to_mdc_with_options};
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct MutationOutcome {
@@ -298,6 +300,36 @@ pub fn target_group_mdc(session: &EditorSession) -> Option<String> {
         session.philology_is_sign(),
     );
     Some(mdc.trim_end_matches('-').trim().to_string())
+}
+
+fn for_each_item_in_zones_mut(item: &mut TopItem, f: &mut impl FnMut(&mut TopItem)) {
+    match item {
+        TopItem::Zone(z) => {
+            for child in &mut z.content.items {
+                for_each_item_in_zones_mut(child, f);
+            }
+        }
+        other => f(other),
+    }
+}
+
+/// Shades or unshades the target items (`#b...#e`), recursing into zones without altering cadrat quadrant shading.
+pub fn shade_zone(session: &mut EditorSession, shade: bool) -> MutationOutcome {
+    let label = if shade {
+        "Shaded zone (#b...#e)"
+    } else {
+        "Unshaded zone"
+    };
+    mutate_target_items(session, label, |items| {
+        for item in items.iter_mut() {
+            for_each_item_in_zones_mut(item, &mut |node| {
+                let mut st = node.state();
+                st.is_shaded = shade;
+                node.set_state(st);
+            });
+        }
+        Ok(())
+    })
 }
 
 pub fn apply_shading_mask(session: &mut EditorSession, mask: u8) -> MutationOutcome {
@@ -1132,6 +1164,536 @@ fn direction_sides(dir: InsertionDirection) -> (HorizontalSide, VerticalSide) {
     }
 }
 
+pub const MAX_INSERTION_ENLARGEMENT: i32 = 200;
+
+const INSERTION_DIRECTIONS: [InsertionDirection; 9] = [
+    InsertionDirection::Center,
+    InsertionDirection::Top,
+    InsertionDirection::Bottom,
+    InsertionDirection::Start,
+    InsertionDirection::End,
+    InsertionDirection::BottomStart,
+    InsertionDirection::TopStart,
+    InsertionDirection::BottomEnd,
+    InsertionDirection::TopEnd,
+];
+
+#[derive(Debug, Clone)]
+struct RankedInsertionCandidate {
+    direction: InsertionDirection,
+    swapped: bool,
+    scale: f64,
+    fits: bool,
+}
+
+#[derive(Debug, Clone)]
+pub struct InsertionChoice {
+    pub insert: Insert,
+    pub scale: f64,
+    pub fits: bool,
+}
+
+#[derive(Debug, Clone)]
+pub struct InsertionSessionState {
+    pub scope_path: Vec<usize>,
+    pub caret_pos: usize,
+    pub original_insert: Insert,
+    pub replaced: bool,
+    pub dw: i32,
+    pub dh: i32,
+    pub choices: Vec<InsertionChoice>,
+    pub selected_index: usize,
+    pub direction: TextDirection,
+    pub philology_is_sign: bool,
+}
+
+impl InsertionSessionState {
+    pub fn selected(&self) -> Option<&InsertionChoice> {
+        self.choices.get(self.selected_index)
+    }
+
+    pub fn choice_for_direction(&self, direction: InsertionDirection) -> Option<&InsertionChoice> {
+        let current = self.selected()?;
+        let current_main = insert_main_items(&current.insert);
+        let current_inserted = insert_inserted_items(&current.insert);
+        let idx = index_of_insertion_choice(
+            &self.choices,
+            current_main,
+            current_inserted,
+            current.insert.target,
+            direction,
+            self.philology_is_sign,
+        )?;
+        self.choices.get(idx)
+    }
+}
+
+fn count_signs_in_item(item: &TopItem) -> usize {
+    match item {
+        TopItem::Hieroglyph(_) => 1,
+        TopItem::Cadrat(c) => {
+            if !c.h_boxes.is_empty() {
+                c.h_boxes
+                    .iter()
+                    .flat_map(|hb| hb.elements.iter())
+                    .map(count_signs_in_item)
+                    .sum()
+            } else {
+                c.children.iter().map(count_signs_in_item).sum()
+            }
+        }
+        TopItem::Ligature(l) => l.hieroglyphs.len(),
+        TopItem::AbsoluteGroup(g) => g.hieroglyphs.len(),
+        TopItem::Overwrite(_) => 2,
+        TopItem::SubCadrat(s) => s.content.iter().map(count_signs_in_item).sum(),
+        TopItem::Philology(p) => p.content.iter().map(count_signs_in_item).sum(),
+        TopItem::Insert(i) => {
+            i.first_items.iter().map(count_signs_in_item).sum::<usize>()
+                + i.second_items.iter().map(count_signs_in_item).sum::<usize>()
+        }
+        TopItem::Stack(s) => {
+            s.first_items.iter().map(count_signs_in_item).sum::<usize>()
+                + s.second_items.iter().map(count_signs_in_item).sum::<usize>()
+        }
+        TopItem::ComplexLigature(cl) => {
+            1 + cl.before_group.as_deref().map_or(0, count_signs_in_item)
+                + cl.after_group.as_deref().map_or(0, count_signs_in_item)
+        }
+        TopItem::Cartouche(c) => c.text.top_items.iter().map(count_signs_in_item).sum(),
+        _ => 0,
+    }
+}
+
+fn items_mdc_key(items: &[TopItem], philology_is_sign: bool) -> String {
+    to_mdc_with_options(
+        &HieroglyphicText {
+            top_items: items.to_vec(),
+            ..Default::default()
+        },
+        philology_is_sign,
+    )
+}
+
+fn insert_main_items(ins: &Insert) -> &[TopItem] {
+    if ins.target == 2 {
+        &ins.second_items
+    } else {
+        &ins.first_items
+    }
+}
+
+fn insert_inserted_items(ins: &Insert) -> &[TopItem] {
+    if ins.target == 2 {
+        &ins.first_items
+    } else {
+        &ins.second_items
+    }
+}
+
+fn extract_insert_option_i32(options: &[(String, String)], key: &str) -> i32 {
+    options
+        .iter()
+        .find(|(k, _)| k == key)
+        .and_then(|(_, v)| v.parse::<i32>().ok())
+        .unwrap_or(0)
+}
+
+fn insert_equals_ignore_id(a: &Insert, b: &Insert) -> bool {
+    a.direction == b.direction
+        && a.target == b.target
+        && a.options == b.options
+        && a.state == b.state
+        && to_mdc_top_item(&TopItem::Insert(a.clone())) == to_mdc_top_item(&TopItem::Insert(b.clone()))
+}
+
+fn unwrap_insert_item(item: &TopItem) -> Option<&Insert> {
+    match item {
+        TopItem::Insert(ins) => Some(ins),
+        TopItem::Cadrat(c) if c.shading == 0 && (c.size - 1.0).abs() < 1e-4 => {
+            if c.h_boxes.len() == 1 && c.h_boxes[0].elements.len() == 1 {
+                if let TopItem::Insert(ins) = &c.h_boxes[0].elements[0] {
+                    return Some(ins);
+                }
+            } else if c.h_boxes.is_empty() && c.children.len() == 1 {
+                if let TopItem::Insert(ins) = &c.children[0] {
+                    return Some(ins);
+                }
+            }
+            None
+        }
+        _ => None,
+    }
+}
+
+fn rank_insertions(
+    main_items: &[TopItem],
+    other_items: &[TopItem],
+    dw: i32,
+    dh: i32,
+    direction: TextDirection,
+    glyphs: &dyn GlyphProvider,
+) -> Vec<RankedInsertionCandidate> {
+    let mut style = JSeshStyle::default();
+    style.options.text_direction = direction;
+    let measurer = InstalledTextMeasurer;
+    let first_model = HieroglyphicText {
+        top_items: main_items.to_vec(),
+        ..Default::default()
+    };
+    let second_model = HieroglyphicText {
+        top_items: other_items.to_vec(),
+        ..Default::default()
+    };
+
+    if let (Ok(l1), Ok(l2)) = (
+        lay_out_model(&first_model, style.clone(), glyphs, &measurer),
+        lay_out_model(&second_model, style.clone(), glyphs, &measurer),
+    ) {
+        if let (Some(v1), Some(v2)) = (l1.view.subviews.first(), l2.view.subviews.first()) {
+            let base_scale =
+                style.geometry.standard_sign_height / l1.drawer.get_height_of_a1().max(1e-6);
+            let rtl = direction == TextDirection::RightToLeft;
+            let extractor = ViewOutlineExtractor::new(&l1.drawer, base_scale, direction);
+            let mut s1 = extractor.outlines(v1);
+            let mut s2 = extractor.outlines(v2);
+            let b1 = Rect::new(0.0, 0.0, v1.width.max(1.0), v1.height.max(1.0));
+            let b2 = Rect::new(0.0, 0.0, v2.width.max(1.0), v2.height.max(1.0));
+            if rtl {
+                s1 = mirror_outlines(s1, b1.width);
+                s2 = mirror_outlines(s2, b2.width);
+            }
+
+            let mut result = Vec::with_capacity(18);
+            for dir in INSERTION_DIRECTIONS {
+                let (h_side, v_side) = direction_sides(dir);
+                for (swapped, main_shapes, main_box, ins_shapes, ins_box) in [
+                    (false, &s1, b1, &s2, b2),
+                    (true, &s2, b2, &s1, b1),
+                ] {
+                    let frame =
+                        enlarged_frame(main_box, ins_box, h_side, v_side, dw as f64, dh as f64);
+                    let placement = fit_insertion(
+                        &FitRequest {
+                            target: main_shapes,
+                            frame,
+                            inserted: ins_shapes,
+                            inserted_box: ins_box,
+                            horizontal: h_side,
+                            vertical: v_side,
+                        },
+                        MAX_RESOLUTION,
+                        1,
+                    );
+                    result.push(RankedInsertionCandidate {
+                        direction: dir,
+                        swapped,
+                        scale: placement.scale,
+                        fits: placement.fits,
+                    });
+                }
+            }
+
+            let first_signs: usize = main_items.iter().map(count_signs_in_item).sum();
+            let second_signs: usize = other_items.iter().map(count_signs_in_item).sum();
+            let first_is_main = if first_signs != second_signs {
+                first_signs < second_signs
+            } else {
+                v1.width * v1.height >= v2.width * v2.height
+            };
+
+            result.sort_by(|a, b| {
+                // 1. fitting candidates first
+                b.fits
+                    .cmp(&a.fits)
+                    // 2. expected main element first (swapped == !first_is_main means expected)
+                    .then_with(|| (a.swapped == first_is_main).cmp(&(b.swapped == first_is_main)))
+                    // 3. larger inserted scale first
+                    .then_with(|| {
+                        if (a.scale - b.scale).abs() < 1e-6 {
+                            std::cmp::Ordering::Equal
+                        } else {
+                            b.scale.total_cmp(&a.scale)
+                        }
+                    })
+                    // 4. unswapped before swapped
+                    .then_with(|| a.swapped.cmp(&b.swapped))
+                    // 5. fixed direction preference order
+                    .then_with(|| {
+                        let ia = INSERTION_DIRECTIONS
+                            .iter()
+                            .position(|d| *d == a.direction)
+                            .unwrap_or(usize::MAX);
+                        let ib = INSERTION_DIRECTIONS
+                            .iter()
+                            .position(|d| *d == b.direction)
+                            .unwrap_or(usize::MAX);
+                        ia.cmp(&ib)
+                    })
+            });
+            return result;
+        }
+    }
+
+    vec![RankedInsertionCandidate {
+        direction: InsertionDirection::TopEnd,
+        swapped: false,
+        scale: 0.0,
+        fits: false,
+    }]
+}
+
+fn build_insertion_choices(
+    main_items: &[TopItem],
+    other_items: &[TopItem],
+    main_is_first: bool,
+    dw: i32,
+    dh: i32,
+    state: TopItemState,
+    direction: TextDirection,
+    glyphs: &dyn GlyphProvider,
+) -> Vec<InsertionChoice> {
+    let first = if main_is_first {
+        main_items.to_vec()
+    } else {
+        other_items.to_vec()
+    };
+    let second = if main_is_first {
+        other_items.to_vec()
+    } else {
+        main_items.to_vec()
+    };
+    let mut result = Vec::new();
+    for c in rank_insertions(main_items, other_items, dw, dh, direction, glyphs) {
+        if !c.swapped || c.fits {
+            let first_is_target = main_is_first != c.swapped;
+            let target = if first_is_target { 1 } else { 2 };
+            let mut options = Vec::new();
+            if dw > 0 && c.direction.uses_dw() {
+                options.push(("dw".to_string(), dw.to_string()));
+            }
+            if dh > 0 && c.direction.uses_dh() {
+                options.push(("dh".to_string(), dh.to_string()));
+            }
+            result.push(InsertionChoice {
+                insert: Insert {
+                    direction: c.direction,
+                    target,
+                    options,
+                    first_items: first.clone(),
+                    second_items: second.clone(),
+                    state,
+                },
+                scale: c.scale,
+                fits: c.fits,
+            });
+        }
+    }
+    result
+}
+
+fn index_of_insertion_choice(
+    choices: &[InsertionChoice],
+    main_items: &[TopItem],
+    inserted_items: &[TopItem],
+    target: u8,
+    direction: InsertionDirection,
+    philology_is_sign: bool,
+) -> Option<usize> {
+    let main_key = items_mdc_key(main_items, philology_is_sign);
+    let ins_key = items_mdc_key(inserted_items, philology_is_sign);
+    choices.iter().position(|c| {
+        c.insert.direction == direction
+            && c.insert.target == target
+            && items_mdc_key(insert_main_items(&c.insert), philology_is_sign) == main_key
+            && items_mdc_key(insert_inserted_items(&c.insert), philology_is_sign) == ins_key
+    })
+}
+
+pub fn has_insertion_before_caret(session: &EditorSession) -> bool {
+    let (_, start, end) = session.effective_scope_selection();
+    if end > start || !session.is_in_scope_gap() || session.caret() == 0 {
+        return false;
+    }
+    let scope_path = session.active_scope_path();
+    let idx = session.caret() - 1;
+    resolve_scope_items(session.text(), &scope_path)
+        .and_then(|items| items.get(idx))
+        .and_then(unwrap_insert_item)
+        .is_some()
+}
+
+pub fn prepare_choice_of_insertion_with_glyphs(
+    session: &EditorSession,
+    glyphs: &dyn GlyphProvider,
+) -> Option<InsertionSessionState> {
+    let (_, start, end) = session.effective_scope_selection();
+    if end > start || !session.is_in_scope_gap() || session.caret() == 0 {
+        return None;
+    }
+    let scope_path = session.active_scope_path();
+    let caret_pos = session.caret();
+    let original_insert = resolve_scope_items(session.text(), &scope_path)
+        .and_then(|items| items.get(caret_pos - 1))
+        .and_then(unwrap_insert_item)?
+        .clone();
+    let (main_items, other_items, main_is_first) = if original_insert.target == 2 {
+        (
+            original_insert.second_items.clone(),
+            original_insert.first_items.clone(),
+            false,
+        )
+    } else {
+        (
+            original_insert.first_items.clone(),
+            original_insert.second_items.clone(),
+            true,
+        )
+    };
+    let dw = extract_insert_option_i32(&original_insert.options, "dw")
+        .clamp(0, MAX_INSERTION_ENLARGEMENT);
+    let dh = extract_insert_option_i32(&original_insert.options, "dh")
+        .clamp(0, MAX_INSERTION_ENLARGEMENT);
+    let direction = session.text_direction_at_caret();
+    let philology_is_sign = session.philology_is_sign();
+    let choices = build_insertion_choices(
+        &main_items,
+        &other_items,
+        main_is_first,
+        dw,
+        dh,
+        original_insert.state,
+        direction,
+        glyphs,
+    );
+    let selected_index = index_of_insertion_choice(
+        &choices,
+        &main_items,
+        &other_items,
+        original_insert.target,
+        original_insert.direction,
+        philology_is_sign,
+    )?;
+    Some(InsertionSessionState {
+        scope_path,
+        caret_pos,
+        original_insert,
+        replaced: false,
+        dw,
+        dh,
+        choices,
+        selected_index,
+        direction,
+        philology_is_sign,
+    })
+}
+
+fn apply_insertion_preview(
+    state: &mut InsertionSessionState,
+    session: &mut EditorSession,
+    insert: &Insert,
+) {
+    if state.replaced {
+        session.revert_last_undo_step();
+        state.replaced = false;
+    }
+    if !insert_equals_ignore_id(insert, &state.original_insert) {
+        session.replace_range_in_scope_undoable(
+            &state.scope_path,
+            state.caret_pos - 1,
+            state.caret_pos,
+            &[TopItem::Insert(insert.clone())],
+        );
+        state.replaced = true;
+    }
+}
+
+pub fn select_insertion(
+    state: &mut InsertionSessionState,
+    session: &mut EditorSession,
+    index: usize,
+) -> bool {
+    if index >= state.choices.len() || index == state.selected_index {
+        return false;
+    }
+    let chosen = state.choices[index].insert.clone();
+    apply_insertion_preview(state, session, &chosen);
+    state.selected_index = index;
+    true
+}
+
+pub fn select_insertion_direction(
+    state: &mut InsertionSessionState,
+    session: &mut EditorSession,
+    direction: InsertionDirection,
+) -> bool {
+    let Some(current) = state.choices.get(state.selected_index).cloned() else {
+        return false;
+    };
+    let main_items = insert_main_items(&current.insert);
+    let inserted_items = insert_inserted_items(&current.insert);
+    let Some(index) = index_of_insertion_choice(
+        &state.choices,
+        main_items,
+        inserted_items,
+        current.insert.target,
+        direction,
+        state.philology_is_sign,
+    ) else {
+        return false;
+    };
+    select_insertion(state, session, index)
+}
+
+pub fn change_insertion_enlargement_with_glyphs(
+    state: &mut InsertionSessionState,
+    session: &mut EditorSession,
+    delta_dw: i32,
+    delta_dh: i32,
+    glyphs: &dyn GlyphProvider,
+) -> bool {
+    let Some(current) = state.choices.get(state.selected_index).map(|c| c.insert.clone()) else {
+        return false;
+    };
+    state.dw = (state.dw + delta_dw).clamp(0, MAX_INSERTION_ENLARGEMENT);
+    state.dh = (state.dh + delta_dh).clamp(0, MAX_INSERTION_ENLARGEMENT);
+    let main_items = insert_main_items(&current).to_vec();
+    let other_items = insert_inserted_items(&current).to_vec();
+    let main_is_first = current.target != 2;
+    state.choices = build_insertion_choices(
+        &main_items,
+        &other_items,
+        main_is_first,
+        state.dw,
+        state.dh,
+        current.state,
+        state.direction,
+        glyphs,
+    );
+    let Some(index) = index_of_insertion_choice(
+        &state.choices,
+        &main_items,
+        &other_items,
+        current.target,
+        current.direction,
+        state.philology_is_sign,
+    ) else {
+        return false;
+    };
+    state.selected_index = usize::MAX;
+    select_insertion(state, session, index)
+}
+
+pub fn cancel_choice_of_insertion(
+    state: &mut InsertionSessionState,
+    session: &mut EditorSession,
+) -> bool {
+    let orig = state.original_insert.clone();
+    apply_insertion_preview(state, session, &orig);
+    state.choices.clear();
+    state.selected_index = usize::MAX;
+    true
+}
+
 pub fn group_as_insertion(session: &mut EditorSession) -> MutationOutcome {
     group_as_insertion_with_glyphs(session, default_glyph_provider())
 }
@@ -1158,93 +1720,23 @@ pub fn group_as_insertion_with_glyphs(
 
     let first_items = vec![slice[0].clone()];
     let second_items = vec![slice[1].clone()];
-    let is_red = slice[0].state().is_red;
-
-    let style = JSeshStyle::default();
-    let measurer = InstalledTextMeasurer;
-    let first_model = HieroglyphicText {
-        top_items: first_items.clone(),
-        ..Default::default()
+    let state = TopItemState {
+        is_red: slice[0].state().is_red,
+        is_shaded: false,
     };
-    let second_model = HieroglyphicText {
-        top_items: second_items.clone(),
-        ..Default::default()
-    };
-
-    let mut best_dir = InsertionDirection::TopEnd;
-    let mut best_target: u8 = 1;
-    let mut best_scale: f64 = -1.0;
-
-    if let (Ok(l1), Ok(l2)) = (
-        lay_out_model(&first_model, style.clone(), glyphs, &measurer),
-        lay_out_model(&second_model, style.clone(), glyphs, &measurer),
-    ) {
-        if let (Some(v1), Some(v2)) = (l1.view.subviews.first(), l2.view.subviews.first()) {
-            let base_scale = style.geometry.standard_sign_height / l1.drawer.get_height_of_a1().max(1e-6);
-            let extractor = ViewOutlineExtractor::new(
-                &l1.drawer,
-                base_scale,
-                crate::model::TextDirection::LeftToRight,
-            );
-            let s1 = extractor.outlines(v1);
-            let s2 = extractor.outlines(v2);
-            let b1 = Rect::new(0.0, 0.0, v1.width.max(1.0), v1.height.max(1.0));
-            let b2 = Rect::new(0.0, 0.0, v2.width.max(1.0), v2.height.max(1.0));
-
-            let candidates = [
-                InsertionDirection::BottomStart,
-                InsertionDirection::BottomEnd,
-                InsertionDirection::TopEnd,
-                InsertionDirection::TopStart,
-                InsertionDirection::Bottom,
-                InsertionDirection::Top,
-                InsertionDirection::End,
-                InsertionDirection::Start,
-                InsertionDirection::Center,
-            ];
-            for target in [1u8, 2u8] {
-                let (main_shapes, main_box, ins_shapes, ins_box) = if target == 1 {
-                    (&s1, b1, &s2, b2)
-                } else {
-                    (&s2, b2, &s1, b1)
-                };
-                for dir in candidates {
-                    let (h_side, v_side) = direction_sides(dir);
-                    let frame = enlarged_frame(main_box, ins_box, h_side, v_side, 0.0, 0.0);
-                    let placement = fit_insertion(
-                        &FitRequest {
-                            target: main_shapes,
-                            frame,
-                            inserted: ins_shapes,
-                            inserted_box: ins_box,
-                            horizontal: h_side,
-                            vertical: v_side,
-                        },
-                        32,
-                        1,
-                    );
-                    if placement.fits && placement.scale > best_scale + 1e-6 {
-                        best_scale = placement.scale;
-                        best_dir = dir;
-                        best_target = target;
-                    }
-                }
-            }
-        }
-    }
-
-    let inserted = TopItem::Insert(Insert {
-        direction: best_dir,
-        target: best_target,
-        options: Vec::new(),
-        first_items,
-        second_items,
-        state: TopItemState {
-            is_red,
-            is_shaded: false,
-        },
-    });
-    replace_target_items_in_scope(session, &scope_path, start, end, vec![inserted]);
+    let choices = build_insertion_choices(
+        &first_items,
+        &second_items,
+        true,
+        0,
+        0,
+        state,
+        session.text_direction_at_caret(),
+        glyphs,
+    );
+    let best = choices[0].insert.clone();
+    let best_dir = best.direction;
+    replace_target_items_in_scope(session, &scope_path, start, end, vec![TopItem::Insert(best)]);
     MutationOutcome {
         applied: true,
         message: format!("Inserted group (dir={})", best_dir.code()),
@@ -1879,5 +2371,91 @@ mod ported_menu_mutations_tests {
         assert!(parent_out.applied);
         assert!(!session.state().in_zone);
         assert_eq!(session.caret_path(), &[0]);
+    }
+
+    #[test]
+    fn shade_zone_sets_and_clears_without_touching_quadrant_mask() {
+        let mut session = EditorSession::new();
+        assert!(session.set_mdc("A1-p:t#12-B1", false));
+        session.select_range_in_scope(&[], 0, 2);
+
+        let shaded = shade_zone(&mut session, true);
+        assert!(shaded.applied);
+        assert_eq!(session.state().mdc, "#b-A1-p:t#12-#e-B1");
+
+        session.select_range_in_scope(&[], 0, 2);
+        let unshaded = shade_zone(&mut session, false);
+        assert!(unshaded.applied);
+        assert_eq!(session.state().mdc, "A1-p:t#12-B1");
+    }
+
+    #[test]
+    fn interactive_insertion_choices_enlargement_and_single_undo() {
+        let glyphs = default_glyph_provider();
+        let mut session = EditorSession::new();
+        assert!(session.set_mdc("D21-X1", false));
+        session.move_caret_path(vec![2], false);
+
+        let grouped = group_as_insertion_with_glyphs(&mut session, glyphs);
+        assert!(grouped.applied);
+        assert!(has_insertion_before_caret(&session));
+
+        let mut ins_state =
+            prepare_choice_of_insertion_with_glyphs(&session, glyphs).expect("insertion before caret");
+        assert!(ins_state.choices.len() >= 9);
+        assert!(ins_state.choices.iter().all(|c| c.scale >= 0.0));
+        // Best choices come first: fitting candidates precede non-fitting ones.
+        if let Some(first_non_fit) = ins_state.choices.iter().position(|c| !c.fits) {
+            assert!(ins_state.choices[first_non_fit..].iter().all(|c| !c.fits));
+        }
+
+        // Choosing another direction and changing enlargement previews in text with 1 undo step.
+        assert!(select_insertion_direction(
+            &mut ins_state,
+            &mut session,
+            InsertionDirection::BottomEnd
+        ));
+        assert!(change_insertion_enlargement_with_glyphs(
+            &mut ins_state,
+            &mut session,
+            10,
+            5,
+            glyphs
+        ));
+        assert_eq!(ins_state.dw, 10);
+        assert_eq!(ins_state.dh, 5);
+        assert!(session.state().mdc.contains("dir=be"));
+        assert!(session.state().mdc.contains("dw=10"));
+        assert!(session.state().mdc.contains("dh=5"));
+
+        // Cancelling restores the original insertion and leaves zero preview undo steps.
+        let before_cancel_orig =
+            to_mdc_top_item(&TopItem::Insert(ins_state.original_insert.clone()));
+        assert!(cancel_choice_of_insertion(&mut ins_state, &mut session));
+        assert_eq!(
+            to_mdc_top_item(&session.text().top_items[0]),
+            before_cancel_orig
+        );
+        // One undo reverts the initial `group_as_insertion` back to D21-X1.
+        assert!(session.undo().is_some());
+        assert_eq!(session.state().mdc, "D21-X1");
+
+        // Accepting a different choice pushes only 1 preview undo step.
+        assert!(group_as_insertion_with_glyphs(&mut session, glyphs).applied);
+        let mut ins2 = prepare_choice_of_insertion_with_glyphs(&session, glyphs).unwrap();
+        let orig_mdc = session.state().mdc.clone();
+        assert!(select_insertion_direction(
+            &mut ins2,
+            &mut session,
+            InsertionDirection::Start
+        ));
+        assert!(select_insertion_direction(
+            &mut ins2,
+            &mut session,
+            InsertionDirection::End
+        ));
+        assert_ne!(session.state().mdc, orig_mdc);
+        assert!(session.undo().is_some());
+        assert_eq!(session.state().mdc, orig_mdc);
     }
 }

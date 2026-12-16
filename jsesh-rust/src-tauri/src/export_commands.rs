@@ -81,6 +81,75 @@ pub(crate) fn render_mdc_to_svg(
     jsesh_rust::render_mdc_to_svg(&mdc, &options)
 }
 
+pub(crate) fn render_mdc_batch_to_svg_helper(
+    provider: &dyn GlyphProvider,
+    header_properties: &[(String, String)],
+    font_preferences: Option<jsesh_rust::render::style::FontPreferences>,
+    mdcs: &[String],
+    cadrat_height: Option<f64>,
+) -> std::collections::HashMap<String, String> {
+    let embedded = jsesh_rust::embedded_signs::embedded_signs_from_map(header_properties);
+    let embedded_opt = (!embedded.signs.is_empty()).then_some(&embedded);
+    let overlay = jsesh_rust::render::glyph_drawer::EmbeddedGlyphOverlay::new(provider, embedded_opt);
+    let height = cadrat_height.filter(|h| *h > 0.0 && h.is_finite()).unwrap_or(28.0);
+    let mut out = std::collections::HashMap::with_capacity(mdcs.len());
+    for mdc in mdcs {
+        if out.contains_key(mdc) {
+            continue;
+        }
+        let opts = jsesh_rust::RenderOptions {
+            glyphs: Some(&overlay),
+            cadrat_height: Some(height),
+            background: false,
+            font_preferences: font_preferences.clone(),
+            ..jsesh_rust::RenderOptions::default()
+        };
+        if let Ok(svg) = jsesh_rust::render_mdc_to_svg(mdc, &opts) {
+            out.insert(mdc.clone(), svg);
+        }
+    }
+    out
+}
+
+/// Render multiple small MdC snippets to SVG thumbnails in a single IPC call.
+#[tauri::command]
+pub(crate) fn render_mdc_batch_to_svg(
+    app: tauri::AppHandle,
+    window: tauri::Window,
+    state: tauri::State<GlyphProviderState>,
+    editor_mgr: tauri::State<EditorManagerState>,
+    mdcs: Vec<String>,
+    cadrat_height: Option<f64>,
+) -> Result<std::collections::HashMap<String, String>, String> {
+    let data_path = default_glyph_data_dir(Some(&app));
+    let (user_path, font_prefs, header_props) = {
+        let guard = editor_mgr
+            .0
+            .lock()
+            .map_err(|e| format!("Editor lock error: {e}"))?;
+        let win = guard.get(window.label());
+        (
+            win.and_then(|w| w.user_glyph_dir.clone()),
+            win.and_then(|w| w.font_preferences.clone()),
+            win.map(|w| w.header_properties.clone()).unwrap_or_default(),
+        )
+    };
+    let provider = {
+        let mut guard = state
+            .0
+            .lock()
+            .map_err(|e| format!("Glyph provider lock error: {e}"))?;
+        guard.get_or_load(data_path, user_path)?
+    };
+    Ok(render_mdc_batch_to_svg_helper(
+        &*provider,
+        &header_props,
+        font_prefs,
+        &mdcs,
+        cadrat_height,
+    ))
+}
+
 /// Convert an MdC document string to Unicode 17 (UAX #57) text.
 #[tauri::command]
 pub(crate) fn export_to_unicode(
