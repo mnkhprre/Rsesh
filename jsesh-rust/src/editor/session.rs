@@ -2048,8 +2048,10 @@ impl EditorSession {
         let Some(previous) = self.undo_stack.pop() else {
             return false;
         };
+        let preserved_max = self.sign_ids.max_id();
         self.text = previous.text;
         self.sign_ids = previous.sign_ids;
+        self.sign_ids.raise_max_id(preserved_max);
         self.caret_path = canonicalize_path(&self.text, &previous.caret_path, self.granularity);
         self.mark_path = None;
         self.clear_code();
@@ -2085,6 +2087,7 @@ impl EditorSession {
             self.redo_stack.pop()?
         };
         let current = self.snapshot();
+        let preserved_max = self.sign_ids.max_id();
         if is_undo {
             self.redo_stack.push(current);
         } else {
@@ -2092,6 +2095,7 @@ impl EditorSession {
         }
         self.text = previous.text;
         self.sign_ids = previous.sign_ids;
+        self.sign_ids.raise_max_id(preserved_max);
         self.caret_path = canonicalize_path(&self.text, &previous.caret_path, self.granularity);
         self.mark_path = None;
         self.clear_code();
