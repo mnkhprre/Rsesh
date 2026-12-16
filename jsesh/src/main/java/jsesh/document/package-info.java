@@ -3,8 +3,8 @@
  * preferences.
  *
  * <p>
- * This package sits below both {@code jsesh.io} and {@code jsesh.ui.editor}, and
- * is shared by them. {@link jsesh.document.MDCDocument} is the aggregate a user
+ * This package sits below {@code jsesh.io} and external editor layers.
+ * {@link jsesh.document.MDCDocument} is the aggregate a user
  * works on — a text, plus the file, encoding, dialect and
  * {@link jsesh.document.DocumentPreferences} that go with it.
  * {@link jsesh.document.HieroglyphicTextModel} holds the text proper, along

@@ -880,26 +880,24 @@ impl EditorSession {
     }
 
     pub fn insert_next_line_number(&mut self) -> EditorChange {
-        let items = self.active_scope_items();
-        let limit = self.caret().min(items.len());
-        let last_num = items[..limit]
-            .iter()
-            .rev()
-            .find_map(|item| match item {
-                TopItem::Superscript(s) => {
-                    let digits: String = s
-                        .text
-                        .trim()
-                        .chars()
-                        .take_while(|c| c.is_ascii_digit())
-                        .collect();
-                    digits.parse::<u64>().ok()
-                }
-                _ => None,
-            })
-            .unwrap_or(0);
-        let next_num = last_num.saturating_add(1);
-        self.insert_mdc(&format!("|{next_num}-"))
+        let flushed = if !self.code.is_empty() {
+            self.accept_separator(" ").layout
+        } else {
+            false
+        };
+        let prev = last_line_number_before(&self.text.top_items, &[], Some(&self.caret_path));
+        let next_text = match prev {
+            Some(ref s) if !s.trim().is_empty() => increment_line_number(s),
+            _ => "1".to_string(),
+        };
+        let item = TopItem::Superscript(Superscript {
+            text: next_text,
+            state: TopItemState::default(),
+        });
+        let (_, change) = self.insert_items(&[item]);
+        EditorChange {
+            layout: flushed || change.layout,
+        }
     }
 
     // ---- Commands
@@ -3263,6 +3261,44 @@ fn split_plain_text_lines(text: &str) -> Vec<&str> {
     }
     lines.push(&text[start..]);
     lines
+}
+
+/// Increments the last numeric token in a line number (`LineNumberHelper` in Java).
+/// For example, `"12,2"` -> `"12,3"`, `"[24]"` -> `"[25]"`, `"12 vo 29"` -> `"12 vo 30"`.
+pub fn increment_line_number(line_number: &str) -> String {
+    let bytes = line_number.as_bytes();
+    let Some(last_digit) = bytes.iter().rposition(|b| b.is_ascii_digit()) else {
+        return line_number.to_string();
+    };
+    let mut first_digit = last_digit;
+    while first_digit > 0 && bytes[first_digit - 1].is_ascii_digit() {
+        first_digit -= 1;
+    }
+    let prefix = &line_number[..first_digit];
+    let digits = &line_number[first_digit..=last_digit];
+    let suffix = &line_number[last_digit + 1..];
+
+    // Match BigInteger(digits).add(BigInteger.ONE): strip leading zeros, then increment.
+    let trimmed = digits.trim_start_matches('0');
+    let mut incremented: Vec<u8> = if trimmed.is_empty() {
+        vec![b'0']
+    } else {
+        trimmed.as_bytes().to_vec()
+    };
+    let mut carry = true;
+    for b in incremented.iter_mut().rev() {
+        if *b < b'9' {
+            *b += 1;
+            carry = false;
+            break;
+        }
+        *b = b'0';
+    }
+    if carry {
+        incremented.insert(0, b'1');
+    }
+    let incremented_str = String::from_utf8(incremented).expect("ASCII digits");
+    format!("{prefix}{incremented_str}{suffix}")
 }
 
 fn last_line_number_before(items: &[TopItem], path: &[usize], limit: Option<&[usize]>) -> Option<String> {

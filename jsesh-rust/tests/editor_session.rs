@@ -6,7 +6,8 @@ use jsesh_rust::editor::{
     apply_reverse_sign, apply_rotation_angle, apply_shading_mask, apply_sign_shading_mask,
     apply_sign_size, caret_area,
     cartouche_fill_at_caret, center_target_group, explode_target_group, find_in_document,
-    item_areas_for_text, legacy_ligature, number_sign_ids, paint_selection_color, position_at,
+    increment_line_number, item_areas_for_text, legacy_ligature, number_sign_ids,
+    paint_selection_color, position_at,
     selected_mdc, set_cartouche_fill_at_caret, stack_target_group, strip_sign_ids,
     toggle_fill_tab_cell, toggle_sign_modifier, Area, ArrowDirection, ArrowKeyPolicy,
     ArrowOrientation, CartoucheFillState, EditorChange, EditorOptions, EditorSession, InputMode,
@@ -1272,6 +1273,45 @@ fn inner_cursor_editing_inserts_deletes_undoes_and_edits_cartouches() {
     assert!(cart.backspace().is_some());
     assert_eq!(cart.state().mdc, "<-A1-B1->");
     assert_eq!(cart.state().caret_path, vec![0, 0, 1]);
+}
+
+#[test]
+fn line_number_helper_increments_structured_and_cross_zone_line_numbers() {
+    assert_eq!(increment_line_number(""), "");
+    assert_eq!(increment_line_number("2"), "3");
+    assert_eq!(increment_line_number("99"), "100");
+    assert_eq!(increment_line_number("009"), "10");
+    assert_eq!(increment_line_number("[24]"), "[25]");
+    assert_eq!(increment_line_number("12 vo 5"), "12 vo 6");
+    assert_eq!(increment_line_number("12 vo 29"), "12 vo 30");
+    assert_eq!(increment_line_number("12,2"), "12,3");
+    assert_eq!(increment_line_number("vo"), "vo");
+
+    let mut s = EditorSession::new();
+    s.insert_next_line_number();
+    assert_eq!(s.state().mdc, "|1-");
+
+    let mut structured = EditorSession::new();
+    structured.set_mdc("|12 vo 29-A1", false);
+    structured.move_caret(2, false);
+    structured.insert_next_line_number();
+    assert_eq!(structured.state().mdc, "|12 vo 29-A1-|12 vo 30-");
+
+    let mut hyphenated = EditorSession::new();
+    hyphenated.set_mdc("|12\\-5-A1", false);
+    hyphenated.move_caret(2, false);
+    hyphenated.insert_next_line_number();
+    assert_eq!(hyphenated.state().mdc, "|12\\-5-A1-|12\\-6-");
+
+    // Picks up the previous line number across a preceding zone.
+    let mut across_zone = EditorSession::new();
+    across_zone.set_mdc("%zone[layout=columns](|12,2-A1)-B1", false);
+    across_zone.move_caret(2, false);
+    across_zone.insert_next_line_number();
+    assert_eq!(
+        across_zone.state().mdc,
+        "%zone[layout=columns](|12,2-A1)-B1-|12,3-"
+    );
 }
 
 
