@@ -100,8 +100,8 @@ pub fn resolve_hieroglyph_info(h: &Hieroglyph) -> HieroglyphViewInfo {
             ("R", Some(n)) => angle = ((n % 360) + 360) % 360,
             ("s", Some(n)) => {
                 let mut s: f64 = 100.0;
-                for _ in 0..n {
-                    s /= 1.4142136;
+                for _ in 0..n.clamp(0, 64) {
+                    s /= std::f64::consts::SQRT_2;
                 }
                 scale = s.trunc() as i32;
             }
@@ -374,4 +374,49 @@ fn rotated_rect(r: Rect, angle: f64) -> Rect {
         PathSegment::Z,
     ];
     path_bounds(&transform_path(&pts, rotation(angle)))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::model::{
+        HieroglyphPosition, HieroglyphSubType, ManuelDeCodage, ModelWordEnding, Modifier,
+        TextOrientation, TopItemState,
+    };
+
+    fn hieroglyph_with_s(n: &str) -> Hieroglyph {
+        Hieroglyph {
+            id: uuid::Uuid::nil(),
+            sign_code: ManuelDeCodage {
+                code: "A1".to_string(),
+            },
+            sub_type: HieroglyphSubType::Regular,
+            is_mdc_code: true,
+            orientation: TextOrientation::Horizontal,
+            size: 1.0,
+            in_ligature: false,
+            is_grammar: false,
+            position: HieroglyphPosition::Relative { dx: 0.0, dy: 0.0 },
+            modifiers: vec![Modifier {
+                name: "s".to_string(),
+                value: Some(n.to_string()),
+            }],
+            ending_code: ModelWordEnding::None,
+            state: TopItemState::default(),
+        }
+    }
+
+    #[test]
+    fn resolve_hieroglyph_info_scales_with_sqrt_2_and_clamps_huge_exponents() {
+        assert_eq!(resolve_hieroglyph_info(&hieroglyph_with_s("0")).scale, 100);
+        assert_eq!(resolve_hieroglyph_info(&hieroglyph_with_s("1")).scale, 70);
+        assert_eq!(resolve_hieroglyph_info(&hieroglyph_with_s("2")).scale, 49);
+        assert_eq!(resolve_hieroglyph_info(&hieroglyph_with_s("3")).scale, 35);
+        assert_eq!(resolve_hieroglyph_info(&hieroglyph_with_s("4")).scale, 24);
+        assert_eq!(resolve_hieroglyph_info(&hieroglyph_with_s("-2")).scale, 100);
+        assert_eq!(
+            resolve_hieroglyph_info(&hieroglyph_with_s("1000000000")).scale,
+            0
+        );
+    }
 }

@@ -2095,4 +2095,22 @@ mod tests {
 
         let _ = std::fs::remove_dir_all(&temp_dir);
     }
+
+    #[test]
+    fn glossary_possibilities_preserve_egyptological_case_distinctions() {
+        let sign_db = shared_sign_database().expect("sign database");
+        let mut glossary = jsesh_rust::Glossary::default();
+        glossary.add("S", "N37").expect("add S");
+        glossary.add("s", "S29").expect("add s");
+        glossary.add("Ax", "G25-Aa1").expect("add Ax");
+        glossary.add("ax", "D36-Aa1").expect("add ax");
+        let provider = build_possibility_provider(sign_db, Some(Arc::new(Mutex::new(glossary))), None);
+
+        assert_eq!(provider("S")[0], "N37");
+        assert_eq!(provider("s")[0], "S29");
+        assert!(!provider("S").contains(&"S29".to_string()));
+        assert!(!provider("s").contains(&"N37".to_string()));
+        assert_eq!(provider("Ax")[0], "G25-Aa1");
+        assert_eq!(provider("ax")[0], "D36-Aa1");
+    }
 }

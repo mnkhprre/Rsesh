@@ -79,7 +79,7 @@ public class SVGSignSource {
 		try {
 			initSVGSignSource(url);
 		} catch (Exception e) {
-			String errorSource = url.toExternalForm();
+			String errorSource = url != null ? url.toExternalForm() : "null";
 			processError(e, errorSource);
 		}
 	}
@@ -96,8 +96,9 @@ public class SVGSignSource {
 	private void initSVGSignSource(URL url) throws IOException {
 		String ressourceName = url.toString();
 		// look if file names might correspond to a code.
-		InputStream in = url.openStream();
-		initSVGSignSource(ressourceName, in, getCodeForURL(url));
+		try (InputStream in = url.openStream()) {
+			initSVGSignSource(ressourceName, in, getCodeForURL(url));
+		}
 	}
 
 	private void initSVGSignSource(String ressourceName, InputStream in,
@@ -1079,10 +1080,11 @@ public class SVGSignSource {
 	private String getCodeForURL(URL url) {
 		String path = url.getPath();
 		int id = path.lastIndexOf('/');
-		String code = GardinerCode.getCodeForFileName(path.substring(id + 1));
+		String fileName = path.substring(id + 1);
+		String code = GardinerCode.getCodeForFileName(fileName);
 		if (code == null) {
-			code = path.substring(id + 1);
-			code = code.substring(0, code.indexOf('.'));
+			int dotIndex = fileName.indexOf('.');
+			code = dotIndex >= 0 ? fileName.substring(0, dotIndex) : fileName;
 		}
 		return code;
 	}

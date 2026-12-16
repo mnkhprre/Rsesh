@@ -1,11 +1,13 @@
 package jsesh.glyphs.signsource;
 
+import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertNotNull;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
 import java.io.ByteArrayInputStream;
 import java.io.IOException;
+import java.net.URL;
 import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
 import java.nio.file.Path;
@@ -54,6 +56,23 @@ public class SVGSignSourceSecurityTest {
     void plainSvgStillWorks() {
         SVGSignSource source = read("<svg xmlns='http://www.w3.org/2000/svg' width='1000' height='1800'>" + PATH
                 + "</svg>");
+        assertNotNull(source.getCurrentShape());
+    }
+
+    @Test
+    void nullUrlFallsBackWithoutThrowing() {
+        SVGSignSource source = new SVGSignSource((URL) null);
+        assertNotNull(source.getCurrentShape());
+        assertEquals(14.0, source.getCurrentShape().getBbox().getWidth(), 0.01);
+        assertEquals(14.0, source.getCurrentShape().getBbox().getHeight(), 0.01);
+    }
+
+    @Test
+    void extensionlessUrlDoesNotThrowIndexOutOfBounds(@TempDir Path dir) throws IOException {
+        Path noExt = dir.resolve("CUSTOMSIGN");
+        Files.writeString(noExt, "<svg xmlns='http://www.w3.org/2000/svg' width='1000' height='1800'>" + PATH + "</svg>");
+        SVGSignSource source = new SVGSignSource(noExt.toUri().toURL());
+        assertEquals("CUSTOMSIGN", source.getCurrentCode());
         assertNotNull(source.getCurrentShape());
     }
 }

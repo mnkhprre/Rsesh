@@ -259,10 +259,7 @@ pub(crate) struct EditorSetOptionsPayload {
 }
 
 pub(crate) fn normalize_glossary_key(key: &str) -> String {
-    key.chars()
-        .filter(|c| *c != '-')
-        .map(|c| c.to_ascii_lowercase())
-        .collect()
+    key.chars().filter(|c| *c != '-').collect()
 }
 
 pub(crate) fn build_possibility_provider(
