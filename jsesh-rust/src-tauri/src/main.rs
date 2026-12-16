@@ -1381,4 +1381,42 @@ mod tests {
         win.session.accept_separator(" ");
         assert_eq!(win.session.state().mdc, "sign1-sign1-sign1");
     }
+
+    #[test]
+    fn editor_command_handles_plain_text_paste_page_selection_and_coordinates() {
+        let sign_db = shared_sign_database().expect("sign database");
+        let glyph_cache = Mutex::new(GlyphProviderCache::default());
+        let data_dir = default_glyph_data_dir(None);
+        let mut windows = HashMap::new();
+        let win = ensure_editor_window(&mut windows, "main", Arc::clone(&sign_db), None);
+
+        apply_editor_command_helper(win, "setInputMode", Some("ITALIC"))
+            .expect("set italic mode");
+        let (changed, layout) = apply_editor_command_helper(win, "insertPlainText", Some("abc\ndef"))
+            .expect("insert plain text");
+        assert!(changed);
+        assert!(layout);
+        assert_eq!(win.session.state().mdc, "+iabc+s-!\n+idef+s");
+
+        // Invalid MdC reports unchanged instead of falsely reporting changed.
+        let (bad_changed, bad_layout) =
+            apply_editor_command_helper(win, "insertMdc", Some("A1-("))
+                .expect("invalid insertMdc");
+        assert!(!bad_changed);
+        assert!(!bad_layout);
+        assert!(win.session.state().error.is_some());
+
+        // Original coordinates and page selection propagate into EditorSnapshot.
+        assert!(win.session.set_mdc("|vo 2-A1-!!<-B1->-G17", false));
+        win.session.move_caret_path(vec![3, 0, 1], false);
+        let (sel_changed, _) =
+            apply_editor_command_helper(win, "selectCurrentTextPage", None)
+                .expect("select current text page");
+        assert!(sel_changed);
+        let snapshot = build_editor_snapshot(win, false, &glyph_cache, data_dir)
+            .expect("build snapshot");
+        assert_eq!(snapshot.state.original_coordinates, "vo 2");
+        assert_eq!(snapshot.state.selection_start, 3);
+        assert_eq!(snapshot.state.selection_end, 5);
+    }
 }

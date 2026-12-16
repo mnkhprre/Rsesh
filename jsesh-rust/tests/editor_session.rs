@@ -881,3 +881,98 @@ fn select_current_line_excludes_line_break_and_respects_zones() {
     assert_eq!(zoned.selection_range(), (0, 2));
 }
 
+#[test]
+fn insert_plain_text_respects_mode_line_endings_and_undo() {
+    let mut s = EditorSession::new();
+    s.set_mdc("A1-B1-C1", false);
+    s.move_caret(1, false);
+    s.move_caret(2, true);
+
+    // Empty input makes no edits and pushes no undo step.
+    let empty_change = s.insert_plain_text("");
+    assert!(!empty_change.layout);
+    assert!(!s.state().can_undo);
+
+    // In Hieroglyphs mode, plain text inserts Latin (`+l...+s`) replacing selection.
+    let changed = s.insert_plain_text("hello\r\nworld\rline3\n");
+    assert!(changed.layout);
+    assert_eq!(
+        s.state().mdc,
+        "A1-+lhello+s-!\n+lworld+s-!\n+lline3+s-!\nC1"
+    );
+    assert!(s.undo().is_some());
+    assert_eq!(s.state().mdc, "A1-B1-C1");
+
+    // In Italic and Transliteration modes, uses active script; LineNumber falls back to Latin.
+    s.move_caret(3, false);
+    s.set_input_mode(InputMode::Italic);
+    s.insert_plain_text("note");
+    assert_eq!(s.state().mdc, "A1-B1-C1-+inote+s");
+
+    s.set_input_mode(InputMode::Transliteration);
+    s.insert_plain_text("htp");
+    assert_eq!(s.state().mdc, "A1-B1-C1-+inote+s-+thtp+s");
+
+    s.set_input_mode(InputMode::LineNumber);
+    s.insert_plain_text("ref");
+    assert_eq!(s.state().mdc, "A1-B1-C1-+inote+s-+thtp+s-+lref+s");
+}
+
+#[test]
+fn select_current_page_and_text_page_respect_page_breaks_and_scopes() {
+    let mut s = EditorSession::new();
+    s.set_mdc("A1-!G17-!!N35-!D21-!!X1", false);
+    s.move_caret(2, false); // after `!`, before G17 on page 1
+    s.select_current_page();
+    assert_eq!(s.selection_range(), (0, 3)); // A1, !, G17 (stops before `!!`)
+
+    s.move_caret(5, false); // before `!` on page 2 (N35 is 4, `!` is 5, D21 is 6)
+    s.select_current_page();
+    assert_eq!(s.selection_range(), (4, 7)); // N35, !, D21
+
+    // Inside a cartouche on top-level page 2:
+    // top_items = [A1(0), !!(1), <-B1-C1->(2), G17(3), !!(4), X1(5)]
+    s.set_mdc("A1-!!<-B1-C1->-G17-!!X1", false);
+    s.move_caret_path(vec![2, 0, 1], false);
+    s.select_current_page();
+    assert_eq!(s.state().caret_path, vec![2, 0, 2]);
+    assert_eq!(s.selection_range(), (0, 2));
+
+    s.move_caret_path(vec![2, 0, 1], false);
+    s.select_current_text_page();
+    assert_eq!(s.state().caret_path, vec![4]);
+    assert_eq!(s.selection_range(), (2, 4));
+}
+
+#[test]
+fn original_document_coordinates_tracks_line_numbers_across_zones() {
+    let mut s = EditorSession::new();
+    s.set_mdc(
+        "A1-|r° 3-G17-%zone[layout=lines](B1-|v° 1-B2-|v° 2-B3)-D21",
+        false,
+    );
+
+    // Before first line number -> empty coordinates.
+    s.move_caret_path(vec![1], false);
+    assert_eq!(s.original_document_coordinates(), "");
+    assert_eq!(s.state().original_coordinates, "");
+
+    // After `|r° 3` -> "r° 3".
+    s.move_caret_path(vec![2], false);
+    assert_eq!(s.original_document_coordinates(), "r° 3");
+
+    // Inside zone before `|v° 1` -> falls back to outer `r° 3`.
+    s.move_caret_path(vec![3, 0, 1], false);
+    assert_eq!(s.original_document_coordinates(), "r° 3");
+
+    // Inside zone after `|v° 1` (and before `|v° 2`) -> "v° 1".
+    s.move_caret_path(vec![3, 0, 3], false);
+    assert_eq!(s.original_document_coordinates(), "v° 1");
+    assert_eq!(s.state().original_coordinates, "v° 1");
+
+    // After leaving the zone -> picks up the last line number inside the zone (`v° 2`).
+    s.move_caret_path(vec![4], false);
+    assert_eq!(s.original_document_coordinates(), "v° 2");
+}
+
+

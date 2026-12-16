@@ -645,6 +645,7 @@ const runCommand = (command, arg = null) => {
 
 const insertSign = (code) => runCommand('insertSign', code)
 const insertMdc = (mdc) => runCommand('insertMdc', mdc)
+const insertPlainText = (text) => runCommand('insertPlainText', text)
 const group = (separator) => runCommand('group', separator)
 const cartouche = () => runCommand('cartouche')
 const toggleRed = () => runCommand('toggleRed')
@@ -659,6 +660,9 @@ const undo = () => runCommand('undo').then(r => !!r?.changed)
 const redo = () => runCommand('redo').then(r => !!r?.changed)
 const deleteSelection = () => runCommand('delete').then(r => !!r?.changed)
 const selectAll = () => runCommand('selectAll')
+const selectCurrentLine = () => runCommand('selectCurrentLine')
+const selectCurrentPage = () => runCommand('selectCurrentPage')
+const selectCurrentTextPage = () => runCommand('selectCurrentTextPage')
 const escape = () => runCommand('escape')
 const setInputMode = (mode) => runCommand('setInputMode', mode)
 const insertNextLineNumber = () => runCommand('insertNextLineNumber')
@@ -759,6 +763,7 @@ defineExpose({
   setOptions,
   insertSign,
   insertMdc,
+  insertPlainText,
   group,
   cartouche,
   toggleRed,
@@ -773,6 +778,9 @@ defineExpose({
   redo,
   deleteSelection,
   selectAll,
+  selectCurrentLine,
+  selectCurrentPage,
+  selectCurrentTextPage,
   escape,
   setInputMode,
   insertNextLineNumber,

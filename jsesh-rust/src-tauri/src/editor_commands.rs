@@ -965,46 +965,35 @@ pub(crate) fn editor_mouse_down(
     build_editor_snapshot(win_state, ch.layout, &glyphs_state.0, data_dir)
 }
 
-#[tauri::command]
-#[allow(clippy::too_many_arguments)]
-pub(crate) fn editor_command(
-    app: tauri::AppHandle,
-    window: tauri::Window,
-    editor_mgr: tauri::State<EditorManagerState>,
-    glyphs_state: tauri::State<GlyphProviderState>,
-    sign_db_state: tauri::State<SignDatabaseState>,
-    command: String,
-    arg: Option<String>,
-) -> Result<EditorCommandResponse, String> {
-    let glossary = app
-        .try_state::<GlossaryState>()
-        .map(|g| Arc::clone(&g.glossary));
-    let data_dir = default_glyph_data_dir(Some(&app));
-    let mut guard = editor_mgr
-        .0
-        .lock()
-        .map_err(|e| format!("Editor lock error: {e}"))?;
-    let win_state = ensure_editor_window(
-        &mut guard,
-        window.label(),
-        Arc::clone(&sign_db_state.0),
-        glossary,
-    );
+pub(crate) fn apply_editor_command_helper(
+    win_state: &mut EditorWindowState,
+    command: &str,
+    arg: Option<&str>,
+) -> Result<(bool, bool), String> {
     win_state.insertion_session = None;
     let mut changed = true;
-    let layout = match command.as_str() {
+    let layout = match command {
         "insertSign" => win_state
             .session
-            .insert_sign(arg.as_deref().unwrap_or_default())
+            .insert_sign(arg.unwrap_or_default())
             .layout,
-        "insertMdc" => win_state
-            .session
-            .insert_mdc(arg.as_deref().unwrap_or_default())
-            .layout,
-        "group" => win_state
-            .session
-            .group(arg.as_deref().unwrap_or(":"))
-            .layout,
+        "insertMdc" => {
+            let layout = win_state
+                .session
+                .insert_mdc(arg.unwrap_or_default())
+                .layout;
+            changed = layout;
+            layout
+        }
+        "insertPlainText" => {
+            let layout = win_state
+                .session
+                .insert_plain_text(arg.unwrap_or_default())
+                .layout;
+            changed = layout;
+            layout
+        }
+        "group" => win_state.session.group(arg.unwrap_or(":")).layout,
         "cartouche" => win_state.session.cartouche().layout,
         "toggleRed" => win_state.session.toggle_red().layout,
         "insertNewLine" => win_state.session.insert_new_line().layout,
@@ -1020,7 +1009,6 @@ pub(crate) fn editor_command(
         }
         "setTabAlignment" => {
             let align = match arg
-                .as_deref()
                 .unwrap_or("START")
                 .trim()
                 .to_ascii_uppercase()
@@ -1036,7 +1024,6 @@ pub(crate) fn editor_command(
         }
         "setLineAlignment" => {
             let align = match arg
-                .as_deref()
                 .unwrap_or("START")
                 .trim()
                 .to_ascii_uppercase()
@@ -1072,9 +1059,11 @@ pub(crate) fn editor_command(
         }
         "selectAll" => win_state.session.select_all().layout,
         "selectCurrentLine" => win_state.session.select_current_line().layout,
+        "selectCurrentPage" => win_state.session.select_current_page().layout,
+        "selectCurrentTextPage" => win_state.session.select_current_text_page().layout,
         "escape" => win_state.session.escape().layout,
         "setInputMode" => {
-            let mode_str = arg.as_deref().unwrap_or("HIEROGLYPHS");
+            let mode_str = arg.unwrap_or("HIEROGLYPHS");
             let mode = jsesh_rust::editor::InputMode::from_str_lossy(mode_str)
                 .ok_or_else(|| format!("Unknown input mode: {mode_str}"))?;
             win_state.session.set_input_mode(mode).layout
@@ -1082,7 +1071,6 @@ pub(crate) fn editor_command(
         "insertNextLineNumber" => win_state.session.insert_next_line_number().layout,
         "setInnerCursor" => {
             let enabled = arg
-                .as_deref()
                 .map(|v| matches!(v.trim().to_ascii_lowercase().as_str(), "true" | "1" | "on"))
                 .unwrap_or(false);
             win_state.session.set_inner_cursor(enabled).layout
@@ -1093,7 +1081,6 @@ pub(crate) fn editor_command(
         }
         "setJustified" => {
             let enabled = arg
-                .as_deref()
                 .map(|v| matches!(v.trim().to_ascii_lowercase().as_str(), "true" | "1" | "on"))
                 .unwrap_or(false);
             changed = enabled != win_state.justified;
@@ -1107,6 +1094,35 @@ pub(crate) fn editor_command(
         other => return Err(format!("Unknown editor command: {other}")),
     };
     sync_header_sign_id_property(win_state);
+    Ok((changed, layout))
+}
+
+#[tauri::command]
+#[allow(clippy::too_many_arguments)]
+pub(crate) fn editor_command(
+    app: tauri::AppHandle,
+    window: tauri::Window,
+    editor_mgr: tauri::State<EditorManagerState>,
+    glyphs_state: tauri::State<GlyphProviderState>,
+    sign_db_state: tauri::State<SignDatabaseState>,
+    command: String,
+    arg: Option<String>,
+) -> Result<EditorCommandResponse, String> {
+    let glossary = app
+        .try_state::<GlossaryState>()
+        .map(|g| Arc::clone(&g.glossary));
+    let data_dir = default_glyph_data_dir(Some(&app));
+    let mut guard = editor_mgr
+        .0
+        .lock()
+        .map_err(|e| format!("Editor lock error: {e}"))?;
+    let win_state = ensure_editor_window(
+        &mut guard,
+        window.label(),
+        Arc::clone(&sign_db_state.0),
+        glossary,
+    );
+    let (changed, layout) = apply_editor_command_helper(win_state, &command, arg.as_deref())?;
     sync_editor_menus(&app, win_state);
     let snapshot = build_editor_snapshot(win_state, layout, &glyphs_state.0, data_dir)?;
     Ok(EditorCommandResponse { changed, snapshot })

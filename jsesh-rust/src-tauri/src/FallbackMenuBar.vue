@@ -58,8 +58,11 @@
           </div>
         </div>
         <button @click="$emit('execute-command', 'edit.paste')">Paste</button>
+        <button @click="$emit('execute-command', 'edit.paste_plain_text')">Paste as Plain Text</button>
         <button @click="$emit('execute-command', 'edit.delete')">Delete</button>
         <button @click="$emit('execute-command', 'edit.select_all')">Select All</button>
+        <button @click="$emit('execute-command', 'edit.select_current_line')">Select Current Line</button>
+        <button @click="$emit('execute-command', 'edit.select_current_page')">Select Current Page</button>
         <button @click="$emit('execute-command', 'edit.deselect_all')">Deselect All</button>
         <button @click="$emit('execute-command', 'edit.find')">Find…</button>
         <button @click="$emit('execute-command', 'edit.find_next')">Find Next</button>

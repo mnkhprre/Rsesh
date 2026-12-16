@@ -118,6 +118,7 @@ pub struct EditorState {
     pub sign_ids_numbered: bool,
     pub max_sign_id: i32,
     pub philology_is_sign: bool,
+    pub original_coordinates: String,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
@@ -264,7 +265,15 @@ impl EditorSession {
             sign_ids_numbered: self.sign_ids.is_numbered(),
             max_sign_id: self.sign_ids.max_id(),
             philology_is_sign: self.philology_is_sign,
+            original_coordinates: self.original_document_coordinates(),
         }
+    }
+
+    /// Original-document line number coordinates (`|...`) at or before the caret
+    /// in document order, entering zones (`HieroglyphicText.getOriginalDocumentCoordinates`).
+    pub fn original_document_coordinates(&self) -> String {
+        last_line_number_before(&self.text.top_items, &[], Some(&self.caret_path))
+            .unwrap_or_default()
     }
 
     pub fn text(&self) -> &HieroglyphicText {
@@ -794,6 +803,45 @@ impl EditorSession {
         self.snap_to_scope_after_quadrat_if_inner();
         self.replace_selection(&items);
         self.clear_code();
+        self.retry = None;
+        EditorChange { layout: true }
+    }
+
+    /// Inserts plain text at the caret as alphabetic runs in the active mode's
+    /// script (Latin in hieroglyphs/line-number modes), converting `\r\n`,
+    /// `\n`, and `\r` to `LineBreak` (`JMDCEditorWorkflow.insertPlainText`).
+    pub fn insert_plain_text(&mut self, text: &str) -> EditorChange {
+        let flushed = if !self.code.is_empty() {
+            self.accept_separator(" ").layout
+        } else {
+            false
+        };
+        let script = self.input_mode.script_code().unwrap_or("l");
+        let lines = split_plain_text_lines(text);
+        let mut items = Vec::new();
+        for (i, line) in lines.iter().enumerate() {
+            if i > 0 {
+                items.push(TopItem::LineBreak(LineBreak::default()));
+            }
+            if !line.is_empty() {
+                items.push(TopItem::AlphabeticText(AlphabeticText {
+                    text: (*line).to_string(),
+                    script: Some(script.to_string()),
+                    state: TopItemState::default(),
+                }));
+            }
+        }
+        if items.is_empty() {
+            self.clear_code();
+            self.error = None;
+            self.retry = None;
+            return EditorChange { layout: flushed };
+        }
+        self.save_for_undo();
+        self.snap_to_scope_after_quadrat_if_inner();
+        self.replace_selection(&items);
+        self.clear_code();
+        self.error = None;
         self.retry = None;
         EditorChange { layout: true }
     }
@@ -1856,6 +1904,36 @@ impl EditorSession {
         self.select_range_in_scope(&scope_path, start, end)
     }
 
+    pub fn select_current_page(&mut self) -> EditorChange {
+        self.code.clear();
+        self.separator = " ".to_string();
+        if !self.is_in_scope_gap() {
+            self.snap_to_scope_after_quadrat_if_inner();
+        }
+        let scope_path = self.active_scope_path();
+        let items = resolve_scope_items(&self.text, &scope_path).unwrap_or(&self.text.top_items);
+        let local = self.caret().min(items.len());
+        let start = scope_page_start(items, local);
+        let end = scope_page_end(items, local);
+        self.select_range_in_scope(&scope_path, start, end)
+    }
+
+    /// Selects the top-level page around the caret even when inside a zone or
+    /// cartouche (`JMDCEditorWorkflow.selectCurrentTextPage`).
+    pub fn select_current_text_page(&mut self) -> EditorChange {
+        self.code.clear();
+        self.separator = " ".to_string();
+        let top_index = self
+            .caret_path
+            .first()
+            .copied()
+            .unwrap_or(0)
+            .min(self.text.top_items.len());
+        let start = scope_page_start(&self.text.top_items, top_index);
+        let end = scope_page_end(&self.text.top_items, top_index);
+        self.select_range_in_scope(&[], start, end)
+    }
+
     pub fn select_range_in_scope(
         &mut self,
         scope_path: &[usize],
@@ -2908,6 +2986,87 @@ fn scope_line_end(items: &[TopItem], local: usize) -> usize {
         i += 1;
     }
     i
+}
+
+fn scope_page_start(items: &[TopItem], local: usize) -> usize {
+    let mut i = local.min(items.len());
+    while i > 0 && !matches!(items[i - 1], TopItem::PageBreak(_)) {
+        i -= 1;
+    }
+    i
+}
+
+fn scope_page_end(items: &[TopItem], local: usize) -> usize {
+    let mut i = local.min(items.len());
+    while i < items.len() && !matches!(items[i], TopItem::PageBreak(_)) {
+        i += 1;
+    }
+    i
+}
+
+fn split_plain_text_lines(text: &str) -> Vec<&str> {
+    let mut lines = Vec::new();
+    let bytes = text.as_bytes();
+    let mut start = 0usize;
+    let mut i = 0usize;
+    while i < bytes.len() {
+        if bytes[i] == b'\r' {
+            lines.push(&text[start..i]);
+            i += if i + 1 < bytes.len() && bytes[i + 1] == b'\n' {
+                2
+            } else {
+                1
+            };
+            start = i;
+        } else if bytes[i] == b'\n' {
+            lines.push(&text[start..i]);
+            i += 1;
+            start = i;
+        } else {
+            i += 1;
+        }
+    }
+    lines.push(&text[start..]);
+    lines
+}
+
+fn last_line_number_before(items: &[TopItem], path: &[usize], limit: Option<&[usize]>) -> Option<String> {
+    let depth = path.len();
+    for k in (0..items.len()).rev() {
+        let item = &items[k];
+        let mut gap_after = Vec::with_capacity(depth + 1);
+        gap_after.extend_from_slice(path);
+        gap_after.push(k + 1);
+        let before = match limit {
+            None => true,
+            Some(lim) => gap_after.as_slice() <= lim,
+        };
+        let around = match limit {
+            Some(lim) if !before => lim.len() > depth + 1 && lim[depth] == k,
+            _ => false,
+        };
+        if before {
+            if let TopItem::Superscript(s) = item {
+                return Some(s.text.clone());
+            }
+        }
+        if before || around {
+            if let TopItem::Zone(z) = item {
+                let mut content_path = Vec::with_capacity(depth + 2);
+                content_path.extend_from_slice(path);
+                content_path.push(k);
+                content_path.push(0);
+                if let Some(found) = last_line_number_before(
+                    &z.content.items,
+                    &content_path,
+                    if before { None } else { limit },
+                ) {
+                    return Some(found);
+                }
+            }
+        }
+    }
+    None
 }
 
 fn break_alignment(item: &TopItem) -> Option<LineAlignment> {

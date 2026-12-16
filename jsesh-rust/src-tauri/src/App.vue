@@ -331,6 +331,11 @@
         <span class="status-msg">{{ basicHieroHoverMessage || parseResult || 'Ready' }}</span>
       </div>
       <div class="status-right">
+        <span
+          v-if="wysiwygState.originalCoordinates"
+          class="status-tag"
+          title="Original document coordinates (last line number before caret)"
+        >|{{ wysiwygState.originalCoordinates }}</span>
         <span v-if="wysiwygState.innerCursor" class="status-tag">Inner</span>
         <span v-if="wysiwygState.inZone" class="status-tag">Zone</span>
         <span v-if="wysiwygState.inCartouche" class="status-tag">Cartouche</span>
@@ -650,6 +655,7 @@ const wysiwygState = ref({
   signIdsNumbered: false,
   maxSignId: 0,
   philologyIsSign: true,
+  originalCoordinates: '',
 })
 const selectedItemCount = ref(0)
 const editorArrowDirection = ref('LEFT_TO_RIGHT')
@@ -1446,11 +1452,22 @@ const exportTextLibrary = async () => {
   }
 }
 
-const pasteFromClipboard = async () => {
+const pasteFromClipboard = async (forcePlainText = false) => {
   try {
     const raw = await navigator.clipboard.readText()
-    if (!raw || !raw.trim()) {
+    const isTextMode = (wysiwygState.value.inputMode || 'HIEROGLYPHS') !== 'HIEROGLYPHS'
+    if (!raw || (!forcePlainText && !isTextMode && !raw.trim())) {
       parseResult.value = 'Clipboard is empty'
+      return
+    }
+    if (forcePlainText || isTextMode) {
+      const editor = wysiwygEditor.value
+      if (!editor) return
+      const res = await editor.insertPlainText(raw)
+      editor.focus()
+      if (res?.changed) {
+        parseResult.value = 'Pasted plain text'
+      }
       return
     }
     const { body } = await splitJSeshHeader(raw)
@@ -2551,9 +2568,12 @@ const executeCommand = async (id) => {
     case 'edit.copy_size.small': setCopySize('small'); parseResult.value = 'Copy size: Small'; break
     case 'edit.copy_size.large': setCopySize('large'); parseResult.value = 'Copy size: Large'; break
     case 'edit.copy_size.wysiwyg': setCopySize('wysiwyg'); parseResult.value = 'Copy size: WYSIWYG'; break
-    case 'edit.paste': await pasteFromClipboard(); break
+    case 'edit.paste': await pasteFromClipboard(false); break
+    case 'edit.paste_plain_text': await pasteFromClipboard(true); break
     case 'edit.delete': await editor?.deleteSelection(); break
     case 'edit.select_all': await editor?.selectAll(); editor?.focus(); break
+    case 'edit.select_current_line': await editor?.selectCurrentLine(); editor?.focus(); break
+    case 'edit.select_current_page': await editor?.selectCurrentPage(); editor?.focus(); break
     case 'edit.deselect_all': await editor?.escape(); editor?.focus(); break
     case 'edit.find': openFindBar(); break
     case 'edit.find_next':
