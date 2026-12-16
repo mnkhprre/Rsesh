@@ -448,6 +448,13 @@ const loadExportPreferences = (appPrefs) => {
     rtfRespectTextLayout: appPrefs?.export?.respectTextLayout !== false,
     background: false,
     transparent: true,
+    svgIncludeMdc: true,
+    svgAnnotateCode: true,
+    svgAnnotateSid: true,
+    svgAnnotateEnding: false,
+    svgAnnotateGrammar: false,
+    svgAnnotateZone: true,
+    svgAnnotateModifiers: '',
     unicodeControls: (appPrefs?.clipboard?.textFormat || 'unicode17') === 'unicode17',
     unicodeApproximations: !!appPrefs?.clipboard?.unicodeApproximations,
     unicodeRtl: false,
@@ -2011,6 +2018,17 @@ const executeMergedExport = async (opts, explicitPath = '') => {
     } else if (isTauri()) {
       const userDir = appPreferences.value.fonts.glyphFolder || null
       const fontPreferences = fontPreferencesPayload.value
+      const svgIncludeMdc = opts.format === 'svg' ? opts.svgIncludeMdc !== false : null
+      const svgAnnotations = opts.format === 'svg'
+        ? {
+            code: opts.svgAnnotateCode !== false,
+            sid: opts.svgAnnotateSid !== false,
+            ending: !!opts.svgAnnotateEnding,
+            grammar: !!opts.svgAnnotateGrammar,
+            zone: opts.svgAnnotateZone !== false,
+            exported_modifiers: (opts.svgAnnotateModifiers || '').trim(),
+          }
+        : null
       await invoke('export_document_file', {
         mdc: source,
         path: targetPath,
@@ -2031,6 +2049,8 @@ const executeMergedExport = async (opts, explicitPath = '') => {
         showPageNumbers: !!opts.showPageNumbers,
         encapsulated: !!opts.encapsulated,
         justified: isJustified.value,
+        svgIncludeMdc,
+        svgAnnotations,
       })
     } else if (opts.format === 'svg') {
       const svg = await renderMdcToSvg(source, Math.round((opts.cadratHeight || 18) * (opts.scale || 1)))

@@ -18,7 +18,7 @@
             type="button"
             class="export-fmt-btn"
             :class="{ active: draft.format === fmt.id }"
-            @click="draft.format = fmt.id"
+            @click="draft.format = fmt.id; localError = ''"
           >
             <strong>{{ fmt.label }}</strong>
             <small>{{ fmt.ext }}</small>
@@ -101,6 +101,45 @@
               <input v-model="draft.background" type="checkbox" />
               Include white background
             </label>
+            <template v-if="draft.format === 'svg'">
+              <label class="preferences-check">
+                <input v-model="draft.svgIncludeMdc" type="checkbox" />
+                Include MdC in SVG metadata
+              </label>
+              <fieldset class="svg-annotations-group">
+                <legend>Sign &amp; zone annotations (<code>data-jsesh-*</code>)</legend>
+                <label class="preferences-check">
+                  <input v-model="draft.svgAnnotateCode" type="checkbox" />
+                  Sign code (<code>code</code>)
+                </label>
+                <label class="preferences-check">
+                  <input v-model="draft.svgAnnotateSid" type="checkbox" />
+                  Sign identifier (<code>sid</code>)
+                </label>
+                <label class="preferences-check">
+                  <input v-model="draft.svgAnnotateEnding" type="checkbox" />
+                  Word / sentence ending (<code>ending</code>)
+                </label>
+                <label class="preferences-check">
+                  <input v-model="draft.svgAnnotateGrammar" type="checkbox" />
+                  Grammar flag (<code>grammar</code>)
+                </label>
+                <label class="preferences-check">
+                  <input v-model="draft.svgAnnotateZone" type="checkbox" />
+                  Zone options (<code>zone</code>)
+                </label>
+                <label>
+                  Other modifiers
+                  <input
+                    v-model="draft.svgAnnotateModifiers"
+                    type="text"
+                    placeholder="e.g. det, phon, ?=doubtful"
+                    title="Comma-separated MdC sign modifiers to export as data-jsesh-* attributes (use name=attribute when a modifier is not a valid attribute name)"
+                    @input="localError = ''"
+                  />
+                </label>
+              </fieldset>
+            </template>
           </template>
 
           <template v-else-if="draft.format === 'png' || draft.format === 'jpg'">
@@ -137,7 +176,7 @@
         </div>
       </div>
 
-      <p v-if="errorMessage" class="preferences-error" role="alert">{{ errorMessage }}</p>
+      <p v-if="displayedError" class="preferences-error" role="alert">{{ displayedError }}</p>
       <div class="preferences-actions">
         <button class="tb" :disabled="exporting" @click="$emit('close')">Cancel</button>
         <button
@@ -155,7 +194,7 @@
 </template>
 
 <script setup>
-import { reactive, ref } from 'vue'
+import { computed, reactive, ref } from 'vue'
 
 const props = defineProps({
   initialOptions: { type: Object, required: true },
@@ -192,13 +231,66 @@ const draft = reactive({
   rtfRespectTextLayout: props.initialOptions.rtfRespectTextLayout ?? true,
   background: props.initialOptions.background ?? false,
   transparent: props.initialOptions.transparent ?? true,
+  svgIncludeMdc: props.initialOptions.svgIncludeMdc ?? true,
+  svgAnnotateCode: props.initialOptions.svgAnnotateCode ?? true,
+  svgAnnotateSid: props.initialOptions.svgAnnotateSid ?? true,
+  svgAnnotateEnding: !!props.initialOptions.svgAnnotateEnding,
+  svgAnnotateGrammar: !!props.initialOptions.svgAnnotateGrammar,
+  svgAnnotateZone: props.initialOptions.svgAnnotateZone ?? true,
+  svgAnnotateModifiers: props.initialOptions.svgAnnotateModifiers || '',
   unicodeControls: props.initialOptions.unicodeControls ?? true,
   unicodeApproximations: !!props.initialOptions.unicodeApproximations,
   unicodeRtl: !!props.initialOptions.unicodeRtl,
   selectionOnly: props.hasSelection && !!props.initialOptions.selectionOnly,
 })
 
-const runExport = () => emit('export', { ...draft })
+const localError = ref('')
+const displayedError = computed(() => localError.value || props.errorMessage)
+
+const reservedSvgAnnotations = new Set(['code', 'sid', 'ending', 'grammar', 'zone'])
+
+const validateModifierList = (rawList) => {
+  const seenModifiers = new Set()
+  const usedAttributes = new Map()
+  for (const part of String(rawList || '').split(',')) {
+    const entry = part.trim()
+    if (!entry) continue
+    const eq = entry.indexOf('=')
+    const modifier = eq >= 0 ? entry.slice(0, eq).trim() : entry
+    const attribute = eq >= 0 ? entry.slice(eq + 1).trim() : entry.toLowerCase()
+    if (!modifier) return `missing modifier name in "${entry}"`
+    if (!/^[a-z][a-z0-9-]*$/.test(attribute)) {
+      return `invalid attribute name "${attribute}" (lower-case letters, digits and '-' only; use name=attribute)`
+    }
+    if (reservedSvgAnnotations.has(attribute)) {
+      return `reserved attribute name "${attribute}"`
+    }
+    if (seenModifiers.has(modifier)) {
+      return `modifier "${modifier}" listed twice`
+    }
+    if (usedAttributes.has(attribute)) {
+      return `modifiers "${usedAttributes.get(attribute)}" and "${modifier}" both give attribute "${attribute}"`
+    }
+    seenModifiers.add(modifier)
+    usedAttributes.set(attribute, modifier)
+  }
+  return ''
+}
+
+const runExport = () => {
+  localError.value = ''
+  if (draft.format === 'svg') {
+    const modError = validateModifierList(draft.svgAnnotateModifiers)
+    if (modError) {
+      localError.value = `Invalid SVG modifier list: ${modError}`
+      return
+    }
+  }
+  emit('export', {
+    ...draft,
+    svgAnnotateModifiers: (draft.svgAnnotateModifiers || '').trim(),
+  })
+}
 const copyUnicode = () => emit('copy-unicode', { ...draft })
 </script>
 
@@ -227,6 +319,16 @@ const copyUnicode = () => emit('copy-unicode', { ...draft })
 .export-options { display: flex; flex-direction: column; gap: 10px; }
 .export-options label { display: flex; flex-direction: column; gap: 4px; font-size: 12px; }
 .export-options label.preferences-check { flex-direction: row; align-items: center; gap: 8px; }
+.svg-annotations-group {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  margin: 0;
+  padding: 8px 10px;
+  border: 1px solid #d4d0c8;
+  border-radius: 4px;
+}
+.svg-annotations-group legend { font-size: 12px; font-weight: 600; padding: 0 4px; }
 @media (max-width: 600px) {
   .export-layout { grid-template-columns: 1fr; }
   .export-formats { border-right: none; border-bottom: 1px solid #d4d0c8; padding-right: 0; padding-bottom: 8px; }

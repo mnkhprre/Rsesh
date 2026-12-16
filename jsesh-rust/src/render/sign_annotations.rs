@@ -3,18 +3,22 @@
 
 use std::collections::{HashMap, HashSet};
 
+use serde::{Deserialize, Serialize};
+
 use crate::layout_settings::{format_layout_setting, SettingValue, LAYOUT_SETTINGS};
 use crate::model::{Hieroglyph, ModelWordEnding, Zone};
 
 pub const SIGN_ANNOTATION_PREFIX: &str = "data-jsesh-";
 
-#[derive(Debug, Clone, PartialEq, Eq, Default)]
+#[derive(Debug, Clone, PartialEq, Eq, Default, Serialize, Deserialize)]
+#[serde(default)]
 pub struct SvgSignAnnotationOptions {
     pub code: bool,
     pub sid: bool,
     pub ending: bool,
     pub grammar: bool,
     pub zone: bool,
+    #[serde(alias = "exportedModifiers")]
     pub exported_modifiers: String,
 }
 
@@ -36,6 +40,19 @@ impl SvgSignAnnotationOptions {
             ..Self::default()
         }
     }
+
+    pub fn is_empty(&self) -> bool {
+        !self.code
+            && !self.sid
+            && !self.ending
+            && !self.grammar
+            && !self.zone
+            && self.exported_modifiers.trim().is_empty()
+    }
+}
+
+pub fn check_modifier_list(list: &str) -> Option<String> {
+    parse_modifier_list(list).err()
 }
 
 pub trait SignAnnotator {

@@ -600,6 +600,8 @@ mod tests {
             None,
             None,
             None,
+            None,
+            None,
         )
         .expect("export html");
         let html = std::fs::read_to_string(&html_out).expect("read html");
@@ -740,6 +742,8 @@ mod tests {
             Some(false),
             Some(false),
             None,
+            None,
+            None,
         )
         .expect("export pdf");
 
@@ -804,6 +808,8 @@ mod tests {
             None,
             None,
             Some(true),
+            None,
+            None,
             None,
             None,
             None,
@@ -1037,6 +1043,8 @@ mod tests {
             None,
             None,
             None,
+            None,
+            None,
         )
         .expect("export svg");
         let exported_svg = std::fs::read_to_string(&svg_path).expect("read svg");
@@ -1143,6 +1151,8 @@ mod tests {
             None,
             None,
             Some(false),
+            None,
+            None,
         )
         .expect("export plain svg");
         export_document_file_helper(
@@ -1165,6 +1175,8 @@ mod tests {
             None,
             None,
             Some(true),
+            None,
+            None,
         )
         .expect("export justified svg");
         assert_ne!(
@@ -1863,5 +1875,122 @@ mod tests {
         let synced =
             jsesh_rust::embedded_signs::embedded_signs_from_map(&win.header_properties);
         assert_eq!(synced.get("sign2").unwrap().variant_of.as_deref(), Some("D21"));
+    }
+
+    #[test]
+    fn svg_export_helper_honors_include_mdc_annotations_and_rejects_invalid_modifiers() {
+        let cache = Mutex::new(GlyphProviderCache::default());
+        let data_dir = default_glyph_data_dir(None);
+        let provider = {
+            let mut guard = cache.lock().unwrap();
+            guard.get_or_load(data_dir, None).expect("load provider")
+        };
+
+        let temp_dir =
+            std::env::temp_dir().join(format!("jsesh-svg-opts-ipc-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&temp_dir);
+        std::fs::create_dir_all(&temp_dir).expect("mkdir");
+
+        let plain_path = temp_dir.join("no_meta.svg");
+        export_document_file_helper(
+            &*provider,
+            "A1\\sid3_=G17",
+            &plain_path,
+            Some("svg".to_string()),
+            None,
+            None,
+            None,
+            None,
+            None,
+            None,
+            None,
+            None,
+            None,
+            None,
+            None,
+            None,
+            None,
+            None,
+            None,
+            Some(false),
+            Some(jsesh_rust::render::sign_annotations::SvgSignAnnotationOptions::default()),
+        )
+        .expect("export plain svg");
+        let plain_svg = std::fs::read_to_string(&plain_path).expect("read plain svg");
+        assert!(!plain_svg.contains("<metadata>"));
+        assert!(!plain_svg.contains("data-jsesh-"));
+
+        let annotated_path = temp_dir.join("annotated.svg");
+        export_document_file_helper(
+            &*provider,
+            "%zone[layout=lines](A1\\sid3\\det\\?_=G17)",
+            &annotated_path,
+            Some("svg".to_string()),
+            None,
+            None,
+            None,
+            None,
+            None,
+            None,
+            None,
+            None,
+            None,
+            None,
+            None,
+            None,
+            None,
+            None,
+            None,
+            Some(true),
+            Some(jsesh_rust::render::sign_annotations::SvgSignAnnotationOptions {
+                code: true,
+                sid: true,
+                ending: true,
+                grammar: true,
+                zone: true,
+                exported_modifiers: "det, ?=doubtful".to_string(),
+            }),
+        )
+        .expect("export annotated svg");
+        let annotated_svg = std::fs::read_to_string(&annotated_path).expect("read annotated svg");
+        assert!(annotated_svg.contains("<metadata><jsesh:mdc>"));
+        assert!(annotated_svg.contains("data-jsesh-code=\"A1\""));
+        assert!(annotated_svg.contains("data-jsesh-sid=\"3\""));
+        assert!(annotated_svg.contains("data-jsesh-ending=\"word\""));
+        assert!(annotated_svg.contains("data-jsesh-grammar=\"true\""));
+        assert!(annotated_svg.contains("data-jsesh-zone=\"layout=lines\""));
+        assert!(annotated_svg.contains("data-jsesh-det=\"true\""));
+        assert!(annotated_svg.contains("data-jsesh-doubtful=\"true\""));
+
+        let bad_path = temp_dir.join("bad.svg");
+        let bad = export_document_file_helper(
+            &*provider,
+            "A1",
+            &bad_path,
+            Some("svg".to_string()),
+            None,
+            None,
+            None,
+            None,
+            None,
+            None,
+            None,
+            None,
+            None,
+            None,
+            None,
+            None,
+            None,
+            None,
+            None,
+            Some(true),
+            Some(jsesh_rust::render::sign_annotations::SvgSignAnnotationOptions {
+                exported_modifiers: "?".to_string(),
+                ..Default::default()
+            }),
+        );
+        assert!(bad.is_err());
+
+        let _ = std::fs::remove_dir_all(&temp_dir);
     }
 }

@@ -270,6 +270,8 @@ pub(crate) fn export_document_file_helper(
     show_page_numbers: Option<bool>,
     encapsulated: Option<bool>,
     justified: Option<bool>,
+    svg_include_mdc: Option<bool>,
+    svg_annotations: Option<jsesh_rust::render::sign_annotations::SvgSignAnnotationOptions>,
 ) -> Result<(), String> {
     let fmt = match format.as_deref().map(str::trim).filter(|s| !s.is_empty()) {
         Some(f) => Some(f.parse::<jsesh_rust::ExportFormat>()?),
@@ -336,6 +338,12 @@ pub(crate) fn export_document_file_helper(
         options.eps.justified = Some(j);
         options.rtf.justified = Some(j);
     }
+    if let Some(include_mdc) = svg_include_mdc {
+        options.svg.include_mdc = include_mdc;
+    }
+    if let Some(sign_annotations) = svg_annotations {
+        options.svg.sign_annotations = Some(sign_annotations);
+    }
     jsesh_rust::export_to_file_with_glyphs(mdc, path, fmt, &options, Some(glyphs))
 }
 
@@ -367,6 +375,8 @@ pub(crate) fn export_document_file(
     show_page_numbers: Option<bool>,
     encapsulated: Option<bool>,
     justified: Option<bool>,
+    svg_include_mdc: Option<bool>,
+    svg_annotations: Option<jsesh_rust::render::sign_annotations::SvgSignAnnotationOptions>,
 ) -> Result<(), String> {
     let data_path =
         normalize_optional_dir(data_dir).unwrap_or_else(|| default_glyph_data_dir(Some(&app)));
@@ -400,6 +410,8 @@ pub(crate) fn export_document_file(
         show_page_numbers,
         encapsulated,
         justified_opt,
+        svg_include_mdc,
+        svg_annotations,
     )
 }
 

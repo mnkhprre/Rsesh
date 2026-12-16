@@ -70,6 +70,16 @@ pub struct SvgOptions<'a> {
 
 /// Draws a view tree (usually of a whole text) as an SVG document.
 pub fn draw_svg(view: &MDCView, context: &DrawContext<'_>, options: &SvgOptions<'_>) -> String {
+    try_draw_svg(view, context, options).expect("valid sign annotation modifier configuration")
+}
+
+/// Draws a view tree as an SVG document, returning an error if `sign_annotations`
+/// contains an invalid modifier list.
+pub fn try_draw_svg(
+    view: &MDCView,
+    context: &DrawContext<'_>,
+    options: &SvgOptions<'_>,
+) -> Result<String, String> {
     let scale = options.scale.unwrap_or(1.0);
     let width = view.width.ceil() as i64 + 2;
     let height = view.height.ceil() as i64 + 2;
@@ -79,12 +89,12 @@ pub fn draw_svg(view: &MDCView, context: &DrawContext<'_>, options: &SvgOptions<
     let annotator: Option<&dyn SignAnnotator> = match &options.sign_annotations {
         None => None,
         Some(SignAnnotations::Custom(a)) => Some(*a),
+        Some(SignAnnotations::Options(opts)) if opts.is_empty() => None,
         Some(SignAnnotations::Options(opts)) => {
             let provider = context.drawer.provider;
             owned_annotator = ConfigurableSignAnnotator::new(opts.clone(), move |code| {
                 provider.canonical_code(code)
-            })
-            .expect("valid sign annotation modifier configuration");
+            })?;
             Some(&owned_annotator)
         }
     };
@@ -137,13 +147,13 @@ pub fn draw_svg(view: &MDCView, context: &DrawContext<'_>, options: &SvgOptions<
         _ => String::new(),
     };
 
-    format!(
+    Ok(format!(
         r#"<svg xmlns="http://www.w3.org/2000/svg"{namespace} viewBox="0 0 {width} {height}" width="{}" height="{}"{role}{attrs}>{title}{metadata}{}{background}{content}{}</svg>"#,
         num(width as f64 * scale),
         num(height as f64 * scale),
         drawer.defs(),
         drawer.hatching()
-    )
+    ))
 }
 
 #[derive(Clone, Copy)]

@@ -7,6 +7,7 @@ use jsesh_rust::export::{
 };
 use jsesh_rust::glyphs::{GlyphProvider, GlyphShape};
 use jsesh_rust::model::{ModelResult, TextDirection};
+use jsesh_rust::render::sign_annotations::SvgSignAnnotationOptions;
 use jsesh_rust::render::style::{JSeshStyle, ShadingMode};
 use jsesh_rust::unicode::{controls, MdCToUnicodeConverter, MdCToUnicodeOptions};
 
@@ -584,5 +585,74 @@ fn rtf_respect_text_layout_switches_rtl_and_vertical_between_single_and_chunked(
     )
     .expect("vertical rtf chunked");
     assert_eq!(col_chunked.matches("\\pict\\pngblip").count(), 3);
+}
+
+#[test]
+fn svg_export_supports_include_mdc_and_sign_annotation_options() {
+    let mdc = "%zone[layout=lines](A1\\sid7\\det\\?-_=G17__)";
+
+    let no_meta = export_to_svg(
+        mdc,
+        &SvgExportOptions {
+            include_mdc: false,
+            sign_annotations: Some(SvgSignAnnotationOptions::default()),
+            ..SvgExportOptions::default()
+        },
+    )
+    .expect("svg without metadata or annotations");
+    assert!(!no_meta.contains("<metadata>"));
+    assert!(!no_meta.contains("xmlns:jsesh"));
+    assert!(!no_meta.contains("data-jsesh-"));
+
+    let annotated = export_to_svg(
+        "%zone[layout=lines](A1\\sid7\\det\\?_=G17__)",
+        &SvgExportOptions {
+            include_mdc: true,
+            sign_annotations: Some(SvgSignAnnotationOptions {
+                code: true,
+                sid: true,
+                ending: true,
+                grammar: true,
+                zone: true,
+                exported_modifiers: "det, ?=doubtful".to_string(),
+            }),
+            ..SvgExportOptions::default()
+        },
+    )
+    .expect("annotated svg");
+    assert!(annotated.contains("<metadata><jsesh:mdc>"));
+    assert!(annotated.contains("xmlns:jsesh=\"https://jsesh.qenherkhopeshef.org/ns/svg\""));
+    assert!(annotated.contains("data-jsesh-zone=\"layout=lines\""));
+    assert!(annotated.contains("data-jsesh-code=\"A1\""));
+    assert!(annotated.contains("data-jsesh-sid=\"7\""));
+    assert!(annotated.contains("data-jsesh-det=\"true\""));
+    assert!(annotated.contains("data-jsesh-doubtful=\"true\""));
+    assert!(annotated.contains("data-jsesh-ending=\"word\""));
+    assert!(annotated.contains("data-jsesh-grammar=\"true\""));
+    assert!(annotated.contains("data-jsesh-ending=\"sentence\""));
+
+    let invalid = export_to_svg(
+        "A1",
+        &SvgExportOptions {
+            sign_annotations: Some(SvgSignAnnotationOptions {
+                exported_modifiers: "code".to_string(),
+                ..SvgSignAnnotationOptions::default()
+            }),
+            ..SvgExportOptions::default()
+        },
+    );
+    assert!(invalid.is_err());
+
+    let invalid_syntax = export_to_svg(
+        "A1",
+        &SvgExportOptions {
+            sign_annotations: Some(SvgSignAnnotationOptions {
+                exported_modifiers: "?".to_string(),
+                ..SvgSignAnnotationOptions::default()
+            }),
+            ..SvgExportOptions::default()
+        },
+    );
+    assert!(invalid_syntax.is_err());
 }
 

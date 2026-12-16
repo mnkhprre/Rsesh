@@ -111,8 +111,10 @@ pub struct SvgExportOptions {
     pub show_line_breaks: bool,
     pub show_zone_limits: bool,
     pub show_page_limits: bool,
+    pub include_mdc: bool,
     pub mdc_metadata: Option<String>,
     pub annotate_signs: bool,
+    pub sign_annotations: Option<SvgSignAnnotationOptions>,
     pub style: Option<JSeshStyle>,
     pub font_preferences: Option<FontPreferences>,
     pub justified: Option<bool>,
@@ -131,8 +133,10 @@ impl Default for SvgExportOptions {
             show_line_breaks: false,
             show_zone_limits: false,
             show_page_limits: false,
+            include_mdc: true,
             mdc_metadata: None,
             annotate_signs: false,
+            sign_annotations: None,
             style: None,
             font_preferences: None,
             justified: None,
@@ -331,6 +335,20 @@ pub struct ExportOptions {
 // Public Export Functions
 // ============================================================
 
+fn resolve_svg_sign_annotations(options: &SvgExportOptions) -> Option<SignAnnotations<'static>> {
+    if let Some(opts) = &options.sign_annotations {
+        if opts.is_empty() {
+            None
+        } else {
+            Some(SignAnnotations::Options(opts.clone()))
+        }
+    } else if options.annotate_signs {
+        Some(SignAnnotations::Options(SvgSignAnnotationOptions::code_only()))
+    } else {
+        None
+    }
+}
+
 pub fn export_to_svg(mdc: &str, options: &SvgExportOptions) -> Result<String, String> {
     export_to_svg_with_glyphs(mdc, options, None)
 }
@@ -340,7 +358,16 @@ pub fn export_to_svg_with_glyphs(
     options: &SvgExportOptions,
     glyphs: Option<&dyn GlyphProvider>,
 ) -> Result<String, String> {
-    let mut render_opts = RenderOptions {
+    let mdc_metadata = if !options.include_mdc {
+        None
+    } else if options.mdc_metadata.is_some() {
+        options.mdc_metadata.clone()
+    } else if !mdc.is_empty() {
+        Some(mdc.to_string())
+    } else {
+        None
+    };
+    let render_opts = RenderOptions {
         glyphs,
         style: options.style.clone(),
         font_preferences: options.font_preferences.clone(),
@@ -355,15 +382,10 @@ pub fn export_to_svg_with_glyphs(
         show_line_breaks: options.show_line_breaks,
         show_zone_limits: options.show_zone_limits,
         show_page_limits: options.show_page_limits,
-        mdc_metadata: options.mdc_metadata.clone(),
-        sign_annotations: options
-            .annotate_signs
-            .then(|| SignAnnotations::Options(SvgSignAnnotationOptions::code_only())),
+        mdc_metadata,
+        sign_annotations: resolve_svg_sign_annotations(options),
         ..RenderOptions::default()
     };
-    if render_opts.mdc_metadata.is_none() && !mdc.is_empty() {
-        render_opts.mdc_metadata = Some(mdc.to_string());
-    }
     crate::render::render_mdc_to_svg(mdc, &render_opts)
 }
 
@@ -394,10 +416,12 @@ pub fn export_model_to_svg_with_glyphs(
         show_line_breaks: options.show_line_breaks,
         show_zone_limits: options.show_zone_limits,
         show_page_limits: options.show_page_limits,
-        mdc_metadata: options.mdc_metadata.clone(),
-        sign_annotations: options
-            .annotate_signs
-            .then(|| SignAnnotations::Options(SvgSignAnnotationOptions::code_only())),
+        mdc_metadata: if options.include_mdc {
+            options.mdc_metadata.clone()
+        } else {
+            None
+        },
+        sign_annotations: resolve_svg_sign_annotations(options),
         ..RenderOptions::default()
     };
     crate::render::render_hieroglyphic_text_to_svg(text, &render_opts)
