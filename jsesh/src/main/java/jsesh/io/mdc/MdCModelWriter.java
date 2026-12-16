@@ -11,7 +11,6 @@ import java.io.StringWriter;
 import java.io.Writer;
 import java.util.ArrayList;
 import java.util.List;
-import java.util.Map;
 import java.util.Locale;
 
 import jsesh.model.tools.AlphabeticRuns;
@@ -59,8 +58,6 @@ import jsesh.model.HieroglyphicText;
 import jsesh.model.TopItemState;
 import jsesh.model.Zone;
 import jsesh.model.ZoneContent;
-import jsesh.model.ZoneParameters;
-import jsesh.model.LayoutSetting;
 
 /**
  * A MdCModelWriter knows how to write a MDCModel to a file, in the manuel de

@@ -32,7 +32,7 @@ import jsesh.signcodes.ManuelDeCodage;
 
 /// An extractor which can directly fetch glyphs codes from a manuel de codage **String**.
 /// 
-/// @see jsesh.model.tools.HieroglyphExtractor for a class working on already parsed text
+/// @see jsesh.model.tools.HieroglyphCodesExtractor for a class working on already parsed text
 /// @author rosmord 
 public class MDCCodeExtractor {
 

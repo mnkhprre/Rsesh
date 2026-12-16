@@ -1,11 +1,8 @@
 package jsesh.render.context;
 
-import java.awt.Component;
 import java.awt.Graphics;
 import java.awt.Graphics2D;
-import java.awt.GraphicsConfiguration;
 import java.awt.font.FontRenderContext;
-import java.awt.geom.AffineTransform;
 import java.util.function.Function;
 
 /// Technical rendering information for JSesh, depending on the output device.
@@ -61,22 +58,6 @@ public record JSeshTechRenderContext(
          */
         public static final JSeshTechRenderContext VECTOR_CONTEXT = new JSeshTechRenderContext(
                         new FontRenderContext(null, false, true), 1.0);
-
-        /**
-         * Returns the render context for a graphical component.
-         * 
-         * @param component a graphical component.
-         * @return a render context for the given component.
-         */
-        public static final JSeshTechRenderContext buildForComponent(Component component) {
-                GraphicsConfiguration gc = component.getGraphicsConfiguration();
-                AffineTransform tx = (gc != null)
-                                ? gc.getDefaultTransform()
-                                : new AffineTransform();
-                FontRenderContext frc = new FontRenderContext(tx, true, true);
-                double scale = tx.getScaleX();
-                return new JSeshTechRenderContext(frc, scale);
-        }
 
         /**
          * Runs a code with a simple, temporary tech render context, built on a bitmap
