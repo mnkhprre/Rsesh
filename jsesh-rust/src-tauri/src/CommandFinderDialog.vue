@@ -31,7 +31,10 @@
         >
           <span class="finder-main">
             <strong>{{ cmd.label }}</strong>
-            <small class="finder-path">{{ cmd.menuPath }}</small>
+            <small class="finder-path">
+              {{ cmd.menuPath }}
+              <span v-if="cmd.matchedOldPath" class="finder-formerly"> · {{ t('findCommand.formerly', 'formerly: {0}', cmd.matchedOldPath) }}</span>
+            </small>
           </span>
           <kbd v-if="cmd.shortcut" class="finder-shortcut">{{ cmd.shortcut }}</kbd>
         </button>
@@ -44,7 +47,7 @@
 <script setup>
 import { computed, nextTick, onMounted, ref, watch } from 'vue'
 import { filterCommands } from './commands.js'
-import { t } from './i18n.js'
+import { t, tNoColon } from './i18n.js'
 
 const emit = defineEmits(['close', 'execute'])
 
@@ -52,7 +55,7 @@ const query = ref('')
 const selectedIndex = ref(0)
 const queryInput = ref(null)
 
-const filtered = computed(() => filterCommands(query.value).slice(0, 60))
+const filtered = computed(() => filterCommands(query.value, t, tNoColon).slice(0, 60))
 
 watch(filtered, () => {
   selectedIndex.value = 0
@@ -120,5 +123,27 @@ onMounted(() => {
   background: #f5f5f5;
   font-size: 11px;
   white-space: nowrap;
+}
+.finder-formerly { font-style: italic; }
+:global(.theme-dark) .finder-input {
+  background: #202124;
+  color: #e8eaed;
+  border-color: #666;
+}
+:global(.theme-dark) .finder-list {
+  background: #202124;
+  border-color: #555;
+}
+:global(.theme-dark) .finder-item {
+  color: #e8eaed;
+  border-bottom-color: #3c4043;
+}
+:global(.theme-dark) .finder-item.active,
+:global(.theme-dark) .finder-item:hover { background: #315b91; }
+:global(.theme-dark) .finder-path { color: #bdc1c6; }
+:global(.theme-dark) .finder-shortcut {
+  background: #292a2d;
+  border-color: #555;
+  color: #e8eaed;
 }
 </style>

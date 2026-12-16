@@ -7,8 +7,8 @@
       aria-labelledby="edit-group-modal-title"
       @keydown.esc.stop="$emit('close')"
     >
-      <button class="about-close" aria-label="Close Edit Group" @click="$emit('close')">×</button>
-      <h2 id="edit-group-modal-title">Edit Group</h2>
+      <button class="about-close" :aria-label="t('menuChanges.close', 'Close')" @click="$emit('close')">×</button>
+      <h2 id="edit-group-modal-title">{{ t('text.editGroup.text', 'Edit Group') }}</h2>
       <form class="preferences-content" @submit.prevent="submit">
         <div class="visual-group-layout">
           <div class="visual-canvas-col">
@@ -152,21 +152,21 @@
                 <label>Y (0–1000)
                   <input v-model.number="selectedVisualSign.y" type="number" min="-500" max="1500" step="10" @input="onVisualSignEdited(false)" />
                 </label>
-                <label>Angle (°)
+                <label>{{ t('sign.rotate.text', 'Angle') }} (°)
                   <input v-model.number="selectedVisualSign.angle" type="number" min="0" max="359" step="15" @input="onVisualSignEdited(false)" />
                 </label>
-                <label>Word Ending
+                <label>{{ t('formatMenu.wordAndGrammar.text', 'Word Ending') }}
                   <select v-model="selectedVisualSign.ending_code" @change="onVisualSignEdited(false)">
-                    <option value="NONE">None</option>
-                    <option value="WORD_END">Word End (_)</option>
-                    <option value="SENTENCE_END">Sentence End (__)</option>
+                    <option value="NONE">{{ t('sign.setSignInsideWord.Name', 'None') }}</option>
+                    <option value="WORD_END">{{ t('sign.setWordEnd.Name', 'Word End') }} (_)</option>
+                    <option value="SENTENCE_END">{{ t('sign.setSentenceEnd.Name', 'Sentence End') }} (__)</option>
                   </select>
                 </label>
               </div>
               <div class="visual-flags-row">
                 <label class="preferences-check">
                   <input v-model="selectedVisualSign.reversed" type="checkbox" @change="onVisualSignEdited(false)" />
-                  Reversed
+                  {{ t('sign.reverseSign.Name', 'Reversed') }}
                 </label>
                 <label class="preferences-check">
                   <input
@@ -186,13 +186,13 @@
                 </label>
                 <label class="preferences-check">
                   <input v-model="selectedVisualSign.is_grammar" type="checkbox" @change="onVisualSignEdited(false)" />
-                  Grammar (=)
+                  {{ t('sign.toggleGrammar.Name', 'Grammar') }} (=)
                 </label>
               </div>
               <div class="visual-sign-actions">
                 <button type="button" class="tb" :disabled="selectedIndex <= 0" @click="moveVisualSign(-1)">Send Back</button>
                 <button type="button" class="tb" :disabled="selectedIndex >= signs.length - 1" @click="moveVisualSign(1)">Bring Forward</button>
-                <button type="button" class="tb" @click="removeSelectedVisualSign">Remove</button>
+                <button type="button" class="tb" @click="removeSelectedVisualSign">{{ t('JRemoveButtonCell.remove.label', 'Remove') }}</button>
               </div>
             </div>
             <div v-else class="preferences-note">
@@ -218,8 +218,8 @@
 
         <p v-if="errorMsg" class="preferences-error" role="alert">{{ errorMsg }}</p>
         <div class="preferences-actions">
-          <button type="button" class="tb" @click="$emit('close')">Cancel</button>
-          <button type="submit" class="tb primary">Apply</button>
+          <button type="button" class="tb" @click="$emit('close')">{{ t('generic.cancel.text', 'Cancel') }}</button>
+          <button type="submit" class="tb primary">{{ t('generic.apply.text', 'Apply') }}</button>
         </div>
       </form>
     </section>
@@ -235,6 +235,7 @@ import {
   computeRotationAngle,
   computeSignLayout,
 } from './group-editor-geometry.mjs'
+import { t } from './i18n.js'
 
 const props = defineProps({
   initialMdc: { type: String, required: true },

@@ -53,6 +53,8 @@ pub(crate) struct UiMenuState {
     pub(crate) copy_size: String,
     pub(crate) arrow_policy: String,
     pub(crate) arrow_direction: String,
+    #[serde(default)]
+    pub(crate) last_export_format: Option<String>,
 }
 
 impl Default for UiMenuState {
@@ -64,6 +66,7 @@ impl Default for UiMenuState {
             copy_size: "wysiwyg".to_string(),
             arrow_policy: "LOGICAL_SWITCHABLE".to_string(),
             arrow_direction: "LEFT_TO_RIGHT".to_string(),
+            last_export_format: None,
         }
     }
 }

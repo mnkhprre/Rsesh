@@ -77,6 +77,7 @@ pub struct AppMenuState {
     pub current_locale: Mutex<String>,
     pub open_recent: Mutex<Option<Submenu<Wry>>>,
     pub recent_paths: Mutex<Vec<String>>,
+    pub export_again_item: Mutex<Option<MenuItem<Wry>>>,
     pub undo_redo_items: Mutex<Option<UndoRedoMenuItems>>,
     pub edit_selection_items: Mutex<Option<EditSelectionMenuItems>>,
     pub copy_size_items: Mutex<Option<CopySizeMenuItems>>,
@@ -99,6 +100,7 @@ impl Default for AppMenuState {
             current_locale: Mutex::new(String::new()),
             open_recent: Mutex::new(None),
             recent_paths: Mutex::new(Vec::new()),
+            export_again_item: Mutex::new(None),
             undo_redo_items: Mutex::new(None),
             edit_selection_items: Mutex::new(None),
             copy_size_items: Mutex::new(None),
@@ -160,6 +162,29 @@ pub fn resolve_arrow_flags(policy: &str, direction: &str) -> (bool, bool, bool) 
     } else {
         (false, true, false)
     }
+}
+
+pub fn format_export_again_label(
+    bundle: &jsesh_rust::LabelsBundle,
+    last_export_format: Option<&str>,
+) -> String {
+    match last_export_format.map(str::trim).filter(|s| !s.is_empty()) {
+        Some(fmt) => bundle.format_or("file.exportAgain.format.text", "Export Again as {0}", &[fmt]),
+        None => bundle.get_or("file.exportAgain.text", "Export Again").to_string(),
+    }
+}
+
+pub fn sync_export_again_menu(app: &tauri::AppHandle, last_export_format: Option<&str>) {
+    let Some(state) = app.try_state::<AppMenuState>() else {
+        return;
+    };
+    let labels = current_menu_labels(app);
+    let text = format_export_again_label(&labels, last_export_format);
+    if let Ok(guard) = state.export_again_item.lock() {
+        if let Some(item) = guard.as_ref() {
+            let _ = item.set_text(text);
+        }
+    };
 }
 
 pub fn sync_undo_redo_menu(app: &tauri::AppHandle, can_undo: bool, can_redo: bool) {
@@ -557,6 +582,18 @@ pub fn build_app_menu_for_locale(
         .item(&MenuItemBuilder::with_id("file.export_text_library", t("file.exportTextLibrary.text", "Export Text Library…")).build(app)?)
         .build()?;
 
+    let export_again_item = MenuItemBuilder::with_id(
+        "file.export_again",
+        t("file.exportAgain.text", "Export Again"),
+    )
+    .accelerator("CmdOrCtrl+Shift+F1")
+    .build(app)?;
+    if let Some(menu_state) = app.try_state::<AppMenuState>() {
+        if let Ok(mut guard) = menu_state.export_again_item.lock() {
+            *guard = Some(export_again_item.clone());
+        }
+    }
+
     let file_menu = SubmenuBuilder::new(app, t("chrome.menu.file", "File"))
         .item(&MenuItemBuilder::with_id("file.new", t("chrome.file.new", "New")).accelerator("CmdOrCtrl+N").build(app)?)
         .item(&MenuItemBuilder::with_id("file.new_from_template", t("file.newFromTemplate.text", "New from Template…")).build(app)?)
@@ -569,7 +606,7 @@ pub fn build_app_menu_for_locale(
         .item(&MenuItemBuilder::with_id("file.save_as", t("chrome.file.saveAs", "Save As…")).accelerator("CmdOrCtrl+Shift+S").build(app)?)
         .separator()
         .item(&MenuItemBuilder::with_id("file.export", t("file.exportDialog.text", "Export…")).accelerator("CmdOrCtrl+Shift+B").build(app)?)
-        .item(&MenuItemBuilder::with_id("file.export_again", t("file.exportAgain.text", "Export Again")).accelerator("CmdOrCtrl+Shift+F1").build(app)?)
+        .item(&export_again_item)
         .item(&MenuItemBuilder::with_id("file.quick_pdf_export", t("file.quickPDFExport.text", "Quick PDF Export")).build(app)?)
         .separator()
         .item(&MenuItemBuilder::with_id("file.document_settings", t("file.documentSettings.text", "Document Settings…")).build(app)?)
@@ -830,7 +867,7 @@ pub fn build_app_menu_for_locale(
         .item(&arrows_menu)
         .build()?;
 
-    let points_menu = SubmenuBuilder::new(app, "Points")
+    let points_menu = SubmenuBuilder::new(app, t("chrome.insert.points", "Points"))
         .item(&MenuItemBuilder::with_id("insert.red_point", format!("{} (o)", t("text.insertRedPoint.Name", "Red Point"))).build(app)?)
         .item(&MenuItemBuilder::with_id("insert.black_point", format!("{} (O)", t("text.insertBlackPoint.Name", "Black Point"))).build(app)?)
         .build()?;
@@ -1280,7 +1317,10 @@ pub fn build_app_menu_for_locale(
 
 #[cfg(test)]
 mod tests {
-    use super::{resolve_arrow_flags, resolve_copy_size_flags, resolve_effective_locale};
+    use super::{
+        format_export_again_label, resolve_arrow_flags, resolve_copy_size_flags,
+        resolve_effective_locale,
+    };
 
     #[test]
     fn resolves_copy_size_and_arrow_menu_check_flags() {
@@ -1305,5 +1345,19 @@ mod tests {
         assert_eq!(resolve_effective_locale(Some("fr"), Some("en-US")), "fr");
         assert_eq!(resolve_effective_locale(Some(""), Some("it-IT")), "it-IT");
         assert_eq!(resolve_effective_locale(None, Some("ar")), "ar");
+    }
+
+    #[test]
+    fn formats_export_again_label_with_optional_format() {
+        let en = jsesh_rust::LabelsBundle::for_locale("en");
+        assert_eq!(format_export_again_label(&en, None), "Export Again");
+        assert_eq!(format_export_again_label(&en, Some("PDF")), "Export Again as PDF");
+
+        let fr = jsesh_rust::LabelsBundle::for_locale("fr");
+        assert_eq!(format_export_again_label(&fr, None), "Exporter à nouveau");
+        assert_eq!(
+            format_export_again_label(&fr, Some("SVG")),
+            "Exporter à nouveau en SVG"
+        );
     }
 }

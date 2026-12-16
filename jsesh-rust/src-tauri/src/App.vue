@@ -33,6 +33,7 @@
       :arrow-policy="appPreferences.other.arrowKeyPolicy"
       :arrow-direction="editorArrowDirection"
       :selected-item-count="selectedItemCount"
+      :last-export-format="lastExportFormatLabel"
       @execute-command="executeCommand"
       @open-recent="openRecentFile"
       @clear-recent="clearRecentFiles"
@@ -335,7 +336,7 @@
         @mousedown.prevent
         @click="applyLineMdc"
         title="Apply current line MdC (Enter)"
-      >Apply</button>
+      >{{ t('generic.apply.text', 'Apply') }}</button>
     </div>
 
     <!-- Status bar -->
@@ -633,15 +634,15 @@ const zoneModal = ref({
 const annotationModal = ref({ visible: false, kind: 'haplography', size: 100, fill: false })
 const shortTextModal = ref({ visible: false, script: 'l', text: '' })
 const philologyModal = ref({ visible: false })
-const philologyMarkerPairs = [
-  { key: 'erased', label: 'Erased Signs', start: '[[', end: ']]' },
-  { key: 'editor', label: 'Editor Addition', start: '[&', end: '&]' },
-  { key: 'superfluous', label: 'Editor Superfluous', start: '[{', end: '}]' },
-  { key: 'readable', label: 'Previously Readable', start: '["', end: '"]' },
-  { key: 'scribe', label: 'Scribe Addition', start: "['", end: "']" },
-  { key: 'minor', label: 'Minor Addition', start: '[(', end: ')]' },
-  { key: 'dubious', label: 'Dubious', start: '[?', end: '?]' },
-]
+const philologyMarkerPairs = computed(() => [
+  { key: 'erased', label: t('text.addErasedSigns.ShortDescription', 'Erased Signs'), start: '[[', end: ']]' },
+  { key: 'editor', label: t('text.addEditorAddition.ShortDescription', 'Editor Addition'), start: '[&', end: '&]' },
+  { key: 'superfluous', label: t('text.addEditorSuperfluous.ShortDescription', 'Editor Superfluous'), start: '[{', end: '}]' },
+  { key: 'readable', label: t('text.addPreviouslyReadable.ShortDescription', 'Previously Readable'), start: '["', end: '"]' },
+  { key: 'scribe', label: t('text.addScribeAddition.ShortDescription', 'Scribe Addition'), start: "['", end: "']" },
+  { key: 'minor', label: t('text.addMinorAddition.ShortDescription', 'Minor Addition'), start: '[(', end: ')]' },
+  { key: 'dubious', label: t('text.addDubious.ShortDescription', 'Dubious'), start: '[?', end: '?]' },
+])
 
 const showFindBar = ref(false)
 const findQuery = ref('')
@@ -655,6 +656,21 @@ const exportPreferences = ref(loadExportPreferences(props.startupPreferences))
 const isExporting = ref(false)
 const exportDialogError = ref('')
 const lastExportState = ref(null)
+const lastExportFormatLabel = computed(() => {
+  const fmt = lastExportState.value?.opts?.format
+  if (!fmt) return ''
+  switch (fmt) {
+    case 'pdf': return t('export.format.PDF.text', 'PDF')
+    case 'rtf': return t('export.format.RTF.text', 'RTF')
+    case 'svg': return t('export.format.SVG.text', 'SVG')
+    case 'eps': return t('export.format.EPS.text', 'EPS')
+    case 'html': return t('export.format.HTML.text', 'HTML')
+    case 'png': return 'PNG'
+    case 'jpg': return 'JPEG'
+    case 'unicode': return 'Unicode'
+    default: return String(fmt).toUpperCase()
+  }
+})
 
 const defaultDocumentSettings = ref(loadDefaultDocumentSettings())
 const docSettingsDraft = ref(null)
@@ -2930,7 +2946,7 @@ const executeCommand = async (id) => {
         await wrapSelectionInCartouche(id.slice('insert.cartouche.'.length))
       } else if (id.startsWith('insert.philology.')) {
         const parts = id.slice('insert.philology.'.length).split('.')
-        const pair = philologyMarkerPairs.find(p => p.key === parts[0])
+        const pair = philologyMarkerPairs.value.find(p => p.key === parts[0])
         if (pair && (parts[1] === 'start' || parts[1] === 'end')) {
           const token = parts[1] === 'start' ? pair.start : pair.end
           await insertMdcIntoEditor(token, `Inserted marker ${token}`)
@@ -3048,6 +3064,7 @@ const syncNativeUiMenus = () => {
       copySize: copySize.value,
       arrowPolicy: appPreferences.value.other.arrowKeyPolicy,
       arrowDirection: editorArrowDirection.value,
+      lastExportFormat: lastExportFormatLabel.value || null,
     },
   }).catch(() => {})
 }
@@ -3073,6 +3090,7 @@ if (isTauri()) {
       copySize,
       () => appPreferences.value.other.arrowKeyPolicy,
       editorArrowDirection,
+      lastExportFormatLabel,
     ],
     syncNativeUiMenus,
     { immediate: true },

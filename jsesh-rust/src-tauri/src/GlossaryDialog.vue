@@ -7,24 +7,24 @@
       aria-labelledby="glossary-title"
       @keydown.esc="$emit('close')"
     >
-      <button class="about-close" aria-label="Close glossary" @click="$emit('close')">×</button>
-      <h2 id="glossary-title">Glossary</h2>
+      <button class="about-close" :aria-label="t('menuChanges.close', 'Close')" @click="$emit('close')">×</button>
+      <h2 id="glossary-title">{{ t('windows.toggleGlossaryEditor.text', 'Glossary') }}</h2>
       <form class="glossary-entry-form" @submit.prevent="addGlossaryEntry">
         <label>Key<input v-model="glossaryDraftKey" type="text" autocomplete="off" /></label>
-        <label>MdC text<textarea v-model="glossaryDraftMdc" class="mdc-textarea" rows="3"></textarea></label>
-        <button class="tb primary" type="submit">Add</button>
+        <label>MdC<textarea v-model="glossaryDraftMdc" class="mdc-textarea" rows="3"></textarea></label>
+        <button class="tb primary" type="submit">{{ t('JGlossaryEditor.add.label', 'Add') }}</button>
       </form>
       <p v-if="glossaryError" class="preferences-error" role="alert">{{ glossaryError }}</p>
       <div class="glossary-entry-list">
         <div v-for="(entry, index) in entries" :key="`${entry.key}-${index}`" class="glossary-entry">
           <strong>{{ entry.key }}</strong>
           <code>{{ entry.mdc }}</code>
-          <button class="tb" @click="removeGlossaryEntry(entry)">Remove</button>
+          <button class="tb" @click="removeGlossaryEntry(entry)">{{ t('JRemoveButtonCell.remove.label', 'Remove') }}</button>
         </div>
         <p v-if="entries.length === 0" class="preferences-note">The glossary is empty.</p>
       </div>
       <div class="preferences-actions">
-        <button class="tb" @click="$emit('close')">Close</button>
+        <button class="tb" @click="$emit('close')">{{ t('menuChanges.close', 'Close') }}</button>
       </div>
     </section>
   </div>
@@ -33,6 +33,7 @@
 <script setup>
 import { ref, watch } from 'vue'
 import { invoke } from '@tauri-apps/api/core'
+import { t } from './i18n.js'
 
 const props = defineProps({
   entries: { type: Array, default: () => [] },

@@ -4,7 +4,7 @@
     ref="popupRef"
     class="caret-shading-popup"
     role="dialog"
-    aria-label="Shading options"
+    :aria-label="t('text.shadingMenu.text', 'Shading options')"
     tabindex="-1"
     :style="popupStyle"
     @keydown="onKeyDown"
@@ -70,20 +70,20 @@
       <button
         type="button"
         class="caret-zone-btn"
-        title="Shade selection or quadrant (#b…#e)"
+        :title="t('text.shadeZone.Name', 'Shade selection or quadrant (#b…#e)')"
         @mousedown.prevent
         @click="shadeZone(true)"
       >
-        Shade Zone
+        {{ t('text.shadeZone.Name', 'Shade Zone') }}
       </button>
       <button
         type="button"
         class="caret-zone-btn"
-        title="Remove zone shading (#b…#e)"
+        :title="t('text.unshadeZone.Name', 'Remove zone shading (#b…#e)')"
         @mousedown.prevent
         @click="shadeZone(false)"
       >
-        Unshade Zone
+        {{ t('text.unshadeZone.Name', 'Unshade Zone') }}
       </button>
     </div>
   </div>
@@ -92,6 +92,7 @@
 <script setup>
 import { computed, nextTick, ref, watch } from 'vue'
 import { SHADING_GRID_CHOICES } from './commands.js'
+import { t } from './i18n.js'
 
 const props = defineProps({
   visible: { type: Boolean, default: false },

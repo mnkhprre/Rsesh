@@ -1,16 +1,16 @@
 <template>
   <div class="basic-hiero-anchor" @click.stop>
-    <button
-      ref="triggerRef"
-      type="button"
-      class="status-hiero-btn"
-      :class="{ active: menuOpen }"
-      @mousedown.prevent
-      @click="toggle"
-      title="Basic Hieroglyphs"
-      aria-haspopup="menu"
-      :aria-expanded="menuOpen"
-    >Basic Hieroglyphs</button>
+      <button
+        ref="triggerRef"
+        type="button"
+        class="status-hiero-btn"
+        :class="{ active: menuOpen }"
+        @mousedown.prevent
+        @click="toggle"
+        :title="t('hieroglyphicMenu.text', 'Basic Hieroglyphs')"
+        aria-haspopup="menu"
+        :aria-expanded="menuOpen"
+      >{{ t('hieroglyphicMenu.text', 'Basic Hieroglyphs') }}</button>
 
     <Teleport to="body">
       <div
@@ -20,7 +20,7 @@
         :class="{ 'theme-dark': isDark }"
         :style="popupStyle"
         role="menu"
-        aria-label="Basic Hieroglyphs"
+        :aria-label="t('hieroglyphicMenu.text', 'Basic Hieroglyphs')"
         @click.stop
         @mousedown.prevent
       >
@@ -82,6 +82,7 @@
 <script setup>
 import { computed, nextTick, onUnmounted, ref, watch } from 'vue'
 import { invoke } from '@tauri-apps/api/core'
+import { t } from './i18n.js'
 
 const props = defineProps({
   inTauri: { type: Boolean, default: false },

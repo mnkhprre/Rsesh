@@ -479,6 +479,7 @@ pub(crate) fn ensure_editor_window<'a>(
 
 pub(crate) fn sync_editor_menus(app: &tauri::AppHandle, win_state: &EditorWindowState) {
     let state = win_state.session.state();
+    menu::sync_export_again_menu(app, win_state.ui_menu_state.last_export_format.as_deref());
     menu::sync_undo_redo_menu(app, state.can_undo, state.can_redo);
     menu::sync_edit_selection_menu(
         app,
@@ -533,6 +534,8 @@ pub(crate) struct UiMenuSyncPayload {
     pub(crate) copy_size: String,
     pub(crate) arrow_policy: String,
     pub(crate) arrow_direction: String,
+    #[serde(default)]
+    pub(crate) last_export_format: Option<String>,
 }
 
 pub(crate) fn sync_ui_menus_helper(win_state: &mut EditorWindowState, payload: UiMenuSyncPayload) {
@@ -548,6 +551,7 @@ pub(crate) fn sync_ui_menus_helper(win_state: &mut EditorWindowState, payload: U
         copy_size: payload.copy_size,
         arrow_policy: payload.arrow_policy,
         arrow_direction: payload.arrow_direction,
+        last_export_format: payload.last_export_format,
     };
 }
 

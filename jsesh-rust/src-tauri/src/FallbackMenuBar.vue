@@ -19,7 +19,7 @@
         <button @click="$emit('execute-command', 'file.save')">{{ t('chrome.file.save', 'Save') }}</button>
         <button @click="$emit('execute-command', 'file.save_as')">{{ t('chrome.file.saveAs', 'Save As…') }}</button>
         <button @click="$emit('execute-command', 'file.export')">{{ t('file.exportDialog.text', 'Export…') }}</button>
-        <button @click="$emit('execute-command', 'file.export_again')">{{ t('file.exportAgain.text', 'Export Again') }}</button>
+        <button @click="$emit('execute-command', 'file.export_again')">{{ lastExportFormat ? t('file.exportAgain.format.text', 'Export Again as {0}', lastExportFormat) : t('file.exportAgain.text', 'Export Again') }}</button>
         <button @click="$emit('execute-command', 'file.quick_pdf_export')">{{ t('file.quickPDFExport.text', 'Quick PDF Export') }}</button>
         <button @click="$emit('execute-command', 'file.document_settings')">{{ t('file.documentSettings.text', 'Document Settings…') }}</button>
         <button @click="$emit('execute-command', 'file.document_resources')">{{ t('file.documentResources.text', 'Document Resources…') }}</button>
@@ -425,6 +425,7 @@ defineProps({
   arrowPolicy: { type: String, default: 'LOGICAL_SWITCHABLE' },
   arrowDirection: { type: String, default: 'LEFT_TO_RIGHT' },
   selectedItemCount: { type: Number, default: 0 },
+  lastExportFormat: { type: String, default: '' },
 })
 
 defineEmits(['execute-command', 'open-recent', 'clear-recent'])

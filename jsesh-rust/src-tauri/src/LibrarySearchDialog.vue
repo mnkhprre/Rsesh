@@ -62,13 +62,13 @@
               placeholder="MdC query (e.g. Htp:t*p, <-, A1)"
               @keydown.enter.prevent="$emit('search-folder', { folder: folderPath, query: mdcQuery, mode: searchMode })"
             />
-            <select v-model="searchMode" class="search-mode-select" aria-label="Search mode">
+            <select v-model="searchMode" class="search-mode-select" :aria-label="t('generic.search.text', 'Search')">
               <option value="auto">Smart (Auto)</option>
-              <option value="quadrat">Exact Quadrat</option>
+              <option value="quadrat">{{ t('jsesh.search.matchLayout.text', 'Exact Quadrat') }}</option>
               <option value="signs">Sign Sequence</option>
               <option value="wildcard-exact">{{ t('jsesh.search.variant_level.exact_search', 'Wildcard (Exact)') }}</option>
               <option value="wildcard-variants">{{ t('jsesh.search.variant_level.full_variants', 'Wildcard + Variants') }}</option>
-              <option value="plain-text">Plain Text</option>
+              <option value="plain-text">{{ t('jsesh.search.tab.label.simple_text', 'Plain Text') }}</option>
               <option value="raw-mdc">Raw MdC</option>
             </select>
             <button
@@ -127,8 +127,8 @@
 
 <script setup>
 import { computed, ref, watch } from 'vue'
-import { OLD_TO_NEW_MENU_GUIDE } from './commands.js'
-import { t } from './i18n.js'
+import { getLocalizedMenuGuideRows } from './commands.js'
+import { t, tNoColon } from './i18n.js'
 
 const props = defineProps({
   mode: { type: String, required: true },
@@ -145,7 +145,7 @@ const filterQuery = ref('')
 const folderPath = ref(props.initialFolder)
 const mdcQuery = ref('')
 const searchMode = ref('auto')
-const guideRows = OLD_TO_NEW_MENU_GUIDE
+const guideRows = computed(() => getLocalizedMenuGuideRows(t, tNoColon))
 
 watch(() => props.initialFolder, (value) => {
   if (value) folderPath.value = value
@@ -214,4 +214,23 @@ const filteredCorpus = computed(() => {
 .guide-table { width: 100%; border-collapse: collapse; font-size: 12px; }
 .guide-table th, .guide-table td { padding: 6px 8px; border-bottom: 1px solid #eee; text-align: left; }
 .guide-table th { background: #f3f3f3; position: sticky; top: 0; }
+:global(.theme-dark) .finder-input {
+  background: #202124;
+  color: #e8eaed;
+  border-color: #666;
+}
+:global(.theme-dark) .library-list {
+  background: #202124;
+  border-color: #555;
+}
+:global(.theme-dark) .library-item {
+  color: #e8eaed;
+  border-bottom-color: #3c4043;
+}
+:global(.theme-dark) .library-item:hover { background: #315b91; }
+:global(.theme-dark) .library-item small,
+:global(.theme-dark) .library-item code { color: #bdc1c6; }
+:global(.theme-dark) .guide-table th,
+:global(.theme-dark) .guide-table td { border-bottom-color: #3c4043; color: #e8eaed; }
+:global(.theme-dark) .guide-table th { background: #292a2d; }
 </style>

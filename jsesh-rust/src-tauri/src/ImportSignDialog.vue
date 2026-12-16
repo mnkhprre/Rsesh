@@ -7,8 +7,8 @@
       aria-labelledby="import-sign-title"
       @keydown.esc.stop="!busy && $emit('close')"
     >
-      <button class="about-close" aria-label="Close Import Custom Sign" @click="!busy && $emit('close')">×</button>
-      <h2 id="import-sign-title">Import Custom Sign…</h2>
+      <button class="about-close" :aria-label="t('menuChanges.close', 'Close')" @click="!busy && $emit('close')">×</button>
+      <h2 id="import-sign-title">{{ t('file.importNewSign.text', 'Import Custom Sign…') }}</h2>
 
       <div class="preferences-content">
         <div class="import-source-row">
@@ -67,17 +67,17 @@
                 <label>Custom Glyph Folder
                   <div class="preferences-path">
                     <input v-model="targetFolder" type="text" placeholder="Choose user glyph directory…" />
-                    <button type="button" class="tb" @click="browseTargetFolder">Browse…</button>
+                    <button type="button" class="tb" @click="browseTargetFolder">{{ t('generic.browse.text', 'Browse') }}…</button>
                   </div>
                 </label>
               </template>
 
               <template v-else>
                 <div class="preferences-grid">
-                  <label>Variant of (optional Gardiner code)
+                  <label>{{ t('embeddedSigns.variantOf.label', 'Variant of (Gardiner code, optional):') }}
                     <input v-model="variantOf" type="text" placeholder="e.g. A1" />
                   </label>
-                  <label>Description (optional)
+                  <label>{{ t('embeddedSigns.description.label', 'Description:') }}
                     <input v-model="description" type="text" placeholder="Custom sign description" />
                   </label>
                 </div>
@@ -89,7 +89,7 @@
 
       <p v-if="errorMessage" class="preferences-error" role="alert">{{ errorMessage }}</p>
       <div class="preferences-actions">
-        <button type="button" class="tb" :disabled="busy" @click="$emit('close')">Cancel</button>
+        <button type="button" class="tb" :disabled="busy" @click="$emit('close')">{{ t('generic.cancel.text', 'Cancel') }}</button>
         <button
           type="button"
           class="tb primary"
@@ -104,6 +104,7 @@
 <script setup>
 import { computed, ref } from 'vue'
 import { invoke } from '@tauri-apps/api/core'
+import { t } from './i18n.js'
 
 const props = defineProps({
   initialGlyphFolder: { type: String, default: '' },

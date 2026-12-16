@@ -1,8 +1,8 @@
 <template>
   <aside class="palette-pane">
     <div class="pane-title pane-title-row">
-      <span>Hieroglyphic Palette <span class="pane-count">({{ searchCount || searchResults.length }})</span></span>
-      <button type="button" class="pane-close" @click="$emit('close')" title="Hide Palette" aria-label="Hide Palette">×</button>
+      <span>{{ t('windows.toggleGlyphPalette.text', 'Hieroglyphic Palette') }} <span class="pane-count">({{ searchCount || searchResults.length }})</span></span>
+      <button type="button" class="pane-close" @click="$emit('close')" :title="t('menuChanges.close', 'Hide Palette')" :aria-label="t('menuChanges.close', 'Hide Palette')">×</button>
     </div>
     <div class="palette-search">
       <input
@@ -52,14 +52,15 @@
         />
         Include variants
       </label>
-      <button type="button" :disabled="!paletteState.state.canGoBack" @click="runPaletteAction('back')">Back</button>
-      <button type="button" :disabled="!paletteState.state.selected" @click="runPaletteAction('showVariants')">Variants</button>
-      <button type="button" :disabled="!paletteState.state.selected" @click="runPaletteAction('showContaining')">Containing</button>
+      <button type="button" :disabled="!paletteState.state.canGoBack" :title="t('palette.info.back.tooltip', 'Back')" @click="runPaletteAction('back')">Back</button>
+      <button type="button" :disabled="!paletteState.state.selected" :title="t('palette.info.variantsButton.tooltip', 'Variants')" @click="runPaletteAction('showVariants')">{{ t('palette.info.variants', 'Variants') }}</button>
+      <button type="button" :disabled="!paletteState.state.selected" :title="t('palette.info.containingButton.tooltip', 'Containing')" @click="runPaletteAction('showContaining')">Containing</button>
       <button
         v-if="paletteState.state.info"
         type="button"
+        :title="t('palette.info.userPalette.tooltip', 'User palette')"
         @click="runPaletteAction('setInUserPalette', null, { enabled: !paletteState.state.info.inUserPalette })"
-      >{{ paletteState.state.info.inUserPalette ? 'Remove from palette' : 'Add to palette' }}</button>
+      >{{ paletteState.state.info.inUserPalette ? t('JRemoveButtonCell.remove.label', 'Remove from palette') : t('palette.info.userPalette', 'Add to palette') }}</button>
       <select
         v-if="paletteState.state.containingOptions.length"
         aria-label="Filter by contained sign"
@@ -98,6 +99,7 @@
 <script setup>
 import { computed, onActivated, onMounted, ref, watch } from 'vue'
 import { invoke } from '@tauri-apps/api/core'
+import { t } from './i18n.js'
 
 const props = defineProps({
   allSigns: { type: Array, default: () => [] },
