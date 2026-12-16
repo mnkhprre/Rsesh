@@ -11,15 +11,12 @@ package jsesh.utils.resources;
 
 import java.awt.Font;
 import java.awt.FontFormatException;
-import java.io.File;
 import java.io.FileNotFoundException;
 import java.io.IOException;
 import java.io.InputStream;
 import java.io.InputStreamReader;
 import java.io.Reader;
 import java.util.HashMap;
-
-import org.qenherkhopeshef.utils.PlatformDetection;
 
 /**
  * A container for various internal resources like embedded fonts and ligature data.
@@ -47,11 +44,6 @@ public class ResourcesManager {
     }
 
     /**
-     * the default Mdc Compatible transliteration font.
-     */
-    private Font mdcTransliterationFont;
-
-    /**
      * The default unicode font with transliteration characters.
      */
     private Font unicodeTransliterationFont;
@@ -61,9 +53,6 @@ public class ResourcesManager {
     }
 
     private void loadFonts() {
-        mdcTransliterationFont = loadStreamFont("/jseshResources/fonts/MDCTranslitLC.ttf", Font.ITALIC);
-        mdcTransliterationFont = mdcTransliterationFont.deriveFont(12f);
-
         unicodeTransliterationFont = loadStreamFont("/jseshResources/fonts/EgyptoSerif.ttf", Font.PLAIN);
         unicodeTransliterationFont = unicodeTransliterationFont.deriveFont(12f);
     }
@@ -102,43 +91,11 @@ public class ResourcesManager {
         return result;
     }
 
-    
-
-    /**
-     * @return the font for translitteration.
-     */
-    public Font getMdcTransliterationFont() {
-        return mdcTransliterationFont;
-    }
-
     public Reader getLigatureData() {
         Reader in;
         in = new InputStreamReader(ResourcesManager.class
                 .getResourceAsStream("/jseshResources/data/ligatures.txt"));
         return in;
-    }
-
-    /**
-     * Returns the directory used for the database and other working files.
-     *
-     * @return the directory
-     */
-    public File getUserPrefsDirectory() {
-        File result = new File(System.getProperty("user.home"));
-        if (PlatformDetection.getPlatform() == PlatformDetection.MACOSX) {
-            result = new File(result, "Library");
-            result = new File(result, "Preferences");
-            result = new File(result, "JSesh");
-            //System.err.println("Looking for " + result);
-        } else if (PlatformDetection.getPlatform() == PlatformDetection.WINDOWS) {
-            result = new File(result, "JSeshData");
-        } else { // Unix
-            result = new File(result, ".jsesh");
-        }
-        if (!result.exists()) {
-            result.mkdirs();
-        }
-        return result;
     }
 
     /**

@@ -35,12 +35,9 @@ package jsesh.glossary;
 
 import java.util.ArrayList;
 import java.util.Collections;
-import java.util.EventObject;
 import java.util.Iterator;
 import java.util.List;
 import java.util.TreeMap;
-
-import org.qenherkhopeshef.observable.EventSupport;
 
 import jsesh.model.transliteration.MDCTransliterationComparator;
 import jsesh.utils.datatypes.StringUtils;
@@ -51,8 +48,6 @@ import jsesh.utils.datatypes.StringUtils;
  * A given key can be associated to several entries.
  */
 public class Glossary implements Iterable<GlossaryEntry> {
-
-	private final EventSupport eventSupport = new EventSupport();
 
 	private GlossaryMap map = new GlossaryMap();
 
@@ -78,14 +73,12 @@ public class Glossary implements Iterable<GlossaryEntry> {
 	public void add(String key, String mdc) {
 		GlossaryEntry entry = new GlossaryEntry(key, mdc);
 		if (map.add(entry)) {
-			eventSupport.fireEvent(new GlossaryEntryAdded(this, entry));
 			invalidateList();
 		}
 	}
 
 	public void remove(GlossaryEntry entry) {
 		if (map.remove(entry)) {
-			eventSupport.fireEvent(new GlossaryEntryRemoved(this, entry));
 			invalidateList();
 
 		}
@@ -97,31 +90,6 @@ public class Glossary implements Iterable<GlossaryEntry> {
 			return Collections.emptyList();
 		else
 			return result;
-	}
-
-
-	/**
-	 * @param eventClass
-	 * @param object
-	 * @param methodName
-	 * @see org.qenherkhopeshef.observable.EventSupport#addEventLink(java.lang.Class,
-	 *      java.lang.Object, java.lang.String)
-	 */
-	public void addEventLink(Class<? extends EventObject> eventClass,
-			Object object, String methodName) {
-		eventSupport.addEventLink(eventClass, object, methodName);
-	}
-
-	/**
-	 * @param eventClass
-	 * @param object
-	 * @param methodName
-	 * @see org.qenherkhopeshef.observable.EventSupport#removeEventLink(java.lang.Class,
-	 *      java.lang.Object, java.lang.String)
-	 */
-	public void removeEventLink(Class<? extends EventObject> eventClass,
-			Object object, String methodName) {
-		eventSupport.removeEventLink(eventClass, object, methodName);
 	}
 
 	public int getNumberOfEntries() {

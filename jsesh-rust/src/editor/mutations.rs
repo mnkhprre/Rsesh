@@ -1049,12 +1049,36 @@ pub fn wrap_selection_in_philology(session: &mut EditorSession, kind: &str) -> M
     }
 }
 
+fn reset_absolute_hieroglyph(mut h: Hieroglyph) -> TopItem {
+    h.position = HieroglyphPosition::Absolute { x: 0.0, y: 0.0 };
+    h.size = 1.0;
+    TopItem::Hieroglyph(h)
+}
+
 fn push_exploded_inner_element(el: &TopItem, out: &mut Vec<TopItem>) {
     match el {
         TopItem::Ligature(l) => {
             for h in &l.hieroglyphs {
                 out.push(TopItem::Hieroglyph(h.clone()));
             }
+        }
+        TopItem::AbsoluteGroup(g) => {
+            for h in &g.hieroglyphs {
+                out.push(reset_absolute_hieroglyph(h.clone()));
+            }
+        }
+        TopItem::ComplexLigature(c) => {
+            if let Some(before) = &c.before_group {
+                out.push((**before).clone());
+            }
+            out.push(TopItem::Hieroglyph(c.hieroglyph.clone()));
+            if let Some(after) = &c.after_group {
+                out.push((**after).clone());
+            }
+        }
+        TopItem::Overwrite(o) => {
+            out.push(TopItem::Hieroglyph(o.first.clone()));
+            out.push(TopItem::Hieroglyph(o.second.clone()));
         }
         TopItem::SubCadrat(s) => out.extend(s.content.iter().cloned()),
         TopItem::Philology(p) => out.extend(p.content.iter().cloned()),
@@ -1090,6 +1114,24 @@ pub fn explode_target_group(session: &mut EditorSession) -> MutationOutcome {
                 for h in &l.hieroglyphs {
                     out_items.push(TopItem::Hieroglyph(h.clone()));
                 }
+            }
+            TopItem::AbsoluteGroup(g) => {
+                for h in &g.hieroglyphs {
+                    out_items.push(reset_absolute_hieroglyph(h.clone()));
+                }
+            }
+            TopItem::ComplexLigature(c) => {
+                if let Some(before) = &c.before_group {
+                    out_items.push((**before).clone());
+                }
+                out_items.push(TopItem::Hieroglyph(c.hieroglyph.clone()));
+                if let Some(after) = &c.after_group {
+                    out_items.push((**after).clone());
+                }
+            }
+            TopItem::Overwrite(o) => {
+                out_items.push(TopItem::Hieroglyph(o.first.clone()));
+                out_items.push(TopItem::Hieroglyph(o.second.clone()));
             }
             TopItem::Cadrat(cadrat) => {
                 let single_elem = if cadrat.h_boxes.len() == 1 && cadrat.h_boxes[0].elements.len() == 1

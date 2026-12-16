@@ -573,6 +573,22 @@ fn document_mutations_handle_unwrapped_signs_scaling_ids_and_find() {
     assert!(explode_target_group(&mut grp).applied);
     assert_eq!(grp.state().mdc, "p-t");
 
+    // Explode absolute group, complex ligature, and overwrite (GroupExploder parity)
+    let mut abs_grp = EditorSession::new();
+    abs_grp.set_mdc("A1{{10,20,50}}**B1{{30,40,80}}", false);
+    assert!(explode_target_group(&mut abs_grp).applied);
+    assert_eq!(abs_grp.state().mdc, "A1-B1");
+
+    let mut complex_lig = EditorSession::new();
+    complex_lig.set_mdc("p^^^t&&&n", false);
+    assert!(explode_target_group(&mut complex_lig).applied);
+    assert_eq!(complex_lig.state().mdc, "p-t-n");
+
+    let mut overwrite = EditorSession::new();
+    overwrite.set_mdc("A1##B1", false);
+    assert!(explode_target_group(&mut overwrite).applied);
+    assert_eq!(overwrite.state().mdc, "A1-B1");
+
     // Sign IDs & Find
     assert!(number_sign_ids(&mut grp).applied);
     assert!(grp.state().mdc.contains("\\sid1"));

@@ -11,7 +11,6 @@
 package jsesh.utils.io;
 
 import java.io.File;
-import java.util.Locale;
 
 /**
  * @author Serge Rosmorduc
@@ -39,21 +38,6 @@ public class FileUtils {
     			+ type);
     	return file;
     
-    }
-    
-    /**
-     * Return a file extensions, or null if there is none.
-     * @param file
-     * @return a file extensions, or null if there is none.
-     */
-    public static String getExtension(File file) {        
-        String name= file.getName();
-        int idx= name.lastIndexOf('.');
-        String result= null;
-        if (idx != -1) {
-            result= name.substring(idx+1).toLowerCase(Locale.ENGLISH);
-        }
-        return result;
     }
 
 }
