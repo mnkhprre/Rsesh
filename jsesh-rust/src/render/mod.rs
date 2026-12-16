@@ -22,7 +22,7 @@ use crate::document_preferences::document_preferences_from_map;
 use crate::embedded_signs::embedded_signs_from_map;
 use crate::glyphs::{FileGlyphProvider, GlyphIndex, GlyphProvider, GlyphShape};
 use crate::io::parse_jsesh_header;
-use crate::mdcreader::parse_mdc_structural;
+use crate::mdcreader::{parse_mdc_structural_with_options, MdcDialect};
 use crate::model::{HieroglyphicText, ModelError, ModelResult};
 use crate::render::glyph_drawer::{EmbeddedGlyphOverlay, HieroglyphDrawer};
 use crate::render::layout::{build_view, LayoutContext};
@@ -33,6 +33,16 @@ use crate::render::style::{
 use crate::render::svg::{DrawContext, SignAnnotations, SvgOptions};
 use crate::render::text::{InstalledTextMeasurer, TextMeasurer};
 use crate::render::view::MDCView;
+
+/// Bounding rectangle produced by [`get_mdc_bounds`] and [`get_hieroglyphic_text_bounds`],
+/// matching `MDCDrawingFacade.getBounds` in Java.
+#[derive(Debug, Clone, Copy, PartialEq, serde::Serialize, serde::Deserialize)]
+pub struct RenderBounds {
+    pub x: f64,
+    pub y: f64,
+    pub width: f64,
+    pub height: f64,
+}
 
 pub struct RenderOptions<'a> {
     pub glyphs: Option<&'a dyn GlyphProvider>,
@@ -53,6 +63,10 @@ pub struct RenderOptions<'a> {
     pub mdc_metadata: Option<String>,
     pub font_preferences: Option<FontPreferences>,
     pub justified: Option<bool>,
+    /// Whether philological brackets (`[[`, `[&`, etc.) are parsed as signs (`MDCDrawingFacade.setPhilologySign`).
+    pub philology_is_sign: bool,
+    /// MdC dialect used when parsing raw MdC text.
+    pub dialect: MdcDialect,
 }
 
 impl<'a> Default for RenderOptions<'a> {
@@ -76,6 +90,8 @@ impl<'a> Default for RenderOptions<'a> {
             mdc_metadata: None,
             font_preferences: None,
             justified: None,
+            philology_is_sign: true,
+            dialect: MdcDialect::Other,
         }
     }
 }
@@ -230,22 +246,15 @@ pub fn try_draw_laid_out_text(
     svg::try_draw_svg(&laid_out.view, &ctx, &svg_opts)
 }
 
-pub fn render_hieroglyphic_text_to_svg(
-    text: &HieroglyphicText,
+fn resolve_style_for_render(
+    properties: &[(String, String)],
     options: &RenderOptions<'_>,
-) -> Result<String, String> {
-    let base_glyphs: &dyn GlyphProvider = match options.glyphs {
-        Some(g) => g,
-        None => default_glyph_provider(),
-    };
-    let embedded = embedded_signs_from_map(&text.metadata.header_properties);
-    let embedded_opt = (!embedded.signs.is_empty()).then_some(&embedded);
-    let overlay = EmbeddedGlyphOverlay::new(base_glyphs, embedded_opt);
+) -> JSeshStyle {
     let base_style = JSeshStyle::default();
-    let mut style = if text.metadata.header_properties.is_empty() {
+    let mut style = if properties.is_empty() {
         base_style
     } else {
-        let prefs = document_preferences_from_map(&text.metadata.header_properties);
+        let prefs = document_preferences_from_map(properties);
         apply_document_preferences(&prefs, &base_style)
     };
     if let Some(custom) = &options.style {
@@ -257,17 +266,114 @@ pub fn render_hieroglyphic_text_to_svg(
     if let Some(justified) = options.justified {
         style.options.justified = justified;
     }
+    style
+}
+
+/// Computes the scaled bounding box for a laid-out text at `(x, y)` using
+/// Java `MDCDrawingFacade.ViewAndBounds` dimensions.
+pub fn bounds_for_laid_out(
+    laid_out: &LaidOutText<'_>,
+    x: f64,
+    y: f64,
+    options: &RenderOptions<'_>,
+) -> RenderBounds {
+    let scale = match options.cadrat_height {
+        Some(h) if laid_out.style.geometry.standard_sign_height > 0.0 => {
+            h / laid_out.style.geometry.standard_sign_height
+        }
+        _ => options.scale.unwrap_or(1.0),
+    };
+    RenderBounds {
+        x,
+        y,
+        width: (laid_out.view.width * scale).ceil() + 2.0,
+        height: (laid_out.view.height * scale).ceil() + 2.0,
+    }
+}
+
+pub fn with_laid_out_hieroglyphic_text<F, R>(
+    text: &HieroglyphicText,
+    options: &RenderOptions<'_>,
+    f: F,
+) -> Result<R, String>
+where
+    F: FnOnce(&LaidOutText<'_>) -> Result<R, String>,
+{
+    let base_glyphs: &dyn GlyphProvider = match options.glyphs {
+        Some(g) => g,
+        None => default_glyph_provider(),
+    };
+    let embedded = embedded_signs_from_map(&text.metadata.header_properties);
+    let embedded_opt = (!embedded.signs.is_empty()).then_some(&embedded);
+    let overlay = EmbeddedGlyphOverlay::new(base_glyphs, embedded_opt);
+    let style = resolve_style_for_render(&text.metadata.header_properties, options);
     let default_measurer = InstalledTextMeasurer;
     let measurer = options.measurer.unwrap_or(&default_measurer);
     let laid_out = lay_out_model(text, style, &overlay, measurer)?;
-    try_draw_laid_out_text(&laid_out, options)
+    f(&laid_out)
+}
+
+pub fn with_laid_out_mdc<F, R>(
+    source: &str,
+    options: &RenderOptions<'_>,
+    f: F,
+) -> Result<R, String>
+where
+    F: FnOnce(&LaidOutText<'_>) -> Result<R, String>,
+{
+    let (properties, _) = parse_jsesh_header(source);
+    let text = parse_mdc_structural_with_options(source, options.dialect, options.philology_is_sign)
+        .map_err(|e| format!("{e:?}"))?;
+    let base_glyphs: &dyn GlyphProvider = match options.glyphs {
+        Some(g) => g,
+        None => default_glyph_provider(),
+    };
+    let embedded = embedded_signs_from_map(&properties);
+    let embedded_opt = (!embedded.signs.is_empty()).then_some(&embedded);
+    let overlay = EmbeddedGlyphOverlay::new(base_glyphs, embedded_opt);
+    let style = resolve_style_for_render(&properties, options);
+    let default_measurer = InstalledTextMeasurer;
+    let measurer = options.measurer.unwrap_or(&default_measurer);
+    let laid_out = lay_out_model(&text, style, &overlay, measurer)?;
+    f(&laid_out)
+}
+
+/// Computes the bounds of a [`HieroglyphicText`] without drawing it
+/// (`MDCDrawingFacade.getBounds(HieroglyphicText, x, y)`).
+pub fn get_hieroglyphic_text_bounds(
+    text: &HieroglyphicText,
+    x: f64,
+    y: f64,
+    options: &RenderOptions<'_>,
+) -> Result<RenderBounds, String> {
+    with_laid_out_hieroglyphic_text(text, options, |laid_out| {
+        Ok(bounds_for_laid_out(laid_out, x, y, options))
+    })
+}
+
+/// Computes the bounds of an MdC string without drawing it
+/// (`MDCDrawingFacade.getBounds(String, x, y)`).
+pub fn get_mdc_bounds(
+    source: &str,
+    x: f64,
+    y: f64,
+    options: &RenderOptions<'_>,
+) -> Result<RenderBounds, String> {
+    with_laid_out_mdc(source, options, |laid_out| {
+        Ok(bounds_for_laid_out(laid_out, x, y, options))
+    })
+}
+
+pub fn render_hieroglyphic_text_to_svg(
+    text: &HieroglyphicText,
+    options: &RenderOptions<'_>,
+) -> Result<String, String> {
+    with_laid_out_hieroglyphic_text(text, options, |laid_out| {
+        try_draw_laid_out_text(laid_out, options)
+    })
 }
 
 pub fn render_mdc_to_svg(source: &str, options: &RenderOptions<'_>) -> Result<String, String> {
-    let (properties, _) = parse_jsesh_header(source);
-    let text = parse_mdc_structural(source).map_err(|e| format!("{e:?}"))?;
-    let embedded = embedded_signs_from_map(&properties);
-    let embedded_opt = (!embedded.signs.is_empty()).then_some(&embedded);
     let opts_with_defaults = RenderOptions {
         glyphs: options.glyphs,
         style: options.style.clone(),
@@ -290,32 +396,12 @@ pub fn render_mdc_to_svg(source: &str, options: &RenderOptions<'_>) -> Result<St
         mdc_metadata: options.mdc_metadata.clone(),
         font_preferences: options.font_preferences.clone(),
         justified: options.justified,
+        philology_is_sign: options.philology_is_sign,
+        dialect: options.dialect,
     };
-    let base_glyphs: &dyn GlyphProvider = match options.glyphs {
-        Some(g) => g,
-        None => default_glyph_provider(),
-    };
-    let overlay = EmbeddedGlyphOverlay::new(base_glyphs, embedded_opt);
-    let base_style = JSeshStyle::default();
-    let mut style = if properties.is_empty() {
-        base_style
-    } else {
-        let prefs = document_preferences_from_map(&properties);
-        apply_document_preferences(&prefs, &base_style)
-    };
-    if let Some(custom) = &opts_with_defaults.style {
-        style = custom.clone();
-    }
-    if let Some(fp) = &opts_with_defaults.font_preferences {
-        apply_font_preferences(fp, &mut style);
-    }
-    if let Some(justified) = opts_with_defaults.justified {
-        style.options.justified = justified;
-    }
-    let default_measurer = InstalledTextMeasurer;
-    let measurer = opts_with_defaults.measurer.unwrap_or(&default_measurer);
-    let laid_out = lay_out_model(&text, style, &overlay, measurer)?;
-    try_draw_laid_out_text(&laid_out, &opts_with_defaults)
+    with_laid_out_mdc(source, &opts_with_defaults, |laid_out| {
+        try_draw_laid_out_text(laid_out, &opts_with_defaults)
+    })
 }
 
 /// Renders a parsed `HieroglyphicText` into an SVG string with `data-jsesh-code` sign annotations.

@@ -1993,4 +1993,105 @@ mod tests {
 
         let _ = std::fs::remove_dir_all(&temp_dir);
     }
+
+    #[test]
+    fn export_and_visual_editor_helpers_honor_philology_is_sign_and_window_rtl_style() {
+        let cache = Mutex::new(GlyphProviderCache::default());
+        let data_dir = default_glyph_data_dir(None);
+        let provider = {
+            let mut guard = cache.lock().unwrap();
+            guard.get_or_load(data_dir, None).expect("load provider")
+        };
+
+        let temp_dir = std::env::temp_dir().join(format!(
+            "jsesh-philology-visual-ipc-{}",
+            std::process::id()
+        ));
+        let _ = std::fs::remove_dir_all(&temp_dir);
+        std::fs::create_dir_all(&temp_dir).expect("mkdir");
+
+        let signs_svg_path = temp_dir.join("phil_signs.svg");
+        export_document_file_with_dialect_helper(
+            &*provider,
+            "[[-A1-G17-]]",
+            &signs_svg_path,
+            Some("svg".to_string()),
+            None,
+            None,
+            None,
+            None,
+            None,
+            None,
+            None,
+            None,
+            None,
+            None,
+            None,
+            None,
+            None,
+            None,
+            None,
+            None,
+            None,
+            true,
+            jsesh_rust::MdcDialect::Jsesh,
+        )
+        .expect("export signs svg");
+        let phil_svg_path = temp_dir.join("phil_group.svg");
+        export_document_file_with_dialect_helper(
+            &*provider,
+            "[[-A1-G17-]]",
+            &phil_svg_path,
+            Some("svg".to_string()),
+            None,
+            None,
+            None,
+            None,
+            None,
+            None,
+            None,
+            None,
+            None,
+            None,
+            None,
+            None,
+            None,
+            None,
+            None,
+            None,
+            None,
+            false,
+            jsesh_rust::MdcDialect::Tksesh,
+        )
+        .expect("export philology svg");
+        assert_ne!(
+            std::fs::read_to_string(&signs_svg_path).unwrap(),
+            std::fs::read_to_string(&phil_svg_path).unwrap()
+        );
+
+        let sign_db = shared_sign_database().expect("sign database");
+        let mut windows = HashMap::new();
+        let win = ensure_editor_window(&mut windows, "main", sign_db, None);
+        win.session.set_options(jsesh_rust::editor::EditorOptions {
+            text_direction: Some(jsesh_rust::TextDirection::RightToLeft),
+            text_orientation: None,
+        });
+        let signs = parse_group_for_visual_editor_with_win_state(
+            Some(win),
+            &*provider,
+            "p\\red*t",
+        )
+        .expect("visual editor parse in rtl window");
+        assert_eq!(signs.len(), 2);
+        assert!(signs[0].x < signs[1].x);
+        assert_eq!(
+            signs[0].modifiers,
+            vec![jsesh_rust::Modifier {
+                name: "red".to_string(),
+                value: None,
+            }]
+        );
+
+        let _ = std::fs::remove_dir_all(&temp_dir);
+    }
 }

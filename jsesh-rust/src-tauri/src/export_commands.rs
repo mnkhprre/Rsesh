@@ -5,7 +5,8 @@ use jsesh_rust::GlyphProvider;
 
 use crate::state::{
     default_glyph_data_dir, normalize_optional_dir, resolve_font_preferences, resolve_justified,
-    resolve_user_glyph_dir, EditorManagerState, GlyphProviderState, NEXT_WINDOW_ID,
+    resolve_philology_and_dialect, resolve_user_glyph_dir, EditorManagerState, GlyphProviderState,
+    NEXT_WINDOW_ID,
 };
 
 pub(crate) fn generate_svg_from_model_with_provider(
@@ -55,12 +56,16 @@ pub(crate) fn render_mdc_to_svg(
     user_dir: Option<String>,
     font_preferences: Option<jsesh_rust::render::style::FontPreferences>,
     justified: Option<bool>,
+    philology_is_sign: Option<bool>,
+    dialect: Option<jsesh_rust::MdcDialect>,
 ) -> Result<String, String> {
     let data_path =
         normalize_optional_dir(data_dir).unwrap_or_else(|| default_glyph_data_dir(Some(&app)));
     let user_path = resolve_user_glyph_dir(user_dir, &editor_mgr, window.label());
     let font_prefs = resolve_font_preferences(font_preferences, &editor_mgr, window.label());
     let justified_opt = Some(resolve_justified(justified, &editor_mgr, window.label()));
+    let (phil_sign, resolved_dialect) =
+        resolve_philology_and_dialect(philology_is_sign, dialect, &editor_mgr, window.label());
     let provider = {
         let mut guard = state
             .0
@@ -76,17 +81,21 @@ pub(crate) fn render_mdc_to_svg(
         mdc_metadata: Some(mdc.clone()),
         font_preferences: font_prefs,
         justified: justified_opt,
+        philology_is_sign: phil_sign,
+        dialect: resolved_dialect,
         ..jsesh_rust::RenderOptions::default()
     };
     jsesh_rust::render_mdc_to_svg(&mdc, &options)
 }
 
-pub(crate) fn render_mdc_batch_to_svg_helper(
+pub(crate) fn render_mdc_batch_to_svg_with_dialect_helper(
     provider: &dyn GlyphProvider,
     header_properties: &[(String, String)],
     font_preferences: Option<jsesh_rust::render::style::FontPreferences>,
     mdcs: &[String],
     cadrat_height: Option<f64>,
+    philology_is_sign: bool,
+    dialect: jsesh_rust::MdcDialect,
 ) -> std::collections::HashMap<String, String> {
     let embedded = jsesh_rust::embedded_signs::embedded_signs_from_map(header_properties);
     let embedded_opt = (!embedded.signs.is_empty()).then_some(&embedded);
@@ -102,6 +111,8 @@ pub(crate) fn render_mdc_batch_to_svg_helper(
             cadrat_height: Some(height),
             background: false,
             font_preferences: font_preferences.clone(),
+            philology_is_sign,
+            dialect,
             ..jsesh_rust::RenderOptions::default()
         };
         if let Ok(svg) = jsesh_rust::render_mdc_to_svg(mdc, &opts) {
@@ -109,6 +120,25 @@ pub(crate) fn render_mdc_batch_to_svg_helper(
         }
     }
     out
+}
+
+#[allow(dead_code)]
+pub(crate) fn render_mdc_batch_to_svg_helper(
+    provider: &dyn GlyphProvider,
+    header_properties: &[(String, String)],
+    font_preferences: Option<jsesh_rust::render::style::FontPreferences>,
+    mdcs: &[String],
+    cadrat_height: Option<f64>,
+) -> std::collections::HashMap<String, String> {
+    render_mdc_batch_to_svg_with_dialect_helper(
+        provider,
+        header_properties,
+        font_preferences,
+        mdcs,
+        cadrat_height,
+        true,
+        jsesh_rust::MdcDialect::Other,
+    )
 }
 
 /// Render multiple small MdC snippets to SVG thumbnails in a single IPC call.
@@ -122,7 +152,7 @@ pub(crate) fn render_mdc_batch_to_svg(
     cadrat_height: Option<f64>,
 ) -> Result<std::collections::HashMap<String, String>, String> {
     let data_path = default_glyph_data_dir(Some(&app));
-    let (user_path, font_prefs, header_props) = {
+    let (user_path, font_prefs, header_props, phil_sign, dialect) = {
         let guard = editor_mgr
             .0
             .lock()
@@ -132,6 +162,8 @@ pub(crate) fn render_mdc_batch_to_svg(
             win.and_then(|w| w.user_glyph_dir.clone()),
             win.and_then(|w| w.font_preferences.clone()),
             win.map(|w| w.header_properties.clone()).unwrap_or_default(),
+            win.map(|w| w.philology_is_sign).unwrap_or(true),
+            win.map(|w| w.dialect).unwrap_or(jsesh_rust::MdcDialect::Other),
         )
     };
     let provider = {
@@ -141,12 +173,14 @@ pub(crate) fn render_mdc_batch_to_svg(
             .map_err(|e| format!("Glyph provider lock error: {e}"))?;
         guard.get_or_load(data_path, user_path)?
     };
-    Ok(render_mdc_batch_to_svg_helper(
+    Ok(render_mdc_batch_to_svg_with_dialect_helper(
         &*provider,
         &header_props,
         font_prefs,
         &mdcs,
         cadrat_height,
+        phil_sign,
+        dialect,
     ))
 }
 
@@ -173,7 +207,8 @@ pub(crate) fn export_to_unicode(
         .map_err(|e| format!("{e:?}"))
 }
 
-pub(crate) fn export_to_png_base64_helper(
+#[allow(clippy::too_many_arguments)]
+pub(crate) fn export_to_png_base64_with_dialect_helper(
     glyphs: &dyn GlyphProvider,
     mdc: &str,
     scale: Option<f64>,
@@ -181,6 +216,8 @@ pub(crate) fn export_to_png_base64_helper(
     background: Option<String>,
     font_preferences: Option<jsesh_rust::render::style::FontPreferences>,
     justified: Option<bool>,
+    philology_is_sign: bool,
+    dialect: jsesh_rust::MdcDialect,
 ) -> Result<String, String> {
     let options = jsesh_rust::PngExportOptions {
         scale: scale.unwrap_or(2.0),
@@ -192,9 +229,33 @@ pub(crate) fn export_to_png_base64_helper(
         },
         font_preferences,
         justified,
+        philology_is_sign,
+        dialect,
         ..jsesh_rust::PngExportOptions::default()
     };
     jsesh_rust::export_to_png_base64_with_glyphs(mdc, &options, Some(glyphs))
+}
+
+pub(crate) fn export_to_png_base64_helper(
+    glyphs: &dyn GlyphProvider,
+    mdc: &str,
+    scale: Option<f64>,
+    cadrat_height: Option<f64>,
+    background: Option<String>,
+    font_preferences: Option<jsesh_rust::render::style::FontPreferences>,
+    justified: Option<bool>,
+) -> Result<String, String> {
+    export_to_png_base64_with_dialect_helper(
+        glyphs,
+        mdc,
+        scale,
+        cadrat_height,
+        background,
+        font_preferences,
+        justified,
+        true,
+        jsesh_rust::MdcDialect::Other,
+    )
 }
 
 /// Render an MdC document string to a Base64-encoded RGBA PNG using the cached glyph provider.
@@ -213,12 +274,16 @@ pub(crate) fn export_to_png_base64(
     user_dir: Option<String>,
     font_preferences: Option<jsesh_rust::render::style::FontPreferences>,
     justified: Option<bool>,
+    philology_is_sign: Option<bool>,
+    dialect: Option<jsesh_rust::MdcDialect>,
 ) -> Result<String, String> {
     let data_path =
         normalize_optional_dir(data_dir).unwrap_or_else(|| default_glyph_data_dir(Some(&app)));
     let user_path = resolve_user_glyph_dir(user_dir, &editor_mgr, window.label());
     let font_prefs = resolve_font_preferences(font_preferences, &editor_mgr, window.label());
     let justified_opt = Some(resolve_justified(justified, &editor_mgr, window.label()));
+    let (phil_sign, resolved_dialect) =
+        resolve_philology_and_dialect(philology_is_sign, dialect, &editor_mgr, window.label());
     let provider = {
         let mut guard = state
             .0
@@ -226,7 +291,7 @@ pub(crate) fn export_to_png_base64(
             .map_err(|e| format!("Glyph provider lock error: {e}"))?;
         guard.get_or_load(data_path, user_path)?
     };
-    export_to_png_base64_helper(
+    export_to_png_base64_with_dialect_helper(
         &*provider,
         &mdc,
         scale,
@@ -234,6 +299,8 @@ pub(crate) fn export_to_png_base64(
         background,
         font_prefs,
         justified_opt,
+        phil_sign,
+        resolved_dialect,
     )
 }
 
@@ -250,7 +317,7 @@ fn parse_rtf_mode(mode: &str) -> jsesh_rust::RtfExportMode {
 }
 
 #[allow(clippy::too_many_arguments)]
-pub(crate) fn export_document_file_helper(
+pub(crate) fn export_document_file_with_dialect_helper(
     glyphs: &dyn GlyphProvider,
     mdc: &str,
     path: &Path,
@@ -272,12 +339,24 @@ pub(crate) fn export_document_file_helper(
     justified: Option<bool>,
     svg_include_mdc: Option<bool>,
     svg_annotations: Option<jsesh_rust::render::sign_annotations::SvgSignAnnotationOptions>,
+    philology_is_sign: bool,
+    dialect: jsesh_rust::MdcDialect,
 ) -> Result<(), String> {
     let fmt = match format.as_deref().map(str::trim).filter(|s| !s.is_empty()) {
         Some(f) => Some(f.parse::<jsesh_rust::ExportFormat>()?),
         None => None,
     };
     let mut options = jsesh_rust::ExportOptions::default();
+    options.svg.philology_is_sign = philology_is_sign;
+    options.svg.dialect = dialect;
+    options.png.philology_is_sign = philology_is_sign;
+    options.png.dialect = dialect;
+    options.pdf.philology_is_sign = philology_is_sign;
+    options.pdf.dialect = dialect;
+    options.eps.philology_is_sign = philology_is_sign;
+    options.eps.dialect = dialect;
+    options.rtf.philology_is_sign = philology_is_sign;
+    options.rtf.dialect = dialect;
     if let Some(s) = scale {
         options.svg.scale = Some(s);
         options.png.scale = s;
@@ -347,6 +426,57 @@ pub(crate) fn export_document_file_helper(
     jsesh_rust::export_to_file_with_glyphs(mdc, path, fmt, &options, Some(glyphs))
 }
 
+#[allow(clippy::too_many_arguments)]
+pub(crate) fn export_document_file_helper(
+    glyphs: &dyn GlyphProvider,
+    mdc: &str,
+    path: &Path,
+    format: Option<String>,
+    scale: Option<f64>,
+    cadrat_height: Option<f64>,
+    paginated: Option<bool>,
+    rtf_mode: Option<String>,
+    rtf_respect_text_layout: Option<bool>,
+    background: Option<bool>,
+    transparent: Option<bool>,
+    font_preferences: Option<jsesh_rust::render::style::FontPreferences>,
+    title: Option<String>,
+    author: Option<String>,
+    keywords: Option<String>,
+    page_size: Option<String>,
+    show_page_numbers: Option<bool>,
+    encapsulated: Option<bool>,
+    justified: Option<bool>,
+    svg_include_mdc: Option<bool>,
+    svg_annotations: Option<jsesh_rust::render::sign_annotations::SvgSignAnnotationOptions>,
+) -> Result<(), String> {
+    export_document_file_with_dialect_helper(
+        glyphs,
+        mdc,
+        path,
+        format,
+        scale,
+        cadrat_height,
+        paginated,
+        rtf_mode,
+        rtf_respect_text_layout,
+        background,
+        transparent,
+        font_preferences,
+        title,
+        author,
+        keywords,
+        page_size,
+        show_page_numbers,
+        encapsulated,
+        justified,
+        svg_include_mdc,
+        svg_annotations,
+        true,
+        jsesh_rust::MdcDialect::Other,
+    )
+}
+
 /// Export an MdC document string to a file (`svg`, `png`, `pdf`, `rtf`, `html`, or `txt`).
 #[tauri::command]
 #[allow(clippy::too_many_arguments)]
@@ -377,12 +507,16 @@ pub(crate) fn export_document_file(
     justified: Option<bool>,
     svg_include_mdc: Option<bool>,
     svg_annotations: Option<jsesh_rust::render::sign_annotations::SvgSignAnnotationOptions>,
+    philology_is_sign: Option<bool>,
+    dialect: Option<jsesh_rust::MdcDialect>,
 ) -> Result<(), String> {
     let data_path =
         normalize_optional_dir(data_dir).unwrap_or_else(|| default_glyph_data_dir(Some(&app)));
     let user_path = resolve_user_glyph_dir(user_dir, &editor_mgr, window.label());
     let font_prefs = resolve_font_preferences(font_preferences, &editor_mgr, window.label());
     let justified_opt = Some(resolve_justified(justified, &editor_mgr, window.label()));
+    let (phil_sign, resolved_dialect) =
+        resolve_philology_and_dialect(philology_is_sign, dialect, &editor_mgr, window.label());
     let provider = {
         let mut guard = state
             .0
@@ -390,7 +524,7 @@ pub(crate) fn export_document_file(
             .map_err(|e| format!("Glyph provider lock error: {e}"))?;
         guard.get_or_load(data_path, user_path)?
     };
-    export_document_file_helper(
+    export_document_file_with_dialect_helper(
         &*provider,
         &mdc,
         Path::new(&path),
@@ -412,6 +546,8 @@ pub(crate) fn export_document_file(
         justified_opt,
         svg_include_mdc,
         svg_annotations,
+        phil_sign,
+        resolved_dialect,
     )
 }
 
@@ -442,13 +578,15 @@ pub(crate) fn next_quick_pdf_filename(folder: &Path) -> Result<PathBuf, String> 
     Ok(folder.join(format!("jsesh{next:06}.pdf")))
 }
 
-pub(crate) fn quick_pdf_export_helper(
+pub(crate) fn quick_pdf_export_with_dialect_helper(
     glyphs: &dyn GlyphProvider,
     folder: &Path,
     mdc: &str,
     cadrat_height: Option<f64>,
     font_preferences: Option<jsesh_rust::render::style::FontPreferences>,
     justified: Option<bool>,
+    philology_is_sign: bool,
+    dialect: jsesh_rust::MdcDialect,
 ) -> Result<String, String> {
     let target = next_quick_pdf_filename(folder)?;
     let mut options = jsesh_rust::ExportOptions::default();
@@ -459,6 +597,8 @@ pub(crate) fn quick_pdf_export_helper(
     options.pdf.background = false;
     options.pdf.font_preferences = font_preferences;
     options.pdf.justified = justified;
+    options.pdf.philology_is_sign = philology_is_sign;
+    options.pdf.dialect = dialect;
     jsesh_rust::export_to_file_with_glyphs(
         mdc,
         &target,
@@ -467,6 +607,27 @@ pub(crate) fn quick_pdf_export_helper(
         Some(glyphs),
     )?;
     Ok(target.to_string_lossy().to_string())
+}
+
+#[allow(dead_code)]
+pub(crate) fn quick_pdf_export_helper(
+    glyphs: &dyn GlyphProvider,
+    folder: &Path,
+    mdc: &str,
+    cadrat_height: Option<f64>,
+    font_preferences: Option<jsesh_rust::render::style::FontPreferences>,
+    justified: Option<bool>,
+) -> Result<String, String> {
+    quick_pdf_export_with_dialect_helper(
+        glyphs,
+        folder,
+        mdc,
+        cadrat_height,
+        font_preferences,
+        justified,
+        true,
+        jsesh_rust::MdcDialect::Other,
+    )
 }
 
 #[tauri::command]
@@ -483,6 +644,8 @@ pub(crate) fn quick_pdf_export_command(
     user_dir: Option<String>,
     font_preferences: Option<jsesh_rust::render::style::FontPreferences>,
     justified: Option<bool>,
+    philology_is_sign: Option<bool>,
+    dialect: Option<jsesh_rust::MdcDialect>,
 ) -> Result<String, String> {
     let trimmed_folder = folder.trim();
     if trimmed_folder.is_empty() {
@@ -492,6 +655,8 @@ pub(crate) fn quick_pdf_export_command(
     let user_path = resolve_user_glyph_dir(user_dir, &editor_mgr, window.label());
     let font_prefs = resolve_font_preferences(font_preferences, &editor_mgr, window.label());
     let justified_opt = Some(resolve_justified(justified, &editor_mgr, window.label()));
+    let (phil_sign, resolved_dialect) =
+        resolve_philology_and_dialect(philology_is_sign, dialect, &editor_mgr, window.label());
     let provider = {
         let mut guard = state
             .0
@@ -510,13 +675,15 @@ pub(crate) fn quick_pdf_export_command(
         }
         None => mdc,
     };
-    quick_pdf_export_helper(
+    quick_pdf_export_with_dialect_helper(
         &*provider,
         Path::new(trimmed_folder),
         &effective_mdc,
         cadrat_height,
         font_prefs,
         justified_opt,
+        phil_sign,
+        resolved_dialect,
     )
 }
 
@@ -665,6 +832,7 @@ pub(crate) fn build_clipboard_bundle(
         opts.background = false;
         opts.font_preferences = font_preferences.clone();
         opts.justified = justified;
+        opts.philology_is_sign = philology_is_sign;
         opts.embed_mdc = true;
         opts.mdc_source = Some(effective_mdc.clone());
         jsesh_rust::export_model_to_pdf_with_glyphs(&model, &opts, Some(provider))
@@ -675,6 +843,7 @@ pub(crate) fn build_clipboard_bundle(
         opts.cadrat_height = h;
         opts.font_preferences = font_preferences.clone();
         opts.justified = justified;
+        opts.philology_is_sign = philology_is_sign;
         if let Some(mode) = rtf_mode {
             opts.mode = parse_rtf_mode(mode);
         }
@@ -690,6 +859,7 @@ pub(crate) fn build_clipboard_bundle(
             background: None,
             font_preferences: font_preferences.clone(),
             justified,
+            philology_is_sign,
             ..jsesh_rust::PngExportOptions::default()
         };
         jsesh_rust::export_model_to_png_with_glyphs(&model, &opts, Some(provider))
@@ -702,6 +872,7 @@ pub(crate) fn build_clipboard_bundle(
             mdc_metadata: Some(effective_mdc.clone()),
             font_preferences: font_preferences.clone(),
             justified,
+            philology_is_sign,
             ..jsesh_rust::SvgExportOptions::default()
         };
         jsesh_rust::export_model_to_svg_with_glyphs(&model, &opts, Some(provider))
@@ -778,7 +949,7 @@ pub(crate) fn build_clipboard_bundle(
 }
 
 #[allow(clippy::too_many_arguments)]
-pub(crate) fn render_clipboard_bytes(
+pub(crate) fn render_clipboard_bytes_with_dialect(
     provider: &dyn GlyphProvider,
     format: &str,
     mdc: &str,
@@ -787,6 +958,8 @@ pub(crate) fn render_clipboard_bytes(
     justified: Option<bool>,
     rtf_mode: Option<String>,
     rtf_respect_text_layout: Option<bool>,
+    philology_is_sign: bool,
+    dialect: jsesh_rust::MdcDialect,
 ) -> Result<(&'static str, Vec<u8>), String> {
     let h = cadrat_height
         .filter(|v| *v > 0.0 && v.is_finite())
@@ -801,6 +974,8 @@ pub(crate) fn render_clipboard_bytes(
             opts.background = false;
             opts.font_preferences = font_preferences;
             opts.justified = justified;
+            opts.philology_is_sign = philology_is_sign;
+            opts.dialect = dialect;
             let bytes = jsesh_rust::export_to_pdf_with_glyphs(mdc, &opts, Some(provider))?;
             Ok(("pdf", bytes))
         }
@@ -809,6 +984,8 @@ pub(crate) fn render_clipboard_bytes(
             opts.cadrat_height = h;
             opts.font_preferences = font_preferences;
             opts.justified = justified;
+            opts.philology_is_sign = philology_is_sign;
+            opts.dialect = dialect;
             if let Some(mode) = rtf_mode.as_deref() {
                 opts.mode = parse_rtf_mode(mode);
             }
@@ -820,6 +997,31 @@ pub(crate) fn render_clipboard_bytes(
         }
         other => Err(format!("Unsupported formatted clipboard format: {other}")),
     }
+}
+
+#[allow(clippy::too_many_arguments, dead_code)]
+pub(crate) fn render_clipboard_bytes(
+    provider: &dyn GlyphProvider,
+    format: &str,
+    mdc: &str,
+    cadrat_height: Option<f64>,
+    font_preferences: Option<jsesh_rust::render::style::FontPreferences>,
+    justified: Option<bool>,
+    rtf_mode: Option<String>,
+    rtf_respect_text_layout: Option<bool>,
+) -> Result<(&'static str, Vec<u8>), String> {
+    render_clipboard_bytes_with_dialect(
+        provider,
+        format,
+        mdc,
+        cadrat_height,
+        font_preferences,
+        justified,
+        rtf_mode,
+        rtf_respect_text_layout,
+        true,
+        jsesh_rust::MdcDialect::Other,
+    )
 }
 
 pub(crate) fn write_clipboard_bundle_to_os(bundle: &ClipboardBundle) -> Result<(), String> {
@@ -1363,6 +1565,8 @@ pub(crate) fn copy_formatted_to_clipboard_command(
     let user_path = resolve_user_glyph_dir(user_dir, &editor_mgr, window.label());
     let font_prefs = resolve_font_preferences(font_preferences, &editor_mgr, window.label());
     let justified_opt = Some(resolve_justified(justified, &editor_mgr, window.label()));
+    let (phil_sign, dialect) =
+        resolve_philology_and_dialect(None, None, &editor_mgr, window.label());
     let provider = {
         let mut guard = state
             .0
@@ -1381,7 +1585,7 @@ pub(crate) fn copy_formatted_to_clipboard_command(
         }
         None => mdc,
     };
-    let (kind, bytes) = render_clipboard_bytes(
+    let (kind, bytes) = render_clipboard_bytes_with_dialect(
         &*provider,
         &format,
         &effective_mdc,
@@ -1390,6 +1594,8 @@ pub(crate) fn copy_formatted_to_clipboard_command(
         justified_opt,
         rtf_mode,
         rtf_respect_text_layout,
+        phil_sign,
+        dialect,
     )?;
     write_formatted_bytes_to_clipboard(kind, &bytes)
 }

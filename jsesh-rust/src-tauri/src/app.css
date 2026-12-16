@@ -780,6 +780,8 @@ body {
 .visual-sign-item:active { cursor: grabbing; }
 .visual-sign-path { fill: #111; }
 .visual-sign-item.selected .visual-sign-path { fill: #1d4ed8; }
+.visual-sign-item.is-red .visual-sign-path { fill: #c41e1e; }
+.visual-sign-item.is-gray:not(.selected) .visual-sign-path { fill: #7a7a7a; }
 .visual-sign-hitbox { fill: transparent; stroke: transparent; stroke-width: 8; }
 .visual-sign-item.selected .visual-sign-hitbox { stroke: #2563eb; stroke-dasharray: 18 12; }
 .visual-inspector { padding: 8px; border: 1px solid #e5e7eb; border-radius: 5px; background: #f9fafb; display: flex; flex-direction: column; gap: 8px; }
@@ -1134,6 +1136,8 @@ body {
 .theme-dark .visual-grid-line { stroke: #3a3d42; }
 .theme-dark .visual-sign-path { fill: #e8eaed; }
 .theme-dark .visual-sign-item.selected .visual-sign-path { fill: #8ab4f8; }
+.theme-dark .visual-sign-item.is-red .visual-sign-path { fill: #ef5350; }
+.theme-dark .visual-sign-item.is-gray:not(.selected) .visual-sign-path { fill: #9aa0a6; }
 .theme-dark .visual-inspector { background: #1e1f22; border-color: #43454a; }
 .theme-dark .visual-toolbar .muted { color: #9da0a8; }
 

@@ -280,6 +280,26 @@ pub(crate) fn resolve_justified(
         .unwrap_or(false)
 }
 
+pub(crate) fn resolve_philology_and_dialect(
+    philology_is_sign: Option<bool>,
+    dialect: Option<jsesh_rust::MdcDialect>,
+    editor_mgr: &EditorManagerState,
+    window_label: &str,
+) -> (bool, jsesh_rust::MdcDialect) {
+    let win_vals = editor_mgr
+        .0
+        .lock()
+        .ok()
+        .and_then(|guard| guard.get(window_label).map(|w| (w.philology_is_sign, w.dialect)));
+    let resolved_phil = philology_is_sign
+        .or_else(|| win_vals.map(|(p, _)| p))
+        .unwrap_or(true);
+    let resolved_dialect = dialect
+        .or_else(|| win_vals.map(|(_, d)| d))
+        .unwrap_or(jsesh_rust::MdcDialect::Other);
+    (resolved_phil, resolved_dialect)
+}
+
 pub(crate) fn open_new_document_window(app: &tauri::AppHandle) -> Result<String, String> {
     let label = format!("main-{}", NEXT_WINDOW_ID.fetch_add(1, Ordering::Relaxed));
     let builder = tauri::WebviewWindowBuilder::new(

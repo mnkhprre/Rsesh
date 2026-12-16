@@ -656,3 +656,75 @@ fn svg_export_supports_include_mdc_and_sign_annotation_options() {
     assert!(invalid_syntax.is_err());
 }
 
+#[test]
+fn exports_honor_philology_is_sign_false() {
+    let mdc = "[[-A1-G17-]]";
+
+    let svg_signs = export_to_svg(
+        mdc,
+        &SvgExportOptions {
+            philology_is_sign: true,
+            ..SvgExportOptions::default()
+        },
+    )
+    .expect("svg philology=true");
+    let svg_phil = export_to_svg(
+        mdc,
+        &SvgExportOptions {
+            philology_is_sign: false,
+            ..SvgExportOptions::default()
+        },
+    )
+    .expect("svg philology=false");
+    assert_ne!(svg_signs, svg_phil);
+
+    let png_signs = export_to_png(
+        mdc,
+        &PngExportOptions {
+            philology_is_sign: true,
+            ..PngExportOptions::default()
+        },
+    )
+    .expect("png philology=true");
+    let png_phil = export_to_png(
+        mdc,
+        &PngExportOptions {
+            philology_is_sign: false,
+            ..PngExportOptions::default()
+        },
+    )
+    .expect("png philology=false");
+    assert_ne!(png_signs, png_phil);
+
+    let pdf_phil = export_to_pdf(
+        mdc,
+        &PdfExportOptions {
+            philology_is_sign: false,
+            ..PdfExportOptions::default()
+        },
+    )
+    .expect("pdf philology=false");
+    assert!(pdf_phil.starts_with(b"%PDF-"));
+
+    let rtf_signs = export_to_rtf(
+        mdc,
+        &RtfExportOptions {
+            mode: RtfExportMode::PicturePerCadrat,
+            philology_is_sign: true,
+            ..RtfExportOptions::default()
+        },
+    )
+    .expect("rtf philology=true");
+    let rtf_phil = export_to_rtf(
+        mdc,
+        &RtfExportOptions {
+            mode: RtfExportMode::PicturePerCadrat,
+            philology_is_sign: false,
+            ..RtfExportOptions::default()
+        },
+    )
+    .expect("rtf philology=false");
+    assert_eq!(rtf_signs.matches("\\pict\\pngblip").count(), 4);
+    assert_eq!(rtf_phil.matches("\\pict\\pngblip").count(), 1);
+}
+

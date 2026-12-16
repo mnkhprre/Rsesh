@@ -448,3 +448,76 @@ fn shaded_gap_stops_before_unshaded_or_break_and_handles_scaled_or_rtl_cadrats()
     );
 }
 
+#[test]
+fn render_mdc_and_bounds_honor_philology_is_sign_and_scale_like_drawing_facade() {
+    let mdc = "[[-A1-G17-]]";
+    let as_signs_svg = jsesh_rust::render::render_mdc_to_svg(
+        mdc,
+        &jsesh_rust::RenderOptions {
+            philology_is_sign: true,
+            ..jsesh_rust::RenderOptions::default()
+        },
+    )
+    .expect("philology_is_sign=true svg");
+    let as_philology_svg = jsesh_rust::render::render_mdc_to_svg(
+        mdc,
+        &jsesh_rust::RenderOptions {
+            philology_is_sign: false,
+            ..jsesh_rust::RenderOptions::default()
+        },
+    )
+    .expect("philology_is_sign=false svg");
+    assert_ne!(as_signs_svg, as_philology_svg);
+
+    let bounds_1x = jsesh_rust::get_mdc_bounds(
+        "A1-G17",
+        10.0,
+        20.0,
+        &jsesh_rust::RenderOptions::default(),
+    )
+    .expect("1x bounds");
+    assert_eq!(bounds_1x.x, 10.0);
+    assert_eq!(bounds_1x.y, 20.0);
+    assert!(bounds_1x.width > 2.0 && bounds_1x.height > 2.0);
+
+    let bounds_2x = jsesh_rust::get_mdc_bounds(
+        "A1-G17",
+        10.0,
+        20.0,
+        &jsesh_rust::RenderOptions {
+            scale: Some(2.0),
+            ..jsesh_rust::RenderOptions::default()
+        },
+    )
+    .expect("2x bounds");
+    assert!(bounds_2x.width > bounds_1x.width * 1.7);
+    assert!(bounds_2x.height > bounds_1x.height * 1.7);
+
+    let parsed = jsesh_rust::mdcreader::parse_mdc_structural("A1-G17").expect("parse");
+    let model_bounds_18 = jsesh_rust::get_hieroglyphic_text_bounds(
+        &parsed,
+        0.0,
+        0.0,
+        &jsesh_rust::RenderOptions {
+            cadrat_height: Some(18.0),
+            ..jsesh_rust::RenderOptions::default()
+        },
+    )
+    .expect("model bounds 18");
+    let model_bounds_36 = jsesh_rust::get_hieroglyphic_text_bounds(
+        &parsed,
+        0.0,
+        0.0,
+        &jsesh_rust::RenderOptions {
+            cadrat_height: Some(36.0),
+            ..jsesh_rust::RenderOptions::default()
+        },
+    )
+    .expect("model bounds 36");
+    assert!(
+        model_bounds_36.height > model_bounds_18.height * 1.7
+            && model_bounds_36.width > model_bounds_18.width * 1.7,
+        "18={model_bounds_18:?}, 36={model_bounds_36:?}"
+    );
+}
+

@@ -23,6 +23,7 @@ pub use mutations::{
     group_as_insertion, group_as_insertion_with_glyphs, has_insertion_before_caret,
     legacy_ligature, ligature_elements, move_to_parent_zone, number_sign_ids,
     paint_selection_color, parse_group_for_visual_editor,
+    parse_group_for_visual_editor_with_options,
     prepare_choice_of_insertion_with_glyphs, select_current_zone, select_insertion,
     select_insertion_direction, selected_mdc, serialize_group_from_visual_editor,
     set_cartouche_fill_at_caret, set_current_line_mdc, set_word_ending, shade_zone,

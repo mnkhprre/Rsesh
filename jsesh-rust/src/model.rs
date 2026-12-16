@@ -417,7 +417,7 @@ pub type CartoucheType = SharedCartoucheType;
 pub type CartouchePart = SharedCartouchePart;
 
 /// Sign modifier placeholder (Phase 1 model expansion).
-#[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
 pub struct Modifier {
     pub name: String,
     #[serde(default)]

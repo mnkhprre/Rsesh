@@ -579,6 +579,34 @@ pub(crate) fn sync_ui_menus_command(
     Ok(())
 }
 
+pub(crate) fn build_window_render_style(
+    win_state: &EditorWindowState,
+) -> jsesh_rust::render::style::JSeshStyle {
+    let mut style = if win_state.header_properties.is_empty() {
+        jsesh_rust::render::style::JSeshStyle::default()
+    } else {
+        let prefs = jsesh_rust::document_preferences::document_preferences_from_map(
+            &win_state.header_properties,
+        );
+        jsesh_rust::render::style::apply_document_preferences(
+            &prefs,
+            &jsesh_rust::render::style::JSeshStyle::default(),
+        )
+    };
+    if let Some(fp) = &win_state.font_preferences {
+        jsesh_rust::render::style::apply_font_preferences(fp, &mut style);
+    }
+    let opts = win_state.session.options();
+    if let Some(dir) = opts.text_direction {
+        style.options.text_direction = dir;
+    }
+    if let Some(orient) = opts.text_orientation {
+        style.options.text_orientation = orient;
+    }
+    style.options.justified = win_state.justified;
+    style
+}
+
 pub(crate) fn build_editor_snapshot(
     win_state: &mut EditorWindowState,
     force_render: bool,
@@ -599,32 +627,11 @@ pub(crate) fn build_editor_snapshot(
         let overlay =
             jsesh_rust::render::glyph_drawer::EmbeddedGlyphOverlay::new(&*provider, embedded_opt);
 
-        let mut style = if win_state.header_properties.is_empty() {
-            jsesh_rust::render::style::JSeshStyle::default()
-        } else {
-            let prefs = jsesh_rust::document_preferences::document_preferences_from_map(
-                &win_state.header_properties,
-            );
-            jsesh_rust::render::style::apply_document_preferences(
-                &prefs,
-                &jsesh_rust::render::style::JSeshStyle::default(),
-            )
-        };
-        if let Some(fp) = &win_state.font_preferences {
-            jsesh_rust::render::style::apply_font_preferences(fp, &mut style);
-        }
+        let mut style = build_window_render_style(win_state);
         if !style.geometry.page.is_defined() {
             style.geometry.left_margin = EDITOR_MARGIN;
             style.geometry.top_margin = EDITOR_MARGIN;
         }
-        let opts = win_state.session.options();
-        if let Some(dir) = opts.text_direction {
-            style.options.text_direction = dir;
-        }
-        if let Some(orient) = opts.text_orientation {
-            style.options.text_orientation = orient;
-        }
-        style.options.justified = win_state.justified;
         let scale = win_state.cadrat_height / style.geometry.standard_sign_height;
         if win_state.wrap_to_window_width
             && !style.geometry.page.is_defined()
@@ -1581,6 +1588,38 @@ pub(crate) fn editor_get_target_group_mdc(
         .and_then(|w| jsesh_rust::editor::target_group_mdc(&w.session)))
 }
 
+pub(crate) fn parse_group_for_visual_editor_with_win_state(
+    win_state: Option<&EditorWindowState>,
+    provider: &dyn jsesh_rust::GlyphProvider,
+    mdc: &str,
+) -> Result<Vec<jsesh_rust::editor::GroupEditorSign>, String> {
+    let (header_props, style, philology_is_sign, dialect) = match win_state {
+        Some(win) => (
+            win.header_properties.as_slice(),
+            build_window_render_style(win),
+            win.philology_is_sign,
+            win.dialect,
+        ),
+        None => (
+            &[][..],
+            jsesh_rust::render::style::JSeshStyle::default(),
+            true,
+            jsesh_rust::MdcDialect::Other,
+        ),
+    };
+    let embedded = jsesh_rust::embedded_signs::embedded_signs_from_map(header_props);
+    let embedded_opt = (!embedded.signs.is_empty()).then_some(&embedded);
+    let overlay =
+        jsesh_rust::render::glyph_drawer::EmbeddedGlyphOverlay::new(provider, embedded_opt);
+    jsesh_rust::editor::parse_group_for_visual_editor_with_options(
+        mdc,
+        &overlay,
+        style,
+        philology_is_sign,
+        dialect,
+    )
+}
+
 #[tauri::command]
 pub(crate) fn parse_group_for_visual_editor_command(
     app: tauri::AppHandle,
@@ -1590,29 +1629,20 @@ pub(crate) fn parse_group_for_visual_editor_command(
     mdc: String,
 ) -> Result<Vec<jsesh_rust::editor::GroupEditorSign>, String> {
     let data_dir = default_glyph_data_dir(Some(&app));
-    let (user_dir, header_props) = {
-        let guard = editor_mgr
-            .0
-            .lock()
-            .map_err(|e| format!("Editor lock error: {e}"))?;
-        let win = guard.get(window.label());
-        (
-            win.and_then(|w| w.user_glyph_dir.clone()),
-            win.map(|w| w.header_properties.clone()).unwrap_or_default(),
-        )
-    };
+    let guard = editor_mgr
+        .0
+        .lock()
+        .map_err(|e| format!("Editor lock error: {e}"))?;
+    let win_opt = guard.get(window.label());
+    let user_dir = win_opt.and_then(|w| w.user_glyph_dir.clone());
     let provider = {
-        let mut guard = glyphs_state
+        let mut g = glyphs_state
             .0
             .lock()
             .map_err(|e| format!("Glyph provider lock error: {e}"))?;
-        guard.get_or_load(data_dir, user_dir)?
+        g.get_or_load(data_dir, user_dir)?
     };
-    let embedded = jsesh_rust::embedded_signs::embedded_signs_from_map(&header_props);
-    let embedded_opt = (!embedded.signs.is_empty()).then_some(&embedded);
-    let overlay =
-        jsesh_rust::render::glyph_drawer::EmbeddedGlyphOverlay::new(&*provider, embedded_opt);
-    jsesh_rust::editor::parse_group_for_visual_editor(&mdc, &overlay)
+    parse_group_for_visual_editor_with_win_state(win_opt, &*provider, &mdc)
 }
 
 #[tauri::command]

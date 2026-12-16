@@ -36,7 +36,11 @@
                 v-for="(sign, idx) in signs"
                 :key="idx"
                 class="visual-sign-item"
-                :class="{ selected: idx === selectedIndex }"
+                :class="{
+                  selected: idx === selectedIndex,
+                  'is-red': hasSignModifier(sign, 'red'),
+                  'is-gray': hasSignModifier(sign, 'i'),
+                }"
                 @pointerdown.stop="startVisualSignDrag($event, idx)"
               >
                 <g :transform="visualSignTransform(sign)">
@@ -210,6 +214,9 @@ const fetchVisualGlyphShape = async (code) => {
   } catch {}
 }
 
+const hasSignModifier = (sign, name) =>
+  Array.isArray(sign?.modifiers) && sign.modifiers.some(m => m?.name === name && m?.value == null)
+
 const ensureVisualGlyphShapes = async (list) => {
   const codes = [...new Set((list || []).map(s => (s.code || '').trim()).filter(Boolean))]
   await Promise.all(codes.filter(c => !visualGlyphShapes.value[c]).map(fetchVisualGlyphShape))
@@ -273,6 +280,9 @@ const syncMdcFromVisualSigns = async () => {
       scale_percent: Math.max(10, Math.min(500, Math.round(Number(s.scale_percent) || 100))),
       angle: (((Math.round(Number(s.angle) || 0)) % 360) + 360) % 360,
       reversed: !!s.reversed,
+      is_grammar: !!s.is_grammar,
+      ending_code: s.ending_code || 'NONE',
+      modifiers: Array.isArray(s.modifiers) ? s.modifiers : [],
     }))
   if (cleaned.length === 0) return
   try {
@@ -351,6 +361,9 @@ const addSignToVisualGroup = async () => {
     scale_percent: 100,
     angle: 0,
     reversed: false,
+    is_grammar: false,
+    ending_code: 'NONE',
+    modifiers: [],
   }
   signs.value.push(newSign)
   selectedIndex.value = signs.value.length - 1

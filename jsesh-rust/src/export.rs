@@ -10,7 +10,7 @@ use crate::document_preferences::document_preferences_from_map;
 use crate::embedded_signs::embedded_signs_from_map;
 use crate::glyphs::GlyphProvider;
 use crate::io::{parse_jsesh_header, write_jsesh_header};
-use crate::mdcreader::parse_mdc_structural;
+use crate::mdcreader::{parse_mdc_structural_with_options, MdcDialect};
 use crate::model::{
     HieroglyphicText, RunningAnnotationKind, TextDirection, TextOrientation, TopItem,
     TopItemState, Zone,
@@ -118,6 +118,8 @@ pub struct SvgExportOptions {
     pub style: Option<JSeshStyle>,
     pub font_preferences: Option<FontPreferences>,
     pub justified: Option<bool>,
+    pub philology_is_sign: bool,
+    pub dialect: MdcDialect,
 }
 
 impl Default for SvgExportOptions {
@@ -140,6 +142,8 @@ impl Default for SvgExportOptions {
             style: None,
             font_preferences: None,
             justified: None,
+            philology_is_sign: true,
+            dialect: MdcDialect::Other,
         }
     }
 }
@@ -159,6 +163,8 @@ pub struct PngExportOptions {
     pub max_width: Option<usize>,
     /// Safety cap on the image height in pixels; see [`PngExportOptions::max_width`].
     pub max_height: Option<usize>,
+    pub philology_is_sign: bool,
+    pub dialect: MdcDialect,
 }
 
 impl Default for PngExportOptions {
@@ -173,6 +179,8 @@ impl Default for PngExportOptions {
             justified: None,
             max_width: None,
             max_height: None,
+            philology_is_sign: true,
+            dialect: MdcDialect::Other,
         }
     }
 }
@@ -237,6 +245,8 @@ pub struct PdfExportOptions {
     pub embed_mdc: bool,
     /// Optional explicit MdC override for `/Subject` metadata (falls back to input MdC when `None`).
     pub mdc_source: Option<String>,
+    pub philology_is_sign: bool,
+    pub dialect: MdcDialect,
 }
 
 impl Default for PdfExportOptions {
@@ -258,6 +268,8 @@ impl Default for PdfExportOptions {
             justified: None,
             embed_mdc: true,
             mdc_source: None,
+            philology_is_sign: true,
+            dialect: MdcDialect::Other,
         }
     }
 }
@@ -272,6 +284,8 @@ pub struct EpsExportOptions {
     pub style: Option<JSeshStyle>,
     pub font_preferences: Option<FontPreferences>,
     pub justified: Option<bool>,
+    pub philology_is_sign: bool,
+    pub dialect: MdcDialect,
 }
 
 impl Default for EpsExportOptions {
@@ -285,6 +299,8 @@ impl Default for EpsExportOptions {
             style: None,
             font_preferences: None,
             justified: None,
+            philology_is_sign: true,
+            dialect: MdcDialect::Other,
         }
     }
 }
@@ -305,6 +321,8 @@ pub struct RtfExportOptions {
     pub style: Option<JSeshStyle>,
     pub font_preferences: Option<FontPreferences>,
     pub justified: Option<bool>,
+    pub philology_is_sign: bool,
+    pub dialect: MdcDialect,
 }
 
 impl Default for RtfExportOptions {
@@ -317,6 +335,8 @@ impl Default for RtfExportOptions {
             style: None,
             font_preferences: None,
             justified: None,
+            philology_is_sign: true,
+            dialect: MdcDialect::Other,
         }
     }
 }
@@ -384,6 +404,8 @@ pub fn export_to_svg_with_glyphs(
         show_page_limits: options.show_page_limits,
         mdc_metadata,
         sign_annotations: resolve_svg_sign_annotations(options),
+        philology_is_sign: options.philology_is_sign,
+        dialect: options.dialect,
         ..RenderOptions::default()
     };
     crate::render::render_mdc_to_svg(mdc, &render_opts)
@@ -437,7 +459,8 @@ pub fn export_to_png_with_glyphs(
     glyphs: Option<&dyn GlyphProvider>,
 ) -> Result<Vec<u8>, String> {
     let (properties, _) = parse_jsesh_header(mdc);
-    let text = parse_mdc_structural(mdc).map_err(|e| format!("{e:?}"))?;
+    let text = parse_mdc_structural_with_options(mdc, options.dialect, options.philology_is_sign)
+        .map_err(|e| format!("{e:?}"))?;
     with_laid_out_text_with_glyphs_and_style(
         &text,
         &properties,
@@ -503,7 +526,8 @@ pub fn export_to_pdf_with_glyphs(
     glyphs: Option<&dyn GlyphProvider>,
 ) -> Result<Vec<u8>, String> {
     let (properties, _) = parse_jsesh_header(mdc);
-    let text = parse_mdc_structural(mdc).map_err(|e| format!("{e:?}"))?;
+    let text = parse_mdc_structural_with_options(mdc, options.dialect, options.philology_is_sign)
+        .map_err(|e| format!("{e:?}"))?;
     with_laid_out_text_with_glyphs_and_style(
         &text,
         &properties,
@@ -578,7 +602,8 @@ pub fn export_to_eps_with_glyphs(
     glyphs: Option<&dyn GlyphProvider>,
 ) -> Result<String, String> {
     let (properties, _) = parse_jsesh_header(mdc);
-    let text = parse_mdc_structural(mdc).map_err(|e| format!("{e:?}"))?;
+    let text = parse_mdc_structural_with_options(mdc, options.dialect, options.philology_is_sign)
+        .map_err(|e| format!("{e:?}"))?;
     with_laid_out_text_with_glyphs_and_style(
         &text,
         &properties,
@@ -630,7 +655,8 @@ pub fn export_to_rtf_with_glyphs(
     options: &RtfExportOptions,
     glyphs: Option<&dyn GlyphProvider>,
 ) -> Result<String, String> {
-    let text = parse_mdc_structural(mdc).map_err(|e| format!("{e:?}"))?;
+    let text = parse_mdc_structural_with_options(mdc, options.dialect, options.philology_is_sign)
+        .map_err(|e| format!("{e:?}"))?;
     export_model_to_rtf_with_glyphs(&text, options, glyphs)
 }
 
@@ -3539,6 +3565,7 @@ fn render_model_to_rtf(
             justified: options.justified,
             max_width: None,
             max_height: None,
+            ..PngExportOptions::default()
         };
         let png = export_model_to_png_with_glyphs(text, &png_opts, glyphs)?;
         append_rtf_png(&mut rtf, &png, options.png_scale);
@@ -3660,6 +3687,7 @@ fn flush_rtf_items(
         justified: options.justified,
         max_width: None,
         max_height: None,
+        ..PngExportOptions::default()
     };
     let png = export_model_to_png_with_glyphs(&chunk_model, &png_opts, glyphs)?;
     append_rtf_png(rtf, &png, options.png_scale);

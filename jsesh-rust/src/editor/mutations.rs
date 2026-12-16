@@ -2308,13 +2308,44 @@ pub struct GroupEditorSign {
     pub scale_percent: i32,
     pub angle: i32,
     pub reversed: bool,
+    #[serde(default)]
+    pub is_grammar: bool,
+    #[serde(default)]
+    pub ending_code: WordEnding,
+    #[serde(default)]
+    pub modifiers: Vec<Modifier>,
+}
+
+fn filter_preserved_visual_modifiers(modifiers: &[Modifier]) -> Vec<Modifier> {
+    modifiers
+        .iter()
+        .filter(|m| !matches!(m.name.as_str(), "" | "r" | "t" | "R" | "s" | "sid"))
+        .cloned()
+        .collect()
 }
 
 pub fn parse_group_for_visual_editor(
     mdc: &str,
     glyphs: &dyn crate::glyphs::GlyphProvider,
 ) -> Result<Vec<GroupEditorSign>, String> {
-    let text = parse_mdc_structural(mdc).map_err(|e| format!("{e:?}"))?;
+    parse_group_for_visual_editor_with_options(
+        mdc,
+        glyphs,
+        JSeshStyle::default(),
+        true,
+        crate::mdcreader::MdcDialect::Other,
+    )
+}
+
+pub fn parse_group_for_visual_editor_with_options(
+    mdc: &str,
+    glyphs: &dyn crate::glyphs::GlyphProvider,
+    style: JSeshStyle,
+    philology_is_sign: bool,
+    dialect: crate::mdcreader::MdcDialect,
+) -> Result<Vec<GroupEditorSign>, String> {
+    let text = crate::mdcreader::parse_mdc_structural_with_options(mdc, dialect, philology_is_sign)
+        .map_err(|e| format!("{e:?}"))?;
     if let [TopItem::AbsoluteGroup(g)] = text.top_items.as_slice() {
         return Ok(g
             .hieroglyphs
@@ -2328,15 +2359,19 @@ pub fn parse_group_for_visual_editor(
                     scale_percent: info.scale.max(10),
                     angle: info.angle.rem_euclid(360),
                     reversed: info.is_reversed,
+                    is_grammar: info.model.is_grammar,
+                    ending_code: info.model.ending_code,
+                    modifiers: filter_preserved_visual_modifiers(&info.model.modifiers),
                 }
             })
             .collect());
     }
 
-    let style = crate::render::style::JSeshStyle::default();
-    let gscale = (style.geometry.standard_sign_height / 1000.0).max(1e-6);
-    let measurer = crate::render::text::InstalledTextMeasurer;
-    let laid_out = crate::render::lay_out_model(&text, style, glyphs, &measurer)?;
+    let measurer = InstalledTextMeasurer;
+    let laid_out = lay_out_model(&text, style, glyphs, &measurer)?;
+    let gscale = (laid_out.drawer.get_group_unit_length()
+        * laid_out.drawer.scale_from_font_to_style(&laid_out.style))
+    .max(1e-6);
 
     fn collect_leaf_signs(
         view: &crate::render::view::MDCView,
@@ -2357,6 +2392,9 @@ pub fn parse_group_for_visual_editor(
                 scale_percent: scale_pct,
                 angle: info.angle.rem_euclid(360),
                 reversed: info.is_reversed,
+                is_grammar: info.model.is_grammar,
+                ending_code: info.model.ending_code,
+                modifiers: filter_preserved_visual_modifiers(&info.model.modifiers),
             });
             return;
         }
@@ -2364,13 +2402,12 @@ pub fn parse_group_for_visual_editor(
             ctm,
             crate::render::path::scaling(view.x_scale, view.y_scale),
         );
-        for i in 0..view.subviews.len() {
-            let b = view.get_subview_bounds(i);
+        for sub in &view.subviews {
             let sub_ctm = crate::render::path::concatenate(
                 inner_ctm,
-                crate::render::path::translation(b.x, b.y),
+                crate::render::path::translation(sub.position.x, sub.position.y),
             );
-            collect_leaf_signs(&view.subviews[i], sub_ctm, gscale, out);
+            collect_leaf_signs(sub, sub_ctm, gscale, out);
         }
     }
 
@@ -2384,7 +2421,11 @@ pub fn serialize_group_from_visual_editor(signs: &[GroupEditorSign]) -> String {
         .iter()
         .filter(|s| !s.code.trim().is_empty())
         .map(|s| {
-            let mut out = s.code.trim().to_string();
+            let mut out = String::new();
+            if s.is_grammar {
+                out.push('=');
+            }
+            out.push_str(s.code.trim());
             let angle = s.angle.rem_euclid(360);
             if angle != 0 {
                 out.push_str(&format!("\\R{angle}"));
@@ -2392,8 +2433,20 @@ pub fn serialize_group_from_visual_editor(signs: &[GroupEditorSign]) -> String {
             if s.reversed {
                 out.push('\\');
             }
+            for m in filter_preserved_visual_modifiers(&s.modifiers) {
+                out.push('\\');
+                out.push_str(&m.name);
+                if let Some(v) = &m.value {
+                    out.push_str(v);
+                }
+            }
             let scale = s.scale_percent.clamp(10, 500);
             out.push_str(&format!("{{{{{},{},{scale}}}}}", s.x, s.y));
+            match s.ending_code {
+                WordEnding::None => {}
+                WordEnding::WordEnd => out.push('_'),
+                WordEnding::SentenceEnd => out.push_str("__"),
+            }
             out
         })
         .collect::<Vec<_>>()
@@ -2414,6 +2467,9 @@ mod visual_group_tests {
                 scale_percent: 100,
                 angle: 0,
                 reversed: false,
+                is_grammar: false,
+                ending_code: WordEnding::None,
+                modifiers: Vec::new(),
             },
             GroupEditorSign {
                 code: "X1".to_string(),
@@ -2422,11 +2478,14 @@ mod visual_group_tests {
                 scale_percent: 75,
                 angle: 90,
                 reversed: true,
+                is_grammar: false,
+                ending_code: WordEnding::None,
+                modifiers: Vec::new(),
             },
         ];
         let mdc = serialize_group_from_visual_editor(&signs);
         assert_eq!(mdc, "G17{{0,0,100}}**X1\\R90\\{{450,620,75}}");
-        let glyphs = crate::render::default_glyph_provider();
+        let glyphs = default_glyph_provider();
         let parsed = parse_group_for_visual_editor(&mdc, glyphs).unwrap();
         assert_eq!(parsed, signs);
 
@@ -2435,6 +2494,65 @@ mod visual_group_tests {
         assert_eq!(exploded[0].code, "p");
         assert_eq!(exploded[1].code, "t");
         assert!(exploded[1].y > exploded[0].y);
+    }
+
+    #[test]
+    fn visual_group_preserves_grammar_endings_modifiers_and_logical_rtl_positions() {
+        let glyphs = default_glyph_provider();
+        let parsed = parse_group_for_visual_editor("=A1\\red\\l_:=G17\\shading12__", glyphs).unwrap();
+        assert_eq!(parsed.len(), 2);
+        assert!(parsed[0].is_grammar);
+        assert_eq!(parsed[0].ending_code, WordEnding::WordEnd);
+        assert_eq!(
+            parsed[0].modifiers,
+            vec![
+                Modifier {
+                    name: "red".to_string(),
+                    value: None,
+                },
+                Modifier {
+                    name: "l".to_string(),
+                    value: None,
+                },
+            ]
+        );
+        assert!(parsed[1].is_grammar);
+        assert_eq!(parsed[1].ending_code, WordEnding::SentenceEnd);
+        assert_eq!(
+            parsed[1].modifiers,
+            vec![Modifier {
+                name: "shading".to_string(),
+                value: Some("12".to_string()),
+            }]
+        );
+
+        let mdc = serialize_group_from_visual_editor(&parsed);
+        assert!(mdc.starts_with("=A1"));
+        assert!(mdc.contains("\\red\\l{{"));
+        assert!(mdc.contains("}}_**=G17"));
+        assert!(mdc.contains("\\shading12{{"));
+        assert!(mdc.ends_with("}}__"));
+        let reparsed = parse_group_for_visual_editor(&mdc, glyphs).unwrap();
+        assert_eq!(reparsed, parsed);
+
+        let mut rtl_style = JSeshStyle::default();
+        rtl_style.options.text_direction = TextDirection::RightToLeft;
+        let rtl_signs = parse_group_for_visual_editor_with_options(
+            "p*t",
+            glyphs,
+            rtl_style,
+            true,
+            crate::mdcreader::MdcDialect::Jsesh,
+        )
+        .unwrap();
+        assert_eq!(rtl_signs.len(), 2);
+        assert_eq!(rtl_signs[0].code, "p");
+        assert_eq!(rtl_signs[1].code, "t");
+        assert!(
+            rtl_signs[0].x < rtl_signs[1].x,
+            "expected logical left-to-right coords in RTL without double-mirroring, got {:?}",
+            rtl_signs
+        );
     }
 }
 
