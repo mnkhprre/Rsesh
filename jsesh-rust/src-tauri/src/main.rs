@@ -1339,4 +1339,46 @@ mod tests {
             cancel_insertion_helper(win, &glyph_cache, data_dir).expect("cancel insertion");
         assert_eq!(canceled.state.mdc, first_call.snapshot.state.mdc);
     }
+
+    #[test]
+    fn embedded_signs_in_header_extend_editor_possibilities() {
+        let sign_db = shared_sign_database().expect("sign database");
+        let glyph_cache = Mutex::new(GlyphProviderCache::default());
+        let data_dir = default_glyph_data_dir(None);
+        let mut windows = HashMap::new();
+        let win = ensure_editor_window(&mut windows, "main", Arc::clone(&sign_db), None);
+
+        let header = "++JSesh_embedded_sign_sign1 Y5 v0 - PHN2Zz48L3N2Zz4= e30= +s\n";
+        apply_header_properties(win, header);
+
+        // Typing `mn` proposes `Y5` and therefore embedded `sign1`.
+        win.session.type_character("m");
+        win.session.type_character("n");
+        let prep = prepare_possibilities_helper(win, &glyph_cache, data_dir.clone())
+            .expect("prepare possibilities");
+        assert!(prep.ready);
+        assert!(prep.candidates.iter().any(|c| c == "Y5"));
+        let sign1_idx = prep
+            .candidates
+            .iter()
+            .position(|c| c == "sign1")
+            .expect("sign1 should be proposed for mn");
+        assert!(win.session.select_possibility(sign1_idx));
+        assert_eq!(win.session.state().mdc, "sign1");
+
+        // Subsequent `mn ` recalls the last chosen embedded sign (`sign1`).
+        win.session.type_character("m");
+        win.session.type_character("n");
+        win.session.accept_separator(" ");
+        assert_eq!(win.session.state().mdc, "sign1-sign1");
+
+        // Typing `sign1` directly also resolves cleanly.
+        win.session.type_character("s");
+        win.session.type_character("i");
+        win.session.type_character("g");
+        win.session.type_character("n");
+        win.session.type_character("1");
+        win.session.accept_separator(" ");
+        assert_eq!(win.session.state().mdc, "sign1-sign1-sign1");
+    }
 }

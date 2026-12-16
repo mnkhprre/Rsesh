@@ -1,5 +1,6 @@
 //! The editing state machine: no DOM, no drawing (`jsesh-editor` `EditorSession`).
 
+use std::collections::HashMap;
 use std::sync::Arc;
 
 use serde::{Deserialize, Serialize};
@@ -149,6 +150,7 @@ pub type PossibilityProvider = Arc<dyn Fn(&str) -> Vec<String> + Send + Sync>;
 
 #[derive(Debug, Clone)]
 struct Retry {
+    code: String,
     candidates: Vec<String>,
     index: usize,
     separator: String,
@@ -179,6 +181,7 @@ pub struct EditorSession {
     undo_stack: Vec<Snapshot>,
     redo_stack: Vec<Snapshot>,
     retry: Option<Retry>,
+    last_choices: HashMap<String, (Vec<String>, usize)>,
     possibilities: PossibilityProvider,
     sign_ids: SignIdManager,
     philology_is_sign: bool,
@@ -206,6 +209,7 @@ impl EditorSession {
             undo_stack: Vec::new(),
             redo_stack: Vec::new(),
             retry: None,
+            last_choices: HashMap::new(),
             possibilities: Arc::new(|code| vec![code.to_string()]),
             sign_ids: SignIdManager::new(SignIdPolicy::Unmanaged),
             philology_is_sign: true,
@@ -1110,7 +1114,16 @@ impl EditorSession {
             } else {
                 vec![self.code.clone()]
             };
-            let first = candidates[0].clone();
+            let initial_index = if propose && candidates.len() > 1 {
+                self.last_choices
+                    .get(&self.code)
+                    .filter(|(cached, idx)| *cached == candidates && *idx < candidates.len())
+                    .map(|(_, idx)| *idx)
+                    .unwrap_or(0)
+            } else {
+                0
+            };
+            let first = candidates[initial_index].clone();
             let Some(items) = self.read(&first) else {
                 self.retry = None;
                 return EditorChange { layout: false };
@@ -1120,12 +1133,13 @@ impl EditorSession {
                 let orig_caret_path = self.caret_path.clone();
                 if self.try_inner_insert_items(&items) {
                     let prev_sep = self.separator.clone();
-                    self.code.clear();
+                    let typed_code = std::mem::take(&mut self.code);
                     self.separator = separator.to_string();
                     self.retry = if cycle && candidates.len() > 1 {
                         Some(Retry {
+                            code: typed_code,
                             candidates,
-                            index: 0,
+                            index: initial_index,
                             separator: prev_sep,
                             scope_path: Vec::new(),
                             start: 0,
@@ -1142,10 +1156,12 @@ impl EditorSession {
             let (scope_path, start, end) = self.effective_scope_selection();
             let prev_sep = self.separator.clone();
             self.insert_and_group_in_scope(&scope_path, start, end, &items, &prev_sep);
+            let typed_code = std::mem::take(&mut self.code);
             if cycle && candidates.len() > 1 {
                 next_retry = Some(Retry {
+                    code: typed_code,
                     candidates,
-                    index: 0,
+                    index: initial_index,
                     separator: prev_sep,
                     scope_path,
                     start,
@@ -1153,7 +1169,6 @@ impl EditorSession {
                     inner_caret_path: None,
                 });
             }
-            self.code.clear();
         } else if self.separator != " " {
             if self.is_in_scope_gap() {
                 self.save_for_undo();
@@ -1210,6 +1225,8 @@ impl EditorSession {
             return false;
         }
         if index == retry.index {
+            self.last_choices
+                .insert(retry.code.clone(), (retry.candidates.clone(), index));
             return true;
         }
         let Some(previous) = self.undo_stack.last().cloned() else {
@@ -1238,6 +1255,8 @@ impl EditorSession {
             );
         }
         retry.index = index;
+        self.last_choices
+            .insert(retry.code.clone(), (retry.candidates.clone(), index));
         self.retry = Some(retry);
         true
     }
@@ -1461,6 +1480,12 @@ impl EditorSession {
     /// Handles a key press. Returns `(handled, change)`.
     pub fn handle_key(&mut self, e: &KeyInput) -> (bool, Option<EditorChange>) {
         let key = e.key.as_str();
+        if ((e.ctrl_key && !e.alt_key) || (e.alt_key && !e.ctrl_key))
+            && !e.meta_key
+            && matches!(key, "ArrowLeft" | "ArrowRight")
+        {
+            return (true, Some(self.move_word_key(key, e.shift_key)));
+        }
         if e.ctrl_key || e.meta_key {
             let lower = key.to_ascii_lowercase();
             match lower.as_str() {
@@ -1488,6 +1513,12 @@ impl EditorSession {
                 "Enter" => return (true, Some(self.insert_new_line())),
                 _ => {}
             }
+            if key == "^" && self.input_mode == InputMode::Transliteration && !e.alt_key {
+                self.input_mode = InputMode::UppercaseTransliteration;
+                self.error = None;
+                self.retry = None;
+                return (true, Some(EditorChange { layout: false }));
+            }
             if key.chars().count() == 1 && !e.alt_key {
                 let change = if self.input_mode == InputMode::LineNumber {
                     self.type_line_number_char(key)
@@ -1511,6 +1542,12 @@ impl EditorSession {
             "-" | "Enter" => return (true, Some(self.accept(" ", true, false))),
             ":" | "*" | "&" => return (true, Some(self.accept_separator(key))),
             "!" => return (true, Some(self.insert_new_line())),
+            "," if !e.alt_key => {
+                self.code = "Ff1".to_string();
+                self.error = None;
+                self.retry = None;
+                return (true, Some(EditorChange { layout: false }));
+            }
             _ => {}
         }
         if key.chars().count() == 1 && !e.alt_key {
@@ -1520,6 +1557,52 @@ impl EditorSession {
     }
 
     // ---- Moving
+
+    pub fn cursor_next_word(&mut self) -> EditorChange {
+        self.move_word_to_boundary(true, false)
+    }
+
+    pub fn cursor_previous_word(&mut self) -> EditorChange {
+        self.move_word_to_boundary(false, false)
+    }
+
+    pub fn expand_selection_by_word(&mut self, forward: bool) -> EditorChange {
+        self.move_word_to_boundary(forward, true)
+    }
+
+    pub fn move_word_key(&mut self, key: &str, extend: bool) -> EditorChange {
+        if !matches!(key, "ArrowLeft" | "ArrowRight") {
+            return EditorChange { layout: false };
+        }
+        let ctx = self.arrow_context();
+        let forward = self.arrow_policy.is_word_move_forward(key == "ArrowLeft", &ctx);
+        self.move_word_to_boundary(forward, extend)
+    }
+
+    fn move_word_to_boundary(&mut self, forward: bool, extend: bool) -> EditorChange {
+        let flushed = if !self.code.is_empty() {
+            self.accept_separator(" ").layout
+        } else {
+            false
+        };
+        if !self.is_in_scope_gap() {
+            self.snap_to_scope_after_quadrat_if_inner();
+        }
+        let scope_path = self.active_scope_path();
+        let items = resolve_scope_items(&self.text, &scope_path).unwrap_or(&self.text.top_items);
+        let local = self.caret().min(items.len());
+        let next_local = if forward {
+            next_word_index(items, local)
+        } else {
+            previous_word_index(items, local)
+        };
+        let mut target_path = scope_path;
+        target_path.push(next_local);
+        let moved = self.move_caret_path(target_path, extend);
+        EditorChange {
+            layout: flushed || moved.layout,
+        }
+    }
 
     pub fn move_key(&mut self, key: &str, extend: bool) -> Option<EditorChange> {
         if key.starts_with("Arrow") {
@@ -1757,6 +1840,20 @@ impl EditorSession {
         self.caret_path = vec![self.text.top_items.len()];
         self.retry = None;
         EditorChange { layout: false }
+    }
+
+    pub fn select_current_line(&mut self) -> EditorChange {
+        self.code.clear();
+        self.separator = " ".to_string();
+        if !self.is_in_scope_gap() {
+            self.snap_to_scope_after_quadrat_if_inner();
+        }
+        let scope_path = self.active_scope_path();
+        let items = resolve_scope_items(&self.text, &scope_path).unwrap_or(&self.text.top_items);
+        let local = self.caret().min(items.len());
+        let start = scope_line_start(items, local);
+        let end = scope_line_end(items, local);
+        self.select_range_in_scope(&scope_path, start, end)
     }
 
     pub fn select_range_in_scope(
@@ -3190,6 +3287,66 @@ pub fn is_cadrat_groupable(item: &TopItem) -> bool {
             | TopItem::SubCadrat(_)
             | TopItem::Philology(_)
     )
+}
+
+fn is_whitespace_alpha(alpha: &AlphabeticText) -> bool {
+    !alpha.text.is_empty() && alpha.text.chars().all(char::is_whitespace)
+}
+
+fn next_word_index(items: &[TopItem], index: usize) -> usize {
+    if index >= items.len() {
+        return items.len();
+    }
+    let TopItem::AlphabeticText(first) = &items[index] else {
+        return index + 1;
+    };
+    let script = &first.script;
+    let mut i = index;
+    while let Some(TopItem::AlphabeticText(alpha)) = items.get(i) {
+        if &alpha.script == script && is_whitespace_alpha(alpha) {
+            i += 1;
+        } else {
+            break;
+        }
+    }
+    while let Some(TopItem::AlphabeticText(alpha)) = items.get(i) {
+        if &alpha.script == script && !is_whitespace_alpha(alpha) {
+            i += 1;
+        } else {
+            break;
+        }
+    }
+    i
+}
+
+fn previous_word_index(items: &[TopItem], index: usize) -> usize {
+    if index == 0 {
+        return 0;
+    }
+    let TopItem::AlphabeticText(last) = &items[index - 1] else {
+        return index - 1;
+    };
+    let script = &last.script;
+    let mut i = index;
+    while i > 0 {
+        if let Some(TopItem::AlphabeticText(alpha)) = items.get(i - 1) {
+            if &alpha.script == script && is_whitespace_alpha(alpha) {
+                i -= 1;
+                continue;
+            }
+        }
+        break;
+    }
+    while i > 0 {
+        if let Some(TopItem::AlphabeticText(alpha)) = items.get(i - 1) {
+            if &alpha.script == script && !is_whitespace_alpha(alpha) {
+                i -= 1;
+                continue;
+            }
+        }
+        break;
+    }
+    i
 }
 
 /// The MdC of one top item without its color/shading toggles (which live on `item.state()`).

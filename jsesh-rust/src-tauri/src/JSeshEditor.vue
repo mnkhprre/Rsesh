@@ -193,7 +193,15 @@ const renderNow = () => {
   })
 }
 
+const isWordMoveArrow = (e) =>
+  ((e.ctrlKey && !e.altKey) || (e.altKey && !e.ctrlKey)) &&
+  !e.metaKey &&
+  (e.key === 'ArrowLeft' || e.key === 'ArrowRight')
+
 const willSessionHandleKey = (e) => {
+  if (isWordMoveArrow(e)) {
+    return true
+  }
   if (e.ctrlKey || e.metaKey) {
     return ['z', 'y', 'a'].includes(e.key.toLowerCase())
   }
@@ -460,7 +468,10 @@ const onKeyDown = (e) => {
   }
   if (!willSessionHandleKey(e)) return
   e.preventDefault()
-  if ((e.ctrlKey || e.metaKey) && ['z', 'y'].includes(e.key.toLowerCase())) {
+  if (
+    isWordMoveArrow(e) ||
+    ((e.ctrlKey || e.metaKey) && ['z', 'y'].includes(e.key.toLowerCase()))
+  ) {
     e.stopPropagation()
   }
   const keyInput = {
@@ -539,6 +550,17 @@ const onMouseDown = (e) => {
   if (!box) return
   const x = e.clientX - box.left
   const y = e.clientY - box.top
+  if (!e.shiftKey && e.detail === 3) {
+    stopDragSelection()
+    enqueue(async () => {
+      await invoke('editor_mouse_down', { x, y, extend: false })
+      const res = await invoke('editor_command', { command: 'selectCurrentLine' })
+      if (res?.snapshot) {
+        applySnapshot(res.snapshot)
+      }
+    })
+    return
+  }
   const extend = !!e.shiftKey
   enqueue(async () => {
     const snapshot = await invoke('editor_mouse_down', { x, y, extend })

@@ -252,6 +252,7 @@ pub(crate) fn normalize_glossary_key(key: &str) -> String {
 pub(crate) fn build_possibility_provider(
     sign_db: Arc<dyn SignDatabase>,
     glossary: Option<Arc<Mutex<jsesh_rust::Glossary>>>,
+    embedded_signs: Option<Arc<Mutex<jsesh_rust::embedded_signs::EmbeddedSigns>>>,
 ) -> jsesh_rust::editor::PossibilityProvider {
     Arc::new(move |code: &str| {
         let mut glossary_matches: Vec<String> = Vec::new();
@@ -268,17 +269,28 @@ pub(crate) fn build_possibility_provider(
             }
         }
         let db_matches = sign_db.possibility_list_for(code);
-        if glossary_matches.is_empty() {
-            return db_matches;
-        }
-        if !(db_matches.len() == 1 && db_matches[0] == code) {
-            for candidate in db_matches {
-                if !glossary_matches.iter().any(|existing| existing == &candidate) {
-                    glossary_matches.push(candidate);
+        let base_matches = if glossary_matches.is_empty() {
+            db_matches
+        } else {
+            if !(db_matches.len() == 1 && db_matches[0] == code) {
+                for candidate in db_matches {
+                    if !glossary_matches.iter().any(|existing| existing == &candidate) {
+                        glossary_matches.push(candidate);
+                    }
                 }
             }
+            glossary_matches
+        };
+        if let Some(embedded_arc) = &embedded_signs {
+            if let Ok(guard) = embedded_arc.lock() {
+                return jsesh_rust::embedded_signs::extend_possibilities_with_embedded(
+                    base_matches,
+                    code,
+                    &guard,
+                );
+            }
         }
-        glossary_matches
+        base_matches
     })
 }
 
@@ -354,9 +366,17 @@ pub(crate) fn extract_max_sign_id_from_properties(props: &[(String, String)]) ->
         .filter(|&n| n >= 0)
 }
 
+pub(crate) fn sync_header_embedded_signs(win_state: &mut EditorWindowState) {
+    let parsed = jsesh_rust::embedded_signs::embedded_signs_from_map(&win_state.header_properties);
+    if let Ok(mut guard) = win_state.embedded_signs.lock() {
+        *guard = parsed;
+    }
+}
+
 pub(crate) fn apply_header_properties(win_state: &mut EditorWindowState, header_raw: &str) {
     let (props, _) = jsesh_rust::parse_jsesh_header(header_raw);
     win_state.header_properties = props.clone();
+    sync_header_embedded_signs(win_state);
     if props.is_empty() {
         win_state.session.set_options(jsesh_rust::editor::EditorOptions {
             text_direction: Some(jsesh_rust::TextDirection::LeftToRight),
@@ -394,12 +414,20 @@ pub(crate) fn ensure_editor_window<'a>(
     glossary: Option<Arc<Mutex<jsesh_rust::Glossary>>>,
 ) -> &'a mut EditorWindowState {
     windows.entry(window_id.to_string()).or_insert_with(|| {
+        let embedded_signs = Arc::new(Mutex::new(
+            jsesh_rust::embedded_signs::EmbeddedSigns::default(),
+        ));
         let mut session = jsesh_rust::editor::EditorSession::new();
-        session.set_possibilities(build_possibility_provider(sign_db, glossary));
+        session.set_possibilities(build_possibility_provider(
+            sign_db,
+            glossary,
+            Some(Arc::clone(&embedded_signs)),
+        ));
         EditorWindowState {
             window_id: window_id.to_string(),
             session,
             header_properties: Vec::new(),
+            embedded_signs,
             philology_is_sign: true,
             dialect: jsesh_rust::MdcDialect::Jsesh,
             cached_areas: Vec::new(),
@@ -1043,6 +1071,7 @@ pub(crate) fn editor_command(
             res.map(|c| c.layout).unwrap_or(false)
         }
         "selectAll" => win_state.session.select_all().layout,
+        "selectCurrentLine" => win_state.session.select_current_line().layout,
         "escape" => win_state.session.escape().layout,
         "setInputMode" => {
             let mode_str = arg.as_deref().unwrap_or("HIEROGLYPHS");

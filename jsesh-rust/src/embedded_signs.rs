@@ -276,6 +276,63 @@ impl EmbeddedSigns {
     }
 }
 
+fn push_unique_code(list: &mut Vec<String>, code: &str) {
+    if !list.iter().any(|existing| existing == code) {
+        list.push(code.to_string());
+    }
+}
+
+fn canonical_variant_key(code: &str) -> String {
+    let bytes = code.as_bytes();
+    if bytes.len() > 1
+        && matches!(bytes[bytes.len() - 1], b'H' | b'V')
+        && bytes[bytes.len() - 2].is_ascii_digit()
+    {
+        let mut normalized = code[..bytes.len() - 1].to_string();
+        normalized.push((bytes[bytes.len() - 1] as char).to_ascii_lowercase());
+        normalized
+    } else {
+        code.to_string()
+    }
+}
+
+fn codes_match_variant(candidate: &str, variant_of: &str) -> bool {
+    candidate.eq_ignore_ascii_case(variant_of)
+        || canonical_variant_key(candidate).eq_ignore_ascii_case(&canonical_variant_key(variant_of))
+}
+
+/// Extends a base possibility list with the document's embedded signs
+/// (`EmbeddedSignPossibilityRepository.getPossibilityListFor`).
+///
+/// An embedded sign whose `variant_of` is `X` is proposed when the user types
+/// `X` itself or when any candidate already in the list matches `X`.
+pub fn extend_possibilities_with_embedded(
+    base_list: Vec<String>,
+    code: &str,
+    embedded: &EmbeddedSigns,
+) -> Vec<String> {
+    if embedded.signs.is_empty() {
+        return base_list;
+    }
+    let mut result = base_list;
+    if embedded.signs.iter().any(|s| s.code == code) {
+        push_unique_code(&mut result, code);
+    }
+    for sign in &embedded.signs {
+        let Some(ref variant_of) = sign.variant_of else {
+            continue;
+        };
+        let matches_typed = codes_match_variant(code, variant_of);
+        let matches_candidate = result
+            .iter()
+            .any(|candidate| codes_match_variant(candidate, variant_of));
+        if matches_typed || matches_candidate {
+            push_unique_code(&mut result, &sign.code);
+        }
+    }
+    result
+}
+
 pub fn count_embedded_sign_uses(text: &crate::model::HieroglyphicText, code: &str) -> usize {
     fn count_in_items(items: &[crate::model::TopItem], target: &str) -> usize {
         let mut total = 0usize;
@@ -414,5 +471,34 @@ mod tests {
             vec![(0.0, 0.0), (0.0, 12.0), (5.0, 12.0), (5.0, 0.0)],
         ];
         assert!(contours_equal(&actual, &java, FillRule::NonZero));
+    }
+
+    #[test]
+    fn extends_possibility_list_with_embedded_variants_and_transitive_signs() {
+        let mut signs = EmbeddedSigns::default();
+        let svg = br#"<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 12 18"><path d="M0 0 L12 0 L12 18 L0 18 Z"/></svg>"#;
+        signs
+            .add_sign_from_svg(svg, Some("Y5"), "Custom mn")
+            .unwrap();
+        signs
+            .add_sign_from_svg(svg, Some("sign1"), "Variant of sign1")
+            .unwrap();
+
+        assert_eq!(
+            extend_possibilities_with_embedded(vec!["Y5".into()], "Y5", &signs),
+            vec!["Y5", "sign1", "sign2"]
+        );
+        assert_eq!(
+            extend_possibilities_with_embedded(vec!["Y5".into(), "M17".into()], "mn", &signs),
+            vec!["Y5", "M17", "sign1", "sign2"]
+        );
+        assert_eq!(
+            extend_possibilities_with_embedded(vec!["sign1".into()], "sign1", &signs),
+            vec!["sign1", "sign2"]
+        );
+        assert_eq!(
+            extend_possibilities_with_embedded(vec!["A1".into()], "A1", &signs),
+            vec!["A1"]
+        );
     }
 }

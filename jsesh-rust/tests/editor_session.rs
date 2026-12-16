@@ -763,3 +763,121 @@ fn editor_state_exposes_line_alignment_and_zone_flow_at_caret() {
     assert!(!outside.caret_right_to_left);
 }
 
+#[test]
+fn possibility_list_remembers_last_choice_across_accept_and_separator() {
+    let mut s = session_with_lists();
+    type_keys(&mut s, "i ");
+    assert_eq!(s.state().mdc, "i");
+    type_keys(&mut s, " ");
+    assert_eq!(s.state().mdc, "A1");
+    type_keys(&mut s, " ");
+    assert_eq!(s.state().mdc, "M17");
+
+    // Typing `i ` later starts with the last chosen candidate (`M17`).
+    type_keys(&mut s, "i ");
+    assert_eq!(s.state().mdc, "M17-M17");
+
+    // Non-cycling separator (`-`) also uses the remembered choice.
+    type_keys(&mut s, "i-");
+    assert_eq!(s.state().mdc, "M17-M17-M17");
+
+    // Explicit `select_possibility` updates remembered choice even when cycling back to 0.
+    type_keys(&mut s, "i ");
+    assert!(s.select_possibility(0));
+    assert_eq!(s.state().mdc, "M17-M17-M17-i");
+    type_keys(&mut s, "i ");
+    assert_eq!(s.state().mdc, "M17-M17-M17-i-i");
+}
+
+#[test]
+fn comma_shortcut_types_ff1_in_hieroglyphs_mode() {
+    let mut s = EditorSession::new();
+    s.handle_key(&key(","));
+    assert_eq!(s.state().code, "Ff1");
+    type_keys(&mut s, " ");
+    assert_eq!(s.state().mdc, "Ff1");
+
+    // In Latin mode `,` stays literal text instead of mapping to Ff1.
+    s.set_input_mode(InputMode::Latin);
+    s.handle_key(&key(","));
+    assert!(s.state().mdc.contains("+l,+s"));
+}
+
+#[test]
+fn caret_toggles_uppercase_transliteration_when_typed() {
+    let mut s = EditorSession::new();
+    s.set_input_mode(InputMode::Transliteration);
+    let (handled, change) = s.handle_key(&key("^"));
+    assert!(handled);
+    assert_eq!(change, Some(EditorChange { layout: false }));
+    assert_eq!(s.state().input_mode, InputMode::UppercaseTransliteration);
+
+    type_keys(&mut s, "h");
+    assert_eq!(s.state().input_mode, InputMode::Transliteration);
+    assert_eq!(s.state().mdc, "+t^h+s");
+
+    type_keys(&mut s, "tp");
+    assert_eq!(s.state().mdc, "+t^htp+s");
+}
+
+#[test]
+fn word_navigation_and_selection_follow_arrow_policies() {
+    let mut s = EditorSession::new();
+    s.set_mdc("A1-+lhello+s-+l +s-+lworld+s-G17", false);
+    s.move_caret(0, false);
+
+    // Ctrl+ArrowRight steps past A1, then jumps across whitespace + `hello`? Wait:
+    // item 0 = A1, item 1 = `hello`, item 2 = ` `, item 3 = `world`, item 4 = G17.
+    let mut ctrl_right = key("ArrowRight");
+    ctrl_right.ctrl_key = true;
+    s.handle_key(&ctrl_right);
+    assert_eq!(s.state().caret, 1);
+
+    s.handle_key(&ctrl_right);
+    assert_eq!(s.state().caret, 2);
+
+    // From gap before whitespace ` `, next word skips ` ` AND `world` in one jump!
+    s.handle_key(&ctrl_right);
+    assert_eq!(s.state().caret, 4);
+
+    // Alt+Shift+ArrowLeft selects `world` (stopping before ` `).
+    let mut alt_shift_left = key("ArrowLeft");
+    alt_shift_left.alt_key = true;
+    alt_shift_left.shift_key = true;
+    s.handle_key(&alt_shift_left);
+    assert_eq!(s.selection_range(), (3, 4));
+    assert_eq!(s.state().caret, 3);
+
+    // In Visual RTL mode, Alt+ArrowLeft moves logically forward (next word).
+    s.set_options(EditorOptions {
+        text_direction: Some(TextDirection::RightToLeft),
+        text_orientation: Some(TextOrientation::Horizontal),
+    });
+    s.arrow_policy = ArrowKeyPolicy::visual();
+    s.move_caret(2, false);
+    let mut alt_left = key("ArrowLeft");
+    alt_left.alt_key = true;
+    s.handle_key(&alt_left);
+    assert_eq!(s.state().caret, 4);
+}
+
+#[test]
+fn select_current_line_excludes_line_break_and_respects_zones() {
+    let mut s = EditorSession::new();
+    s.set_mdc("A1-G17-!N35-D21-!X1", false);
+    s.move_caret(1, false);
+    s.select_current_line();
+    assert_eq!(s.selection_range(), (0, 2));
+
+    s.move_caret(4, false);
+    s.select_current_line();
+    assert_eq!(s.selection_range(), (3, 5));
+
+    let mut zoned = EditorSession::new();
+    zoned.set_mdc("A1-%zone(B1-B2-!C1)-A2", false);
+    zoned.move_caret_path(vec![1, 0, 1], false);
+    zoned.select_current_line();
+    assert_eq!(zoned.state().caret_path, vec![1, 0, 2]);
+    assert_eq!(zoned.selection_range(), (0, 2));
+}
+

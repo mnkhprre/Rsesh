@@ -235,6 +235,7 @@ pub(crate) fn save_gly_file_helper(
     std::fs::write(&target_path, &prepared.bytes)
         .map_err(|e| format!("Unable to write '{target_path}': {e}"))?;
     win_state.header_properties = prepared.properties.clone();
+    crate::editor_commands::sync_header_embedded_signs(win_state);
     win_state.dialect = prepared.dialect;
     win_state.philology_is_sign = prepared.philology_is_sign;
     win_state

@@ -152,6 +152,15 @@ impl ArrowKeyPolicy {
             }
         }
     }
+
+    /// Whether a word-level Left/Right arrow press moves logically forward
+    /// (`WordMoves` / `ArrowKeyMode.isWordMoveForward` / `VisualArrowKeyPolicy`).
+    pub fn is_word_move_forward(&self, left_key: bool, context: &ArrowContext) -> bool {
+        match self {
+            Self::Visual => left_key != !context.is_right_to_left,
+            Self::Logical { direction, .. } => left_key != (*direction == ArrowDirection::Ltr),
+        }
+    }
 }
 
 #[cfg(test)]
@@ -224,5 +233,23 @@ mod tests {
             ArrowKeyPolicy::default().resolve("Home", &ArrowContext::default()),
             None
         );
+    }
+
+    #[test]
+    fn word_move_direction_matches_visual_and_logical_policies() {
+        let ltr = ArrowContext::default();
+        let rtl = ArrowContext {
+            is_right_to_left: true,
+            is_vertical: false,
+        };
+        let visual = ArrowKeyPolicy::visual();
+        assert!(visual.is_word_move_forward(false, &ltr));
+        assert!(!visual.is_word_move_forward(true, &ltr));
+        assert!(visual.is_word_move_forward(true, &rtl));
+        assert!(!visual.is_word_move_forward(false, &rtl));
+
+        let logical_rtl = ArrowKeyPolicy::logical(ArrowDirection::Rtl, ArrowOrientation::Vertical);
+        assert!(logical_rtl.is_word_move_forward(true, &ltr));
+        assert!(!logical_rtl.is_word_move_forward(false, &ltr));
     }
 }
