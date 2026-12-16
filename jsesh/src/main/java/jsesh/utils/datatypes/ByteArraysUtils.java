@@ -57,20 +57,6 @@ public class ByteArraysUtils {
 		return result;
 	}
 
-	/**
-	 * Uses C-like conventions.
-	 * 
-	 * @param bytes
-	 * @param pos
-	 * @return
-	 */
-	public static byte getByteAt(byte[] bytes, int pos) {
-		if (pos < bytes.length) {
-			return bytes[pos];
-		} else
-			return 0;
-	}
-
 	public static byte[] readStreamInByteArray(InputStream in) throws IOException {
 		ByteArrayOutputStream byteArrayOutputStream = new ByteArrayOutputStream();
 		int c;

@@ -28,8 +28,6 @@ import org.xml.sax.helpers.DefaultHandler;
 
 public class SignDescriptionReader {
 
-    private static final String DTD_PUBLIC_HEADER = "-//ORG/QENHERKHOPESHEF//DTD SIGNDESCRIPTION 1.0";
-
     /**
      * The builder used to actually deal with the informations.
      */

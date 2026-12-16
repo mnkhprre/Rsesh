@@ -40,10 +40,6 @@ class SVGFontHieroglyphDrawer implements BasicSignDrawer {
 	 * drawers relies on a relatively simple encoding scheme for glyphs. Hence,
 	 * we will rewrite codes to deal with special codes like '[['.
      */
-    /**
-     * Code used as "default" hieroglyph to compute sizes.
-     */
-    private static final String DEFAULT_CODE = "A1";
 
     
     /**

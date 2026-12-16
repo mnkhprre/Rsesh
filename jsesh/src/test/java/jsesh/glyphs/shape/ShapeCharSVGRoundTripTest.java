@@ -34,7 +34,6 @@ public class ShapeCharSVGRoundTripTest {
         URL url = getClass().getResource(QUAIL_SVG);
         assertNotNull(url, "quail.svg not found in test resources");
         SVGSignSource src = new SVGSignSource(url);
-        src.next();
         ShapeChar shape = src.getCurrentShape();
         assertNotNull(shape, "SVGSignSource failed to parse quail.svg");
         return shape;
@@ -82,7 +81,6 @@ public class ShapeCharSVGRoundTripTest {
 
         // Re-read via the same parser that JSesh uses when loading saved signs
         SVGSignSource reRead = new SVGSignSource("A999", new ByteArrayInputStream(svgBytes));
-        reRead.next();
         ShapeChar roundTripped = reRead.getCurrentShape();
 
         assertNotNull(roundTripped, "Re-read ShapeChar is null");

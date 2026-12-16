@@ -71,14 +71,6 @@ public class DefaultHieroglyphDatabase implements HieroglyphDatabase {
     private final HashMap<String, LinkedHashSet<String>> signsForValue;
 
     /**
-     * When this boolean is true, all new information comes from the standard
-     * sources for JSesh.
-     *
-     * When false, the data is specific to the current user.
-     */
-    private boolean inDistributionMode = true;
-
-    /**
      * Current fonts.
      * 
      * Used to compute a full list of codes.
@@ -530,21 +522,6 @@ public class DefaultHieroglyphDatabase implements HieroglyphDatabase {
             return "";
         }
     }
-
-    public void setInDistributionMode(boolean inDistributionMode) {
-        this.inDistributionMode = inDistributionMode;
-    }
-
-    /**
-     * When this boolean is true, all new information comes from the standard
-     * sources for JSesh.When false, the data is specific to the current user.
-     *
-     * @return a boolean
-     */
-    public boolean isInDistributionMode() {
-        return inDistributionMode;
-    }
-
 
     /**
      * Explicitly mark sign as being always displayed.

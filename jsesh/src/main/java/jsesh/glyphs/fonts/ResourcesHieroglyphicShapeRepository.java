@@ -160,11 +160,7 @@ public class ResourcesHieroglyphicShapeRepository implements
 					String path = resourcePath + "/" + c.filename();
 					SVGSignSource src = new SVGSignSource(getClass().getResource(
 							path));
-					if (src.hasNext()) {
-						src.next();
-						yield new ActualShape(c.filename(), src.getCurrentShape());
-					} else
-						yield null; // should not happen. Consider throwing an exception instead.
+					yield new ActualShape(c.filename(), src.getCurrentShape());
 				}
 				case ActualShape s -> s;
 			});

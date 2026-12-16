@@ -50,15 +50,6 @@ public class MDCDocument {
 		hieroglyphicTextModel.setHieroglyphicText(text);
 	}
 
-	// /**
-	//  * Appends items at the end of the current top-level model.
-	//  */
-	// public void appendTopItems(HieroglyphicText items) {
-	// 	hieroglyphicTextModel.insertElementsAt(
-	// 			hieroglyphicTextModel.getLastPosition(),
-	// 			items.asList());
-	// }
-
 	/**
 	 * Parses and replaces current content according to the document dialect.
 	 */

@@ -49,7 +49,7 @@ import org.xml.sax.helpers.DefaultHandler;
  * 
  */
 
-public class SVGSignSource implements SimpleSignSourceModel {
+public class SVGSignSource {
 
 	/*
 	 * Misc. notes about SVG. numbers in svg attributes are of the form
@@ -59,21 +59,6 @@ public class SVGSignSource implements SimpleSignSourceModel {
 	private ShapeChar shape;
 
 	private String code;
-
-	/**
-	 * pos is used to comply with the new ResultSet-Like interface. Possible
-	 * values are -1 (beforefirst), 0 (on element), or 1 (afterlast)
-	 */
-	private int pos;
-
-	public SVGSignSource(File file) {
-		try {
-			initSVGSignSource(file.toURI().toURL());
-		} catch (Exception e) {
-			String errorSource = file.getPath();
-			processError(e, errorSource);
-		}
-	}
 
 	/**
 	 * Error processing. Do not stop the software from working, but indicate
@@ -90,27 +75,6 @@ public class SVGSignSource implements SimpleSignSourceModel {
 		this.shape.setShape(new Rectangle2D.Double(0, 0, 14, 14));
 	}
 
-	/*
-	 * public SVGSignSource(File file) {
-	 * 
-	 * try { // look if file names might correspond to a code. code =
-	 * getCodeForFile(file);
-	 * 
-	 * if (code == null) code = ""; // read SVG SAXParserFactory parserFactory =
-	 * SAXParserFactory.newInstance(); parserFactory.setValidating(false);
-	 * parserFactory.setFeature("http://xml.org/sax/features/namespaces", true);
-	 * parserFactory.setFeature(
-	 * "http://xml.org/sax/features/namespace-prefixes", false); SAXParser
-	 * parser = parserFactory.newSAXParser();
-	 * 
-	 * SVGReader handler = new SVGReader(); parser.parse(file, handler); shape =
-	 * new ShapeChar(); shape.setShape(handler.getGeneralPath());
-	 * shape.fixShape(); } catch (ParserConfigurationException e) { // TODO
-	 * Auto-generated catch block e.printStackTrace(); } catch (SAXException e)
-	 * { // TODO Auto-generated catch block e.printStackTrace(); } catch
-	 * (IOException e) { // TODO Auto-generated catch block e.printStackTrace();
-	 * } beforeFirst(); }
-	 */
 	public SVGSignSource(URL url) {
 		try {
 			initSVGSignSource(url);
@@ -184,7 +148,6 @@ public class SVGSignSource implements SimpleSignSourceModel {
 				double newHeight = shape.getBbox().getHeight() / 100.0;
 				shape.scaleToHeight(newHeight);
 			}
-			simplifyShape();
 			shape.setAuthor(handler.author);
 			shape.setDocumentation(handler.description);
 		} catch (ParserConfigurationException e) {
@@ -195,44 +158,10 @@ public class SVGSignSource implements SimpleSignSourceModel {
 		} catch (IOException e) {
 			processError(e, ressourceName);
 		}
-		beforeFirst();
-	}
-
-	/**
-	 * 
-	 */
-	private void simplifyShape() {
-
 	}
 
 	public ShapeChar getCurrentShape() {
 		return shape;
-	}
-
-	public boolean hasNext() {
-		return pos == -1;
-	}
-
-	public boolean hasPrevious() {
-		return pos == 1;
-	}
-
-	public void next() {
-		if (hasNext())
-			pos++;
-	}
-
-	public void previous() {
-		if (hasPrevious())
-			pos--;
-	}
-
-	public void beforeFirst() {
-		pos = -1;
-	}
-
-	public void afterLast() {
-		pos = 1;
 	}
 
 	static class Style {
@@ -1143,11 +1072,6 @@ public class SVGSignSource implements SimpleSignSourceModel {
 		}
 	}
 
-	/*
-	 * (non-Javadoc)
-	 * 
-	 * @see jsesh.graphics.glyphs.model.SimpleSignSourceModel#getCurrentCode()
-	 */
 	public String getCurrentCode() {
 		return code;
 	}
