@@ -1,9 +1,58 @@
 use std::sync::Mutex;
 use tauri::menu::{
-    CheckMenuItem, CheckMenuItemBuilder, Menu, MenuBuilder, MenuItemBuilder, PredefinedMenuItem,
-    Submenu, SubmenuBuilder,
+    CheckMenuItem, CheckMenuItemBuilder, Menu, MenuBuilder, MenuItem, MenuItemBuilder,
+    PredefinedMenuItem, Submenu, SubmenuBuilder,
 };
 use tauri::{Manager, Wry};
+
+pub struct UndoRedoMenuItems {
+    pub undo: MenuItem<Wry>,
+    pub redo: MenuItem<Wry>,
+}
+
+pub struct CopySizeMenuItems {
+    pub small: CheckMenuItem<Wry>,
+    pub large: CheckMenuItem<Wry>,
+    pub wysiwyg: CheckMenuItem<Wry>,
+}
+
+pub struct ViewPanelsMenuItems {
+    pub toolbar: CheckMenuItem<Wry>,
+    pub palette: CheckMenuItem<Wry>,
+    pub mdc_bar: CheckMenuItem<Wry>,
+}
+
+pub struct ShowMarksMenuItems {
+    pub kerning_marks: CheckMenuItem<Wry>,
+    pub tabs: CheckMenuItem<Wry>,
+    pub line_breaks: CheckMenuItem<Wry>,
+    pub zone_limits: CheckMenuItem<Wry>,
+    pub page_limits: CheckMenuItem<Wry>,
+}
+
+pub struct ArrowsMenuItems {
+    pub visual: CheckMenuItem<Wry>,
+    pub ltr: CheckMenuItem<Wry>,
+    pub rtl: CheckMenuItem<Wry>,
+}
+
+pub struct InputModeMenuItems {
+    pub hieroglyphs: CheckMenuItem<Wry>,
+    pub latin: CheckMenuItem<Wry>,
+    pub italic: CheckMenuItem<Wry>,
+    pub bold: CheckMenuItem<Wry>,
+    pub transliteration: CheckMenuItem<Wry>,
+    pub uppercase_transliteration: CheckMenuItem<Wry>,
+    pub line_number: CheckMenuItem<Wry>,
+}
+
+pub struct SelectionZoneMenuItems {
+    pub edit_zone: MenuItem<Wry>,
+    pub unwrap_zone: MenuItem<Wry>,
+    pub select_current_zone: MenuItem<Wry>,
+    pub move_to_parent_zone: MenuItem<Wry>,
+    pub add_to_glossary: MenuItem<Wry>,
+}
 
 pub struct LineAlignmentMenuItems {
     pub start: CheckMenuItem<Wry>,
@@ -22,6 +71,13 @@ pub struct DocumentFormatMenuItems {
 pub struct AppMenuState {
     pub open_recent: Mutex<Option<Submenu<Wry>>>,
     pub recent_paths: Mutex<Vec<String>>,
+    pub undo_redo_items: Mutex<Option<UndoRedoMenuItems>>,
+    pub copy_size_items: Mutex<Option<CopySizeMenuItems>>,
+    pub view_panels_items: Mutex<Option<ViewPanelsMenuItems>>,
+    pub show_marks_items: Mutex<Option<ShowMarksMenuItems>>,
+    pub arrows_items: Mutex<Option<ArrowsMenuItems>>,
+    pub input_mode_items: Mutex<Option<InputModeMenuItems>>,
+    pub selection_zone_items: Mutex<Option<SelectionZoneMenuItems>>,
     pub inner_cursor_item: Mutex<Option<CheckMenuItem<Wry>>>,
     pub wrap_width_item: Mutex<Option<CheckMenuItem<Wry>>>,
     pub line_alignment_items: Mutex<Option<LineAlignmentMenuItems>>,
@@ -35,6 +91,13 @@ impl Default for AppMenuState {
         Self {
             open_recent: Mutex::new(None),
             recent_paths: Mutex::new(Vec::new()),
+            undo_redo_items: Mutex::new(None),
+            copy_size_items: Mutex::new(None),
+            view_panels_items: Mutex::new(None),
+            show_marks_items: Mutex::new(None),
+            arrows_items: Mutex::new(None),
+            input_mode_items: Mutex::new(None),
+            selection_zone_items: Mutex::new(None),
             inner_cursor_item: Mutex::new(None),
             wrap_width_item: Mutex::new(None),
             line_alignment_items: Mutex::new(None),
@@ -43,6 +106,141 @@ impl Default for AppMenuState {
             document_format_items: Mutex::new(None),
         }
     }
+}
+
+pub fn resolve_copy_size_flags(copy_size: &str) -> (bool, bool, bool) {
+    match copy_size.trim().to_ascii_lowercase().as_str() {
+        "small" => (true, false, false),
+        "large" => (false, true, false),
+        _ => (false, false, true),
+    }
+}
+
+pub fn resolve_arrow_flags(policy: &str, direction: &str) -> (bool, bool, bool) {
+    if policy.trim().eq_ignore_ascii_case("VISUAL") {
+        (true, false, false)
+    } else if direction.trim().eq_ignore_ascii_case("RIGHT_TO_LEFT") {
+        (false, false, true)
+    } else {
+        (false, true, false)
+    }
+}
+
+pub fn sync_undo_redo_menu(app: &tauri::AppHandle, can_undo: bool, can_redo: bool) {
+    let Some(state) = app.try_state::<AppMenuState>() else {
+        return;
+    };
+    if let Ok(guard) = state.undo_redo_items.lock() {
+        if let Some(items) = guard.as_ref() {
+            let _ = items.undo.set_enabled(can_undo);
+            let _ = items.redo.set_enabled(can_redo);
+        }
+    };
+}
+
+pub fn sync_copy_size_menu(app: &tauri::AppHandle, copy_size: &str) {
+    let Some(state) = app.try_state::<AppMenuState>() else {
+        return;
+    };
+    let (small, large, wysiwyg) = resolve_copy_size_flags(copy_size);
+    if let Ok(guard) = state.copy_size_items.lock() {
+        if let Some(items) = guard.as_ref() {
+            let _ = items.small.set_checked(small);
+            let _ = items.large.set_checked(large);
+            let _ = items.wysiwyg.set_checked(wysiwyg);
+        }
+    };
+}
+
+pub fn sync_view_panels_menu(
+    app: &tauri::AppHandle,
+    toolbar: bool,
+    palette: bool,
+    mdc_bar: bool,
+) {
+    let Some(state) = app.try_state::<AppMenuState>() else {
+        return;
+    };
+    if let Ok(guard) = state.view_panels_items.lock() {
+        if let Some(items) = guard.as_ref() {
+            let _ = items.toolbar.set_checked(toolbar);
+            let _ = items.palette.set_checked(palette);
+            let _ = items.mdc_bar.set_checked(mdc_bar);
+        }
+    };
+}
+
+pub fn sync_show_marks_menu(
+    app: &tauri::AppHandle,
+    kerning_marks: bool,
+    tabs: bool,
+    line_breaks: bool,
+    zone_limits: bool,
+    page_limits: bool,
+) {
+    let Some(state) = app.try_state::<AppMenuState>() else {
+        return;
+    };
+    if let Ok(guard) = state.show_marks_items.lock() {
+        if let Some(items) = guard.as_ref() {
+            let _ = items.kerning_marks.set_checked(kerning_marks);
+            let _ = items.tabs.set_checked(tabs);
+            let _ = items.line_breaks.set_checked(line_breaks);
+            let _ = items.zone_limits.set_checked(zone_limits);
+            let _ = items.page_limits.set_checked(page_limits);
+        }
+    };
+}
+
+pub fn sync_arrows_menu(app: &tauri::AppHandle, policy: &str, direction: &str) {
+    let Some(state) = app.try_state::<AppMenuState>() else {
+        return;
+    };
+    let (visual, ltr, rtl) = resolve_arrow_flags(policy, direction);
+    if let Ok(guard) = state.arrows_items.lock() {
+        if let Some(items) = guard.as_ref() {
+            let _ = items.visual.set_checked(visual);
+            let _ = items.ltr.set_checked(ltr);
+            let _ = items.rtl.set_checked(rtl);
+        }
+    };
+}
+
+pub fn sync_input_mode_menu(app: &tauri::AppHandle, mode: jsesh_rust::editor::InputMode) {
+    use jsesh_rust::editor::InputMode;
+    let Some(state) = app.try_state::<AppMenuState>() else {
+        return;
+    };
+    if let Ok(guard) = state.input_mode_items.lock() {
+        if let Some(items) = guard.as_ref() {
+            let _ = items.hieroglyphs.set_checked(mode == InputMode::Hieroglyphs);
+            let _ = items.latin.set_checked(mode == InputMode::Latin);
+            let _ = items.italic.set_checked(mode == InputMode::Italic);
+            let _ = items.bold.set_checked(mode == InputMode::Bold);
+            let _ = items
+                .transliteration
+                .set_checked(mode == InputMode::Transliteration);
+            let _ = items
+                .uppercase_transliteration
+                .set_checked(mode == InputMode::UppercaseTransliteration);
+            let _ = items.line_number.set_checked(mode == InputMode::LineNumber);
+        }
+    };
+}
+
+pub fn sync_selection_zone_menu(app: &tauri::AppHandle, in_zone: bool, has_selection: bool) {
+    let Some(state) = app.try_state::<AppMenuState>() else {
+        return;
+    };
+    if let Ok(guard) = state.selection_zone_items.lock() {
+        if let Some(items) = guard.as_ref() {
+            let _ = items.edit_zone.set_enabled(in_zone);
+            let _ = items.unwrap_zone.set_enabled(in_zone);
+            let _ = items.select_current_zone.set_enabled(in_zone);
+            let _ = items.move_to_parent_zone.set_enabled(in_zone);
+            let _ = items.add_to_glossary.set_enabled(has_selection);
+        }
+    };
 }
 
 pub fn sync_document_format_menu(
@@ -280,6 +478,25 @@ pub fn build_app_menu(app: &tauri::AppHandle) -> tauri::Result<Menu<Wry>> {
         .item(&MenuItemBuilder::with_id("file.exit", "Exit").accelerator("CmdOrCtrl+Q").build(app)?)
         .build()?;
 
+    let copy_size_small = CheckMenuItemBuilder::with_id("edit.copy_size.small", "Size: Small (18 px)")
+        .checked(false)
+        .build(app)?;
+    let copy_size_large = CheckMenuItemBuilder::with_id("edit.copy_size.large", "Size: Large (45 px)")
+        .checked(false)
+        .build(app)?;
+    let copy_size_wysiwyg = CheckMenuItemBuilder::with_id("edit.copy_size.wysiwyg", "Size: WYSIWYG")
+        .checked(true)
+        .build(app)?;
+    if let Some(menu_state) = app.try_state::<AppMenuState>() {
+        if let Ok(mut guard) = menu_state.copy_size_items.lock() {
+            *guard = Some(CopySizeMenuItems {
+                small: copy_size_small.clone(),
+                large: copy_size_large.clone(),
+                wysiwyg: copy_size_wysiwyg.clone(),
+            });
+        }
+    }
+
     let copy_as_menu = SubmenuBuilder::new(app, "Copy as")
         .item(&MenuItemBuilder::with_id("edit.copy_as.pdf", "PDF").build(app)?)
         .item(&MenuItemBuilder::with_id("edit.copy_as.rtf", "RTF").build(app)?)
@@ -290,14 +507,29 @@ pub fn build_app_menu(app: &tauri::AppHandle) -> tauri::Result<Menu<Wry>> {
         .item(&MenuItemBuilder::with_id("edit.copy_as.svg", "SVG").build(app)?)
         .item(&MenuItemBuilder::with_id("edit.copy_as.png", "PNG Image").build(app)?)
         .separator()
-        .item(&MenuItemBuilder::with_id("edit.copy_size.small", "Size: Small (18 px)").build(app)?)
-        .item(&MenuItemBuilder::with_id("edit.copy_size.large", "Size: Large (45 px)").build(app)?)
-        .item(&MenuItemBuilder::with_id("edit.copy_size.wysiwyg", "Size: WYSIWYG").build(app)?)
+        .item(&copy_size_small)
+        .item(&copy_size_large)
+        .item(&copy_size_wysiwyg)
         .build()?;
 
+    let undo_item = MenuItemBuilder::with_id("edit.undo", "Undo")
+        .enabled(false)
+        .build(app)?;
+    let redo_item = MenuItemBuilder::with_id("edit.redo", "Redo")
+        .enabled(false)
+        .build(app)?;
+    if let Some(menu_state) = app.try_state::<AppMenuState>() {
+        if let Ok(mut guard) = menu_state.undo_redo_items.lock() {
+            *guard = Some(UndoRedoMenuItems {
+                undo: undo_item.clone(),
+                redo: redo_item.clone(),
+            });
+        }
+    }
+
     let edit_menu = SubmenuBuilder::new(app, "Edit")
-        .item(&MenuItemBuilder::with_id("edit.undo", "Undo").build(app)?)
-        .item(&MenuItemBuilder::with_id("edit.redo", "Redo").build(app)?)
+        .item(&undo_item)
+        .item(&redo_item)
         .separator()
         .item(&MenuItemBuilder::with_id("edit.cut", "Cut").build(app)?)
         .item(&MenuItemBuilder::with_id("edit.copy", "Copy").build(app)?)
@@ -319,19 +551,90 @@ pub fn build_app_menu(app: &tauri::AppHandle) -> tauri::Result<Menu<Wry>> {
         .item(&MenuItemBuilder::with_id("edit.preferences", "Preferences…").build(app)?)
         .build()?;
 
+    let show_kerning_item =
+        CheckMenuItemBuilder::with_id("view.toggle_kerning_marks", "Kerning Marks")
+            .checked(false)
+            .build(app)?;
+    let show_tabs_item = CheckMenuItemBuilder::with_id("view.toggle_tabs", "Tabs")
+        .checked(false)
+        .build(app)?;
+    let show_line_breaks_item =
+        CheckMenuItemBuilder::with_id("view.toggle_line_breaks", "Line Breaks")
+            .checked(false)
+            .build(app)?;
+    let show_zone_limits_item =
+        CheckMenuItemBuilder::with_id("view.toggle_zone_limits", "Zone Limits")
+            .checked(false)
+            .build(app)?;
+    let show_page_limits_item =
+        CheckMenuItemBuilder::with_id("view.toggle_page_limits", "Page Limits")
+            .checked(false)
+            .build(app)?;
+    if let Some(menu_state) = app.try_state::<AppMenuState>() {
+        if let Ok(mut guard) = menu_state.show_marks_items.lock() {
+            *guard = Some(ShowMarksMenuItems {
+                kerning_marks: show_kerning_item.clone(),
+                tabs: show_tabs_item.clone(),
+                line_breaks: show_line_breaks_item.clone(),
+                zone_limits: show_zone_limits_item.clone(),
+                page_limits: show_page_limits_item.clone(),
+            });
+        }
+    }
+
     let show_marks_menu = SubmenuBuilder::new(app, "Show Marks")
-        .item(&MenuItemBuilder::with_id("view.toggle_kerning_marks", "Kerning Marks").build(app)?)
-        .item(&MenuItemBuilder::with_id("view.toggle_tabs", "Tabs").build(app)?)
-        .item(&MenuItemBuilder::with_id("view.toggle_line_breaks", "Line Breaks").build(app)?)
-        .item(&MenuItemBuilder::with_id("view.toggle_zone_limits", "Zone Limits").build(app)?)
-        .item(&MenuItemBuilder::with_id("view.toggle_page_limits", "Page Limits").build(app)?)
+        .item(&show_kerning_item)
+        .item(&show_tabs_item)
+        .item(&show_line_breaks_item)
+        .item(&show_zone_limits_item)
+        .item(&show_page_limits_item)
         .build()?;
 
+    let arrows_visual_item = CheckMenuItemBuilder::with_id("view.arrows_visual", "Visual Direction")
+        .checked(false)
+        .build(app)?;
+    let arrows_ltr_item = CheckMenuItemBuilder::with_id("view.arrows_ltr", "Logical Left-to-Right")
+        .checked(true)
+        .build(app)?;
+    let arrows_rtl_item = CheckMenuItemBuilder::with_id("view.arrows_rtl", "Logical Right-to-Left")
+        .checked(false)
+        .build(app)?;
+    if let Some(menu_state) = app.try_state::<AppMenuState>() {
+        if let Ok(mut guard) = menu_state.arrows_items.lock() {
+            *guard = Some(ArrowsMenuItems {
+                visual: arrows_visual_item.clone(),
+                ltr: arrows_ltr_item.clone(),
+                rtl: arrows_rtl_item.clone(),
+            });
+        }
+    }
+
     let arrows_menu = SubmenuBuilder::new(app, "Keyboard Arrows")
-        .item(&MenuItemBuilder::with_id("view.arrows_visual", "Visual Direction").build(app)?)
-        .item(&MenuItemBuilder::with_id("view.arrows_ltr", "Logical Left-to-Right").build(app)?)
-        .item(&MenuItemBuilder::with_id("view.arrows_rtl", "Logical Right-to-Left").build(app)?)
+        .item(&arrows_visual_item)
+        .item(&arrows_ltr_item)
+        .item(&arrows_rtl_item)
         .build()?;
+
+    let toggle_toolbar_item = CheckMenuItemBuilder::with_id("view.toggle_toolbar", "Toggle Toolbar")
+        .checked(true)
+        .build(app)?;
+    let toggle_palette_item =
+        CheckMenuItemBuilder::with_id("view.toggle_palette", "Toggle Hieroglyphic Palette")
+            .checked(false)
+            .build(app)?;
+    let toggle_mdc_bar_item =
+        CheckMenuItemBuilder::with_id("view.toggle_mdc_bar", "Toggle MdC / Model Panels")
+            .checked(false)
+            .build(app)?;
+    if let Some(menu_state) = app.try_state::<AppMenuState>() {
+        if let Ok(mut guard) = menu_state.view_panels_items.lock() {
+            *guard = Some(ViewPanelsMenuItems {
+                toolbar: toggle_toolbar_item.clone(),
+                palette: toggle_palette_item.clone(),
+                mdc_bar: toggle_mdc_bar_item.clone(),
+            });
+        }
+    }
 
     let inner_cursor_item = CheckMenuItemBuilder::with_id("view.toggle_inner_cursor", "Inner Cursor")
         .accelerator("CmdOrCtrl+Shift+A")
@@ -358,9 +661,9 @@ pub fn build_app_menu(app: &tauri::AppHandle) -> tauri::Result<Menu<Wry>> {
         .item(&MenuItemBuilder::with_id("view.zoom_out", "Zoom Out").accelerator("CmdOrCtrl+-").build(app)?)
         .item(&MenuItemBuilder::with_id("view.zoom_actual", "Actual Size").accelerator("CmdOrCtrl+0").build(app)?)
         .separator()
-        .item(&MenuItemBuilder::with_id("view.toggle_toolbar", "Toggle Toolbar").build(app)?)
-        .item(&MenuItemBuilder::with_id("view.toggle_palette", "Toggle Hieroglyphic Palette").build(app)?)
-        .item(&MenuItemBuilder::with_id("view.toggle_mdc_bar", "Toggle MdC / Model Panels").build(app)?)
+        .item(&toggle_toolbar_item)
+        .item(&toggle_palette_item)
+        .item(&toggle_mdc_bar_item)
         .separator()
         .item(&show_marks_menu)
         .item(&inner_cursor_item)
@@ -483,14 +786,61 @@ pub fn build_app_menu(app: &tauri::AppHandle) -> tauri::Result<Menu<Wry>> {
         .item(&phil_arrows)
         .build()?;
 
+    let mode_hieroglyphs =
+        CheckMenuItemBuilder::with_id("insert.mode.hieroglyphs", "Hieroglyphs")
+            .accelerator("CmdOrCtrl+Shift+H")
+            .checked(true)
+            .build(app)?;
+    let mode_latin = CheckMenuItemBuilder::with_id("insert.mode.latin", "Latin")
+        .accelerator("CmdOrCtrl+Shift+L")
+        .checked(false)
+        .build(app)?;
+    let mode_italic = CheckMenuItemBuilder::with_id("insert.mode.italic", "Italic")
+        .accelerator("CmdOrCtrl+I")
+        .checked(false)
+        .build(app)?;
+    let mode_bold = CheckMenuItemBuilder::with_id("insert.mode.bold", "Bold")
+        .accelerator("CmdOrCtrl+B")
+        .checked(false)
+        .build(app)?;
+    let mode_transliteration =
+        CheckMenuItemBuilder::with_id("insert.mode.transliteration", "Transliteration")
+            .accelerator("CmdOrCtrl+T")
+            .checked(false)
+            .build(app)?;
+    let mode_uppercase_transliteration = CheckMenuItemBuilder::with_id(
+        "insert.mode.uppercase_transliteration",
+        "Uppercase Transliteration",
+    )
+    .accelerator("CmdOrCtrl+Shift+T")
+    .checked(false)
+    .build(app)?;
+    let mode_line_number = CheckMenuItemBuilder::with_id("insert.mode.line_number", "Line Number")
+        .accelerator("CmdOrCtrl+J")
+        .checked(false)
+        .build(app)?;
+    if let Some(menu_state) = app.try_state::<AppMenuState>() {
+        if let Ok(mut guard) = menu_state.input_mode_items.lock() {
+            *guard = Some(InputModeMenuItems {
+                hieroglyphs: mode_hieroglyphs.clone(),
+                latin: mode_latin.clone(),
+                italic: mode_italic.clone(),
+                bold: mode_bold.clone(),
+                transliteration: mode_transliteration.clone(),
+                uppercase_transliteration: mode_uppercase_transliteration.clone(),
+                line_number: mode_line_number.clone(),
+            });
+        }
+    }
+
     let input_mode_menu = SubmenuBuilder::new(app, "Input Mode")
-        .item(&MenuItemBuilder::with_id("insert.mode.hieroglyphs", "Hieroglyphs").accelerator("CmdOrCtrl+Shift+H").build(app)?)
-        .item(&MenuItemBuilder::with_id("insert.mode.latin", "Latin").accelerator("CmdOrCtrl+Shift+L").build(app)?)
-        .item(&MenuItemBuilder::with_id("insert.mode.italic", "Italic").accelerator("CmdOrCtrl+I").build(app)?)
-        .item(&MenuItemBuilder::with_id("insert.mode.bold", "Bold").accelerator("CmdOrCtrl+B").build(app)?)
-        .item(&MenuItemBuilder::with_id("insert.mode.transliteration", "Transliteration").accelerator("CmdOrCtrl+T").build(app)?)
-        .item(&MenuItemBuilder::with_id("insert.mode.uppercase_transliteration", "Uppercase Transliteration").accelerator("CmdOrCtrl+Shift+T").build(app)?)
-        .item(&MenuItemBuilder::with_id("insert.mode.line_number", "Line Number").accelerator("CmdOrCtrl+J").build(app)?)
+        .item(&mode_hieroglyphs)
+        .item(&mode_latin)
+        .item(&mode_italic)
+        .item(&mode_bold)
+        .item(&mode_transliteration)
+        .item(&mode_uppercase_transliteration)
+        .item(&mode_line_number)
         .build()?;
 
     let insert_menu = SubmenuBuilder::new(app, "Insert")
@@ -664,11 +1014,41 @@ pub fn build_app_menu(app: &tauri::AppHandle) -> tauri::Result<Menu<Wry>> {
         .item(&MenuItemBuilder::with_id("group.legacy_after", "Sign Before Group (&&&)").build(app)?)
         .build()?;
 
+    let edit_zone_item = MenuItemBuilder::with_id("group.edit_zone", "Edit Zone…")
+        .enabled(false)
+        .build(app)?;
+    let unwrap_zone_item = MenuItemBuilder::with_id("group.unwrap_zone", "Unwrap Zone")
+        .enabled(false)
+        .build(app)?;
+    let select_current_zone_item =
+        MenuItemBuilder::with_id("group.select_current_zone", "Select Current Zone")
+            .enabled(false)
+            .build(app)?;
+    let move_to_parent_zone_item =
+        MenuItemBuilder::with_id("group.move_to_parent_zone", "Move to Parent Zone")
+            .enabled(false)
+            .build(app)?;
+    let add_to_glossary_item =
+        MenuItemBuilder::with_id("group.add_to_glossary", "Add Selection to Glossary")
+            .enabled(false)
+            .build(app)?;
+    if let Some(menu_state) = app.try_state::<AppMenuState>() {
+        if let Ok(mut guard) = menu_state.selection_zone_items.lock() {
+            *guard = Some(SelectionZoneMenuItems {
+                edit_zone: edit_zone_item.clone(),
+                unwrap_zone: unwrap_zone_item.clone(),
+                select_current_zone: select_current_zone_item.clone(),
+                move_to_parent_zone: move_to_parent_zone_item.clone(),
+                add_to_glossary: add_to_glossary_item.clone(),
+            });
+        }
+    }
+
     let zone_group_menu = SubmenuBuilder::new(app, "Zone")
-        .item(&MenuItemBuilder::with_id("group.edit_zone", "Edit Zone…").build(app)?)
-        .item(&MenuItemBuilder::with_id("group.unwrap_zone", "Unwrap Zone").build(app)?)
-        .item(&MenuItemBuilder::with_id("group.select_current_zone", "Select Current Zone").build(app)?)
-        .item(&MenuItemBuilder::with_id("group.move_to_parent_zone", "Move to Parent Zone").build(app)?)
+        .item(&edit_zone_item)
+        .item(&unwrap_zone_item)
+        .item(&select_current_zone_item)
+        .item(&move_to_parent_zone_item)
         .build()?;
 
     let group_menu = SubmenuBuilder::new(app, "Group")
@@ -684,7 +1064,7 @@ pub fn build_app_menu(app: &tauri::AppHandle) -> tauri::Result<Menu<Wry>> {
         .item(&zone_group_menu)
         .item(&MenuItemBuilder::with_id("group.edit_group", "Edit Group…").accelerator("CmdOrCtrl+Shift+G").build(app)?)
         .separator()
-        .item(&MenuItemBuilder::with_id("group.add_to_glossary", "Add Selection to Glossary").build(app)?)
+        .item(&add_to_glossary_item)
         .build()?;
 
     let window_menu = SubmenuBuilder::new(app, "Window")
@@ -717,4 +1097,27 @@ pub fn build_app_menu(app: &tauri::AppHandle) -> tauri::Result<Menu<Wry>> {
             &help_menu,
         ])
         .build()
+}
+
+#[cfg(test)]
+mod tests {
+    use super::{resolve_arrow_flags, resolve_copy_size_flags};
+
+    #[test]
+    fn resolves_copy_size_and_arrow_menu_check_flags() {
+        assert_eq!(resolve_copy_size_flags("small"), (true, false, false));
+        assert_eq!(resolve_copy_size_flags("LARGE"), (false, true, false));
+        assert_eq!(resolve_copy_size_flags("wysiwyg"), (false, false, true));
+        assert_eq!(resolve_copy_size_flags("unknown"), (false, false, true));
+
+        assert_eq!(resolve_arrow_flags("VISUAL", "RIGHT_TO_LEFT"), (true, false, false));
+        assert_eq!(
+            resolve_arrow_flags("LOGICAL_SWITCHABLE", "LEFT_TO_RIGHT"),
+            (false, true, false)
+        );
+        assert_eq!(
+            resolve_arrow_flags("LOGICAL_SWITCHABLE", "RIGHT_TO_LEFT"),
+            (false, false, true)
+        );
+    }
 }

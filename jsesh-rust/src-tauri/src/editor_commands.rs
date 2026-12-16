@@ -9,7 +9,8 @@ use jsesh_rust::{parse_mdc, SignDatabase};
 use crate::menu;
 use crate::state::{
     default_glyph_data_dir, normalize_optional_dir, EditorManagerState, EditorWindowState,
-    GlossaryState, GlyphProviderCache, GlyphProviderState, SignDatabaseState, EDITOR_MARGIN,
+    GlossaryState, GlyphProviderCache, GlyphProviderState, SignDatabaseState, UiMenuState,
+    EDITOR_MARGIN,
 };
 
 /// Parse an MDC string into a HieroglyphicText model.
@@ -448,23 +449,106 @@ pub(crate) fn ensure_editor_window<'a>(
             justified: false,
             wrap_to_window_width: false,
             viewport_width: 0.0,
+            ui_menu_state: UiMenuState::default(),
             last_found_index: None,
             insertion_session: None,
         }
     })
 }
 
-fn sync_editor_menus(app: &tauri::AppHandle, win_state: &EditorWindowState) {
-    menu::sync_inner_cursor_menu(app, win_state.session.inner_cursor());
+pub(crate) fn sync_editor_menus(app: &tauri::AppHandle, win_state: &EditorWindowState) {
+    let state = win_state.session.state();
+    menu::sync_undo_redo_menu(app, state.can_undo, state.can_redo);
+    menu::sync_copy_size_menu(app, &win_state.ui_menu_state.copy_size);
+    menu::sync_view_panels_menu(
+        app,
+        win_state.ui_menu_state.show_toolbar,
+        win_state.ui_menu_state.show_palette,
+        win_state.ui_menu_state.show_mdc_panels,
+    );
+    menu::sync_show_marks_menu(
+        app,
+        win_state.show_kerning_marks,
+        win_state.show_tabs,
+        win_state.show_line_breaks,
+        win_state.show_zone_limits,
+        win_state.show_page_limits,
+    );
+    menu::sync_arrows_menu(
+        app,
+        &win_state.ui_menu_state.arrow_policy,
+        &win_state.ui_menu_state.arrow_direction,
+    );
+    menu::sync_input_mode_menu(app, state.input_mode);
+    menu::sync_selection_zone_menu(app, state.in_zone, state.selection > 0);
+    menu::sync_inner_cursor_menu(app, state.inner_cursor);
     menu::sync_wrap_width_menu(app, win_state.wrap_to_window_width);
-    menu::sync_line_alignment_menu(app, win_state.session.get_line_alignment_at_caret());
+    menu::sync_line_alignment_menu(app, state.line_alignment);
     menu::sync_justify_menu(app, win_state.justified);
-    menu::sync_fill_tab_cell_menu(app, win_state.session.cartouche_fill_at_caret());
+    menu::sync_fill_tab_cell_menu(app, state.cartouche_fill);
     menu::sync_document_format_menu(
         app,
         win_state.session.is_vertical(),
         win_state.session.is_right_to_left(),
     );
+}
+
+#[derive(Debug, Clone, serde::Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub(crate) struct UiMenuSyncPayload {
+    pub(crate) show_toolbar: bool,
+    pub(crate) show_palette: bool,
+    pub(crate) show_mdc_panels: bool,
+    pub(crate) show_kerning_marks: bool,
+    pub(crate) show_tabs: bool,
+    pub(crate) show_line_breaks: bool,
+    pub(crate) show_zone_limits: bool,
+    pub(crate) show_page_limits: bool,
+    pub(crate) copy_size: String,
+    pub(crate) arrow_policy: String,
+    pub(crate) arrow_direction: String,
+}
+
+pub(crate) fn sync_ui_menus_helper(win_state: &mut EditorWindowState, payload: UiMenuSyncPayload) {
+    win_state.show_kerning_marks = payload.show_kerning_marks;
+    win_state.show_tabs = payload.show_tabs;
+    win_state.show_line_breaks = payload.show_line_breaks;
+    win_state.show_zone_limits = payload.show_zone_limits;
+    win_state.show_page_limits = payload.show_page_limits;
+    win_state.ui_menu_state = UiMenuState {
+        show_toolbar: payload.show_toolbar,
+        show_palette: payload.show_palette,
+        show_mdc_panels: payload.show_mdc_panels,
+        copy_size: payload.copy_size,
+        arrow_policy: payload.arrow_policy,
+        arrow_direction: payload.arrow_direction,
+    };
+}
+
+#[tauri::command]
+pub(crate) fn sync_ui_menus_command(
+    app: tauri::AppHandle,
+    window: tauri::Window,
+    editor_mgr: tauri::State<EditorManagerState>,
+    sign_db_state: tauri::State<SignDatabaseState>,
+    payload: UiMenuSyncPayload,
+) -> Result<(), String> {
+    let glossary = app
+        .try_state::<GlossaryState>()
+        .map(|g| Arc::clone(&g.glossary));
+    let mut guard = editor_mgr
+        .0
+        .lock()
+        .map_err(|e| format!("Editor lock error: {e}"))?;
+    let win_state = ensure_editor_window(
+        &mut guard,
+        window.label(),
+        Arc::clone(&sign_db_state.0),
+        glossary,
+    );
+    sync_ui_menus_helper(win_state, payload);
+    sync_editor_menus(&app, win_state);
+    Ok(())
 }
 
 pub(crate) fn build_editor_snapshot(

@@ -96,19 +96,7 @@ fn main() {
                 if let Some(mgr) = window.try_state::<state::EditorManagerState>() {
                     if let Ok(guard) = mgr.0.lock() {
                         if let Some(win_state) = guard.get(window.label()) {
-                            menu::sync_inner_cursor_menu(
-                                window.app_handle(),
-                                win_state.session.inner_cursor(),
-                            );
-                            menu::sync_wrap_width_menu(
-                                window.app_handle(),
-                                win_state.wrap_to_window_width,
-                            );
-                            menu::sync_line_alignment_menu(
-                                window.app_handle(),
-                                win_state.session.get_line_alignment_at_caret(),
-                            );
-                            menu::sync_justify_menu(window.app_handle(), win_state.justified);
+                            editor_commands::sync_editor_menus(window.app_handle(), win_state);
                         }
                     }
                 }
@@ -225,6 +213,7 @@ fn main() {
             state::open_external_url_command,
             state::get_startup_file_command,
             state::sync_recent_files_command,
+            editor_commands::sync_ui_menus_command,
             state::exit_application_command
         ])
         .run(tauri::generate_context!())
@@ -1584,19 +1573,19 @@ mod tests {
             .as_ref()
             .expect("base layout")
             .0
-            .total_height();
+            .height;
         let base_width = win
             .cached_layout
             .as_ref()
             .expect("base layout")
             .0
-            .total_width();
+            .width;
         let scale = win.cadrat_height / win.cached_layout.as_ref().unwrap().1;
 
         // Narrow viewport while wrap is OFF keeps the original unwrapped layout.
         win.viewport_width = (base_width * scale / 3.0).floor();
         build_editor_snapshot(win, true, &glyph_cache, data_dir.clone()).expect("narrow off");
-        let off_height = win.cached_layout.as_ref().unwrap().0.total_height();
+        let off_height = win.cached_layout.as_ref().unwrap().0.height;
         assert!((off_height - base_height).abs() < 1e-6);
 
         // Enabling wrap-to-window-width wraps lines without mutating header_properties.
@@ -1605,26 +1594,26 @@ mod tests {
             build_editor_snapshot(win, true, &glyph_cache, data_dir.clone()).expect("wrapped");
         assert!(wrapped.wrap_to_window_width);
         let wrapped_view = &win.cached_layout.as_ref().unwrap().0;
-        assert!(wrapped_view.total_height() > 2.0 * base_height);
-        assert!(wrapped_view.total_width() <= base_width / 3.0 + 1.0);
+        assert!(wrapped_view.height > 2.0 * base_height);
+        assert!(wrapped_view.width <= base_width / 3.0 + 1.0);
         assert!(win.header_properties.is_empty());
 
         // Widening the viewport restores the original single-line height.
         win.viewport_width = (base_width * scale * 2.0).ceil();
         build_editor_snapshot(win, true, &glyph_cache, data_dir.clone()).expect("wide");
-        let wide_height = win.cached_layout.as_ref().unwrap().0.total_height();
+        let wide_height = win.cached_layout.as_ref().unwrap().0.height;
         assert!((wide_height - base_height).abs() < 1e-6);
 
         // Narrowing again then turning wrap OFF restores original height too.
         win.viewport_width = 80.0;
         build_editor_snapshot(win, true, &glyph_cache, data_dir.clone()).expect("narrow on");
-        assert!(win.cached_layout.as_ref().unwrap().0.total_height() > base_height);
+        assert!(win.cached_layout.as_ref().unwrap().0.height > base_height);
         let (changed, _) =
             apply_editor_command_helper(win, "setWrapToWindowWidth", Some("false"))
                 .expect("disable wrap");
         assert!(changed);
         build_editor_snapshot(win, true, &glyph_cache, data_dir.clone()).expect("unwrapped");
-        assert!((win.cached_layout.as_ref().unwrap().0.total_height() - base_height).abs() < 1e-6);
+        assert!((win.cached_layout.as_ref().unwrap().0.height - base_height).abs() < 1e-6);
 
         // Explicit page geometry prevails over wrap-to-window-width.
         win.wrap_to_window_width = true;
@@ -1634,8 +1623,47 @@ mod tests {
             "++JSesh_Info 2.0 +s\n++JSesh_page_width 500 +s\n++JSesh_page_height 800 +s\n",
         );
         build_editor_snapshot(win, true, &glyph_cache, data_dir).expect("paged");
-        let paged_width = win.cached_layout.as_ref().unwrap().0.total_width();
+        let paged_width = win.cached_layout.as_ref().unwrap().0.width;
         assert!(paged_width > 200.0);
         let _ = base;
+    }
+
+    #[test]
+    fn sync_ui_menus_helper_updates_window_ui_and_show_mark_state() {
+        let sign_db = shared_sign_database().expect("sign database");
+        let mut windows = HashMap::new();
+        let win = ensure_editor_window(&mut windows, "main", sign_db, None);
+
+        assert_eq!(win.ui_menu_state, crate::state::UiMenuState::default());
+        assert!(!win.show_kerning_marks);
+
+        sync_ui_menus_helper(
+            win,
+            UiMenuSyncPayload {
+                show_toolbar: false,
+                show_palette: true,
+                show_mdc_panels: true,
+                show_kerning_marks: true,
+                show_tabs: true,
+                show_line_breaks: false,
+                show_zone_limits: true,
+                show_page_limits: false,
+                copy_size: "small".to_string(),
+                arrow_policy: "VISUAL".to_string(),
+                arrow_direction: "RIGHT_TO_LEFT".to_string(),
+            },
+        );
+
+        assert!(!win.ui_menu_state.show_toolbar);
+        assert!(win.ui_menu_state.show_palette);
+        assert!(win.ui_menu_state.show_mdc_panels);
+        assert!(win.show_kerning_marks);
+        assert!(win.show_tabs);
+        assert!(!win.show_line_breaks);
+        assert!(win.show_zone_limits);
+        assert!(!win.show_page_limits);
+        assert_eq!(win.ui_menu_state.copy_size, "small");
+        assert_eq!(win.ui_menu_state.arrow_policy, "VISUAL");
+        assert_eq!(win.ui_menu_state.arrow_direction, "RIGHT_TO_LEFT");
     }
 }

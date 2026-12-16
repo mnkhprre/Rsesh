@@ -2864,6 +2864,9 @@ const executeCommand = async (id) => {
       }
       break
   }
+  if (id.startsWith('view.') || id.startsWith('edit.copy_size.')) {
+    syncNativeUiMenus()
+  }
 }
 
 // ============================================================
@@ -2944,12 +2947,48 @@ const handleKeydown = (e) => {
   else if (key === 'e' && e.shiftKey) { e.preventDefault(); executeCommand('group.explode') }
 }
 
+const syncNativeUiMenus = () => {
+  if (!isTauri()) return
+  invoke('sync_ui_menus_command', {
+    payload: {
+      showToolbar: showToolbar.value,
+      showPalette: showPalette.value,
+      showMdcPanels: showMdcPanels.value,
+      showKerningMarks: showKerningMarks.value,
+      showTabs: showTabs.value,
+      showLineBreaks: showLineBreaks.value,
+      showZoneLimits: showZoneLimits.value,
+      showPageLimits: showPageLimits.value,
+      copySize: copySize.value,
+      arrowPolicy: appPreferences.value.other.arrowKeyPolicy,
+      arrowDirection: editorArrowDirection.value,
+    },
+  }).catch(() => {})
+}
+
 if (isTauri()) {
   watch(
     recentFiles,
     (list) => {
       invoke('sync_recent_files_command', { paths: list }).catch(() => {})
     },
+    { immediate: true },
+  )
+  watch(
+    [
+      showToolbar,
+      showPalette,
+      showMdcPanels,
+      showKerningMarks,
+      showTabs,
+      showLineBreaks,
+      showZoneLimits,
+      showPageLimits,
+      copySize,
+      () => appPreferences.value.other.arrowKeyPolicy,
+      editorArrowDirection,
+    ],
+    syncNativeUiMenus,
     { immediate: true },
   )
 }

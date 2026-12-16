@@ -44,6 +44,30 @@ pub(crate) struct GlyphProviderCache {
 
 pub(crate) struct GlyphProviderState(pub(crate) Mutex<GlyphProviderCache>);
 
+#[derive(Debug, Clone, PartialEq, Eq, serde::Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub(crate) struct UiMenuState {
+    pub(crate) show_toolbar: bool,
+    pub(crate) show_palette: bool,
+    pub(crate) show_mdc_panels: bool,
+    pub(crate) copy_size: String,
+    pub(crate) arrow_policy: String,
+    pub(crate) arrow_direction: String,
+}
+
+impl Default for UiMenuState {
+    fn default() -> Self {
+        Self {
+            show_toolbar: true,
+            show_palette: false,
+            show_mdc_panels: false,
+            copy_size: "wysiwyg".to_string(),
+            arrow_policy: "LOGICAL_SWITCHABLE".to_string(),
+            arrow_direction: "LEFT_TO_RIGHT".to_string(),
+        }
+    }
+}
+
 pub(crate) struct EditorWindowState {
     pub(crate) window_id: String,
     pub(crate) session: jsesh_rust::editor::EditorSession,
@@ -66,6 +90,7 @@ pub(crate) struct EditorWindowState {
     pub(crate) justified: bool,
     pub(crate) wrap_to_window_width: bool,
     pub(crate) viewport_width: f64,
+    pub(crate) ui_menu_state: UiMenuState,
     pub(crate) last_found_index: Option<usize>,
     pub(crate) insertion_session: Option<jsesh_rust::editor::InsertionSessionState>,
 }
