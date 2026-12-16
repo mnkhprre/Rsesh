@@ -14,14 +14,13 @@ import jsesh.model.MDCPosition;
 import jsesh.model.constants.TextDirection;
 import jsesh.model.constants.TextOrientation;
 import jsesh.render.view.MDCView;
-import jsesh.ui.editor.JMDCEditor;
 
 /// The cursor geometry is computed from the views only: no `Graphics2D` needed.
 class CursorLocatorTest {
 
     private static final double EPSILON = 1e-6;
 
-    private final JMDCEditor editor = new JMDCEditor();
+    private final RenderTestHelper editor = new RenderTestHelper();
 
     private Optional<CursorShape> locate(String mdc, MDCPosition position) {
         editor.setMDCText(mdc);

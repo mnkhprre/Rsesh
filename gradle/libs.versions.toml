@@ -1,9 +1,3 @@
 [versions]
-itext = "2.1.5"
-jvectclipboard = "8.3.0"
-miglayout = "3.7.4"
 
 [libraries]
-itext = { module = "com.lowagie:itext", version.ref = "itext" }
-jvectclipboard = { module = "org.qenherkhopeshef:jvectclipboard", version.ref = "jvectclipboard" }
-miglayout = { module = "com.miglayout:miglayout", version.ref = "miglayout" }

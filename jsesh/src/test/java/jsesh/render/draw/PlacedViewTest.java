@@ -10,14 +10,13 @@ import org.junit.jupiter.api.Test;
 
 import jsesh.model.constants.TextDirection;
 import jsesh.render.view.MDCView;
-import jsesh.ui.editor.JMDCEditor;
 
 /// Following model paths down the view tree.
 class PlacedViewTest {
 
     private static final double EPSILON = 1e-6;
 
-    private final JMDCEditor editor = new JMDCEditor();
+    private final RenderTestHelper editor = new RenderTestHelper();
 
     private PlacedView root(String mdc) {
         editor.setMDCText(mdc);

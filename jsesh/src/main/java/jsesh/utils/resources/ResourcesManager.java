@@ -11,23 +11,18 @@ package jsesh.utils.resources;
 
 import java.awt.Font;
 import java.awt.FontFormatException;
-import java.io.BufferedReader;
 import java.io.File;
 import java.io.FileNotFoundException;
 import java.io.IOException;
 import java.io.InputStream;
 import java.io.InputStreamReader;
 import java.io.Reader;
-import java.io.UnsupportedEncodingException;
 import java.util.HashMap;
-import java.util.Map;
-
-import javax.swing.ImageIcon;
 
 import org.qenherkhopeshef.utils.PlatformDetection;
 
 /**
- * A container for various internal resources like fonts and icons.
+ * A container for various internal resources like embedded fonts and ligature data.
  *
  * <p> This is legitimately a singleton. We can have many fonts, but this class deals only with fonts which are embedded in the 
  * application jars.
@@ -61,44 +56,8 @@ public class ResourcesManager {
      */
     private Font unicodeTransliterationFont;
 
-    /**
-     * Name of the file (in the package ResourcesManager) which contains the
-     * definitions for the various icons. A global convention shall be that
-     * inactive icons will have " inactive" in their names.
-     */
-    public static String ICONDEFINITIONS = "/jseshResources/iconsDefinitions.txt";
-
-    /**
-     * A map linking symbolic names to icons.
-     */
-    private Map<String, ImageIcon> iconMap = new HashMap<String, ImageIcon>();
-
     private ResourcesManager() {
         loadFonts();
-        loadIcons();
-    }
-
-    private void loadIcons() {
-        try {
-            BufferedReader r = null;
-            try {
-                String s;
-                r = new BufferedReader(new InputStreamReader(
-                        ResourcesManager.class
-                                .getResourceAsStream(ICONDEFINITIONS)));
-                while ((s = r.readLine()) != null) {
-                    String[] data = s.split(":");
-                    iconMap.put(data[0], new ImageIcon(ResourcesManager.class
-                            .getResource("/jseshResources/" + data[1])));
-                }
-            } finally {
-                if (r != null) {
-                    r.close();
-                }
-            }
-        } catch (IOException e) {
-            e.printStackTrace();
-        }
     }
 
     private void loadFonts() {
@@ -159,19 +118,6 @@ public class ResourcesManager {
         return in;
     }
 
-    public Reader getDemoData() {
-        try {
-            Reader in;
-            in = new InputStreamReader(ResourcesManager.class
-                    .getResourceAsStream("/jseshResources/data/allmdc.gly"),
-                    "UTF-8");
-            return in;
-        } catch (UnsupportedEncodingException e) {
-            e.printStackTrace();
-            throw new RuntimeException(e);// Should not happen.
-        }
-    }
-
     /**
      * Returns the directory used for the database and other working files.
      *
@@ -193,14 +139,6 @@ public class ResourcesManager {
             result.mkdirs();
         }
         return result;
-    }
-
-    public ImageIcon getIcon(String symbolicName) {
-        if (iconMap.containsKey(symbolicName)) {
-            return iconMap.get(symbolicName);
-        } else {
-            return iconMap.get("Dummy");
-        }
     }
 
     /**

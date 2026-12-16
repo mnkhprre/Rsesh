@@ -5,8 +5,6 @@ import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertNotEquals;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
-import java.awt.Dimension;
-import java.awt.Graphics2D;
 import java.awt.image.BufferedImage;
 import java.awt.image.DataBufferInt;
 import java.util.Arrays;
@@ -15,23 +13,15 @@ import org.junit.jupiter.api.Test;
 
 import jsesh.model.constants.TextDirection;
 import jsesh.model.constants.TextOrientation;
-import jsesh.ui.editor.JMDCEditor;
 
 /// Explicit line breaks are drawn as marks only when asked.
 class LineBreakMarksTest {
 
-    private final JMDCEditor editor = new JMDCEditor();
+    private final RenderTestHelper editor = new RenderTestHelper();
 
     private int[] paint(String mdc) {
         editor.setMDCText(mdc);
-        Dimension size = new Dimension(600, 400);
-        editor.setSize(size);
-        BufferedImage image = new BufferedImage(size.width, size.height, BufferedImage.TYPE_INT_ARGB);
-        Graphics2D g = image.createGraphics();
-        g.setColor(java.awt.Color.WHITE);
-        g.fillRect(0, 0, size.width, size.height);
-        editor.paint(g);
-        g.dispose();
+        BufferedImage image = editor.renderToWhiteImage(600, 400);
         return ((DataBufferInt) image.getRaster().getDataBuffer()).getData().clone();
     }
 

@@ -10,15 +10,7 @@ plugins {
 
 dependencies {
     implementation(project(":qenherkhopeshefUtils"))
-    implementation(project(":jseshLabels"))
     implementation(project(":mdwlexer"))
-    implementation(libs.itext)
-    implementation(libs.jvectclipboard)
-    implementation(libs.miglayout) {
-        artifact {
-            classifier = "swing"
-        }
-    }
 }
 
 // Pass the build directory to the tests, so that they can create files there if needed.

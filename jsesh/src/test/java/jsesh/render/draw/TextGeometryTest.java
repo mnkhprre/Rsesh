@@ -13,7 +13,6 @@ import jsesh.model.TextScope;
 import jsesh.model.constants.TextDirection;
 import jsesh.model.constants.TextOrientation;
 import jsesh.render.view.MDCView;
-import jsesh.ui.editor.JMDCEditor;
 
 /// The mapping between points and top-level positions (mouse clicks, scrolling
 /// to the cursor).
@@ -21,7 +20,7 @@ class TextGeometryTest {
 
     private static final double EPSILON = 1e-6;
 
-    private final JMDCEditor editor = new JMDCEditor();
+    private final RenderTestHelper editor = new RenderTestHelper();
 
     private TextGeometry geometry(String mdc) {
         editor.setMDCText(mdc);

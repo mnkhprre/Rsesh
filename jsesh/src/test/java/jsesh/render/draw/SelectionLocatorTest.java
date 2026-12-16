@@ -10,7 +10,6 @@ import org.junit.jupiter.api.Test;
 
 import jsesh.model.TextScope;
 import jsesh.render.view.MDCView;
-import jsesh.ui.editor.JMDCEditor;
 
 /// The area of a selection inside a cartouche is computed from the views only.
 class SelectionLocatorTest {
@@ -20,7 +19,7 @@ class SelectionLocatorTest {
     /// The content of the cartouche, when it is the first item of the text.
     private static final TextScope CARTOUCHE = TextScope.of(0, 0, 0, 0);
 
-    private final JMDCEditor editor = new JMDCEditor();
+    private final RenderTestHelper editor = new RenderTestHelper();
 
     private List<Rectangle2D> locate(String mdc, TextScope scope, int start, int end) {
         editor.setMDCText(mdc);

@@ -10,36 +10,26 @@ package jsesh.render.draw;
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
-import java.awt.Color;
-import java.awt.Dimension;
-import java.awt.Graphics2D;
 import java.awt.image.BufferedImage;
 
 import org.junit.jupiter.api.Test;
-
-import jsesh.ui.editor.JMDCEditor;
 
 /// The scale modifier changes the size of what is *drawn*, not only the room taken:
 /// `"test"\300` is three times as wide as `"test"`.
 class SmallTextScaleDrawingTest {
 
-    private final JMDCEditor editor = new JMDCEditor();
+    private final RenderTestHelper editor = new RenderTestHelper();
 
     /// Width in pixels of the non-white part of the drawing.
     private int inkWidth(String mdc) {
         editor.setMDCText(mdc);
-        Dimension size = new Dimension(1200, 600);
-        editor.setSize(size);
-        BufferedImage image = new BufferedImage(size.width, size.height, BufferedImage.TYPE_INT_ARGB);
-        Graphics2D g = image.createGraphics();
-        g.setColor(Color.WHITE);
-        g.fillRect(0, 0, size.width, size.height);
-        editor.paint(g);
-        g.dispose();
+        int width = 1200;
+        int height = 600;
+        BufferedImage image = editor.renderToWhiteImage(width, height);
         int min = Integer.MAX_VALUE;
         int max = -1;
-        for (int y = 0; y < size.height; y++) {
-            for (int x = 0; x < size.width; x++) {
+        for (int y = 0; y < height; y++) {
+            for (int x = 0; x < width; x++) {
                 if ((image.getRGB(x, y) & 0xFFFFFF) < 0x808080) {
                     min = Math.min(min, x);
                     max = Math.max(max, x);

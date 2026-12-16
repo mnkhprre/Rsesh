@@ -7,9 +7,8 @@ import jsesh.model.Zone;
 
 /// Computes the annotations attached to a sign (or a zone) in a vector export.
 ///
-/// The SVG export (see `jsesh.ui.export.svg.SVGExporter`) puts each sign in a
-/// `<g>` group, whose attributes are the annotations. Other outputs (screen,
-/// PDF, EMF...) ignore them.
+/// An SVG exporter can put each sign in a `<g>` group whose attributes are
+/// the annotations.
 ///
 /// The keys are full attribute names (e.g. `data-jsesh-code`). Embedding
 /// programs can provide their own implementation, for instance to export

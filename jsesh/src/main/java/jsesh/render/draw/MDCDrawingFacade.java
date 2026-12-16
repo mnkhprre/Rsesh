@@ -7,6 +7,7 @@ package jsesh.render.draw;
 
 import java.awt.Color;
 import java.awt.Graphics2D;
+import java.awt.RenderingHints;
 import java.awt.geom.Rectangle2D;
 import java.awt.image.BufferedImage;
 import java.io.StringReader;
@@ -21,7 +22,6 @@ import jsesh.render.elements.HieroglyphDrawer;
 import jsesh.render.style.JSeshStyle;
 import jsesh.render.view.MDCView;
 import jsesh.render.view.ViewBuilder;
-import jsesh.utils.swing.GraphicsUtils;
 
 /**
  * A simple class for programmers who want to draw hieroglyphs.
@@ -161,12 +161,19 @@ public class MDCDrawingFacade {
 		Graphics2D g = (Graphics2D) result.getGraphics();
 		g.setBackground(Color.WHITE);
 		g.clearRect(0, 0, pixelWidth, pixelHeight);
-		GraphicsUtils.antialias(g);
+		antialias(g);
 		g.scale(pixelScale, pixelScale);
 		viewAndBounds.draw(g, jSeshRenderContext, techRenderContext);
 		g.dispose();
 		g0.dispose();
 		return result;
+	}
+
+	private static void antialias(Graphics2D g) {
+		RenderingHints hints = g.getRenderingHints();
+		hints.put(RenderingHints.KEY_ANTIALIASING, RenderingHints.VALUE_ANTIALIAS_ON);
+		hints.put(RenderingHints.KEY_TEXT_ANTIALIASING, RenderingHints.VALUE_TEXT_ANTIALIAS_ON);
+		g.setRenderingHints(hints);
 	}
 
 	/**
