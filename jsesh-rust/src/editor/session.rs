@@ -13,8 +13,8 @@ use crate::mdcreader::{
     parse_mdc_structural_with_recovery, MdcDialect,
 };
 use crate::model::{
-    AlphabeticText, Cadrat, DynamicTab, HBox, HieroglyphicText, LineAlignment, LineBreak,
-    PageBreak, Superscript, TextDirection, TextOrientation, TopItem, TopItemState,
+    AlphabeticText, Cadrat, Cartouche, DynamicTab, HBox, HieroglyphicText, LineAlignment,
+    LineBreak, PageBreak, Superscript, TextDirection, TextOrientation, TopItem, TopItemState,
 };
 use crate::writer::{to_mdc_top_item, to_mdc_with_options};
 use uuid::Uuid;
@@ -90,6 +90,17 @@ pub enum CaretGranularity {
     Inner,
 }
 
+/// Fill state of the cartouche(s) targeted by the caret or selection.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Serialize, Deserialize)]
+#[serde(rename_all = "SCREAMING_SNAKE_CASE")]
+pub enum CartoucheFillState {
+    #[default]
+    None,
+    Off,
+    On,
+    Mixed,
+}
+
 /// Snapshot of the session state exposed to the UI.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
@@ -110,6 +121,7 @@ pub struct EditorState {
     pub inner_cursor: bool,
     pub in_zone: bool,
     pub in_cartouche: bool,
+    pub cartouche_fill: CartoucheFillState,
     pub has_sign_at_caret: bool,
     pub line_mdc: String,
     pub line_alignment: Option<LineAlignment>,
@@ -257,6 +269,7 @@ impl EditorSession {
             inner_cursor: self.granularity == CaretGranularity::Inner,
             in_zone: self.in_zone(),
             in_cartouche: self.in_cartouche(),
+            cartouche_fill: self.cartouche_fill_at_caret(),
             has_sign_at_caret: self.has_sign_at_caret(),
             line_mdc: self.current_line_mdc(),
             line_alignment: self.get_line_alignment_at_caret(),
@@ -356,6 +369,90 @@ impl EditorSession {
 
     pub fn in_cartouche(&self) -> bool {
         in_cartouche_prefix(&self.text, &self.caret_path)
+    }
+
+    /// Target `(scope_path, start, end)` for cartouche fill operations:
+    /// active selection if non-empty, else enclosing lone cartouche if caret
+    /// is inside one, else the item before/at caret.
+    pub(crate) fn cartouche_fill_targets(&self) -> Option<(Vec<usize>, usize, usize)> {
+        let (scope_path, start, end) = self.effective_scope_selection();
+        if end > start {
+            return Some((scope_path, start, end));
+        }
+        if !scope_path.is_empty() {
+            let len = scope_path.len();
+            if scope_path[len - 1] == 0 {
+                if len >= 4 {
+                    let parent = &scope_path[..len - 4];
+                    let idx = scope_path[len - 4];
+                    let r = scope_path[len - 3];
+                    let e = scope_path[len - 2];
+                    if r == 0
+                        && e == 0
+                        && resolve_scope_items(&self.text, parent)
+                            .and_then(|items| items.get(idx))
+                            .is_some_and(|item| {
+                                matches!(item, TopItem::Cadrat(_)) && lone_cartouche(item).is_some()
+                            })
+                    {
+                        return Some((parent.to_vec(), idx, idx + 1));
+                    }
+                }
+                if len >= 2 {
+                    let parent = &scope_path[..len - 2];
+                    let idx = scope_path[len - 2];
+                    if resolve_scope_items(&self.text, parent)
+                        .and_then(|items| items.get(idx))
+                        .is_some_and(|item| matches!(item, TopItem::Cartouche(_)))
+                    {
+                        return Some((parent.to_vec(), idx, idx + 1));
+                    }
+                }
+            }
+        }
+        if self.is_in_scope_gap() {
+            let c = self.caret();
+            if c > 0 {
+                return Some((scope_path, c - 1, c));
+            }
+            return None;
+        }
+        let len = resolve_scope_items(&self.text, &scope_path)?.len();
+        let q = self.caret();
+        if q < len {
+            Some((scope_path, q, q + 1))
+        } else {
+            None
+        }
+    }
+
+    pub fn cartouche_fill_at_caret(&self) -> CartoucheFillState {
+        let Some((scope_path, start, end)) = self.cartouche_fill_targets() else {
+            return CartoucheFillState::None;
+        };
+        let Some(items) = resolve_scope_items(&self.text, &scope_path) else {
+            return CartoucheFillState::None;
+        };
+        let Some(slice) = items.get(start..end) else {
+            return CartoucheFillState::None;
+        };
+        let mut saw_on = false;
+        let mut saw_off = false;
+        for item in slice {
+            if let Some(cart) = lone_cartouche(item) {
+                if cart.fill {
+                    saw_on = true;
+                } else {
+                    saw_off = true;
+                }
+            }
+        }
+        match (saw_on, saw_off) {
+            (false, false) => CartoucheFillState::None,
+            (false, true) => CartoucheFillState::Off,
+            (true, false) => CartoucheFillState::On,
+            (true, true) => CartoucheFillState::Mixed,
+        }
     }
 
     pub fn replace_current_line(&mut self, items: &[TopItem]) {
@@ -732,6 +829,26 @@ impl EditorSession {
         EditorChange { layout: true }
     }
 
+    /// Replaces the whole text in a single undoable step while keeping the
+    /// active caret path and selection mark valid.
+    pub fn replace_text_preserving_selection(&mut self, text: HieroglyphicText) -> EditorChange {
+        self.clear_code();
+        self.retry = None;
+        self.error = None;
+        self.save_for_undo();
+        self.text = text;
+        self.caret_path = canonicalize_path(&self.text, &self.caret_path, self.granularity);
+        if let Some(mark) = &self.mark_path {
+            let canonical_mark = canonicalize_path(&self.text, mark, self.granularity);
+            self.mark_path = if canonical_mark == self.caret_path {
+                None
+            } else {
+                Some(canonical_mark)
+            };
+        }
+        EditorChange { layout: true }
+    }
+
     pub fn set_error(&mut self, error: Option<String>) {
         self.error = error;
     }
@@ -900,14 +1017,15 @@ impl EditorSession {
         let Some((scope_path, start, end)) = self.target_slice_in_scope() else {
             return EditorChange { layout: false };
         };
+        let Some(current_red) = resolve_scope_items(&self.text, &scope_path)
+            .and_then(|items| items.get(start..end))
+            .and_then(first_paintable_red_in_slice)
+        else {
+            return EditorChange { layout: false };
+        };
         self.save_for_undo();
         if let Some(scope_items) = resolve_scope_items_mut(&mut self.text, &scope_path) {
-            let red = !scope_items[start].state().is_red;
-            for item in &mut scope_items[start..end] {
-                let mut st = item.state();
-                st.is_red = red;
-                item.set_state(st);
-            }
+            set_paintable_red_in_slice(&mut scope_items[start..end], !current_red);
         }
         self.retry = None;
         EditorChange { layout: true }
@@ -3511,6 +3629,83 @@ fn previous_word_index(items: &[TopItem], index: usize) -> usize {
 /// The MdC of one top item without its color/shading toggles (which live on `item.state()`).
 pub fn item_mdc(item: &TopItem) -> String {
     to_mdc_top_item(item).trim().trim_end_matches('-').to_string()
+}
+
+pub(crate) fn lone_cartouche(item: &TopItem) -> Option<&Cartouche> {
+    match item {
+        TopItem::Cartouche(cart) => Some(cart),
+        TopItem::Cadrat(cadrat) => {
+            if !cadrat.h_boxes.is_empty() {
+                if cadrat.h_boxes.len() == 1 && cadrat.h_boxes[0].elements.len() == 1 {
+                    if let TopItem::Cartouche(cart) = &cadrat.h_boxes[0].elements[0] {
+                        return Some(cart);
+                    }
+                }
+            } else if cadrat.children.len() == 1 {
+                if let TopItem::Cartouche(cart) = &cadrat.children[0] {
+                    return Some(cart);
+                }
+            }
+            None
+        }
+        _ => None,
+    }
+}
+
+pub(crate) fn set_lone_cartouche_fill(item: &mut TopItem, fill: bool) -> bool {
+    match item {
+        TopItem::Cartouche(cart) => {
+            cart.fill = fill;
+            true
+        }
+        TopItem::Cadrat(cadrat) => {
+            if !cadrat.h_boxes.is_empty() {
+                if cadrat.h_boxes.len() == 1 && cadrat.h_boxes[0].elements.len() == 1 {
+                    if let TopItem::Cartouche(cart) = &mut cadrat.h_boxes[0].elements[0] {
+                        cart.fill = fill;
+                        cadrat.children = vec![TopItem::Cartouche(cart.clone())];
+                        return true;
+                    }
+                }
+            } else if cadrat.children.len() == 1 {
+                if let TopItem::Cartouche(cart) = &mut cadrat.children[0] {
+                    cart.fill = fill;
+                    return true;
+                }
+            }
+            false
+        }
+        _ => false,
+    }
+}
+
+fn first_paintable_red_in_slice(items: &[TopItem]) -> Option<bool> {
+    for item in items {
+        match item {
+            TopItem::Zone(z) => {
+                if let Some(found) = first_paintable_red_in_slice(&z.content.items) {
+                    return Some(found);
+                }
+            }
+            other if !other.is_break() => return Some(other.state().is_red),
+            _ => {}
+        }
+    }
+    None
+}
+
+fn set_paintable_red_in_slice(items: &mut [TopItem], red: bool) {
+    for item in items.iter_mut() {
+        match item {
+            TopItem::Zone(z) => set_paintable_red_in_slice(&mut z.content.items, red),
+            other if !other.is_break() => {
+                let mut st = other.state();
+                st.is_red = red;
+                other.set_state(st);
+            }
+            _ => {}
+        }
+    }
 }
 
 #[cfg(test)]

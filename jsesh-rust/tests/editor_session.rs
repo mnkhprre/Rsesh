@@ -4,10 +4,12 @@ use std::sync::Arc;
 
 use jsesh_rust::editor::{
     apply_reverse_sign, apply_rotation_angle, apply_shading_mask, apply_sign_size, caret_area,
-    center_target_group, explode_target_group, find_in_document, item_areas_for_text,
-    legacy_ligature, number_sign_ids, position_at, selected_mdc, stack_target_group,
-    strip_sign_ids, toggle_sign_modifier, Area, ArrowDirection, ArrowKeyPolicy, ArrowOrientation,
-    EditorChange, EditorOptions, EditorSession, InputMode, KeyInput, TextFlow,
+    cartouche_fill_at_caret, center_target_group, explode_target_group, find_in_document,
+    item_areas_for_text, legacy_ligature, number_sign_ids, paint_selection_color, position_at,
+    selected_mdc, set_cartouche_fill_at_caret, stack_target_group, strip_sign_ids,
+    toggle_fill_tab_cell, toggle_sign_modifier, Area, ArrowDirection, ArrowKeyPolicy,
+    ArrowOrientation, CartoucheFillState, EditorChange, EditorOptions, EditorSession, InputMode,
+    KeyInput, TextFlow,
 };
 use jsesh_rust::glyphs::FileGlyphProvider;
 use jsesh_rust::mdcreader::parse_mdc_structural;
@@ -973,6 +975,109 @@ fn original_document_coordinates_tracks_line_numbers_across_zones() {
     // After leaving the zone -> picks up the last line number inside the zone (`v° 2`).
     s.move_caret_path(vec![4], false);
     assert_eq!(s.original_document_coordinates(), "v° 2");
+}
+
+#[test]
+fn cartouche_fill_state_and_toggle_work_inside_after_and_across_selections() {
+    let mut s = EditorSession::new();
+    s.set_mdc("A1", false);
+    assert_eq!(cartouche_fill_at_caret(&s), CartoucheFillState::None);
+    assert!(!toggle_fill_tab_cell(&mut s).applied);
+
+    // Caret inside a cartouche resolves to that cartouche and preserves inner caret_path.
+    assert!(s.set_mdc("<-A1-B1->", false));
+    s.move_caret_path(vec![0, 0, 1], false);
+    assert_eq!(cartouche_fill_at_caret(&s), CartoucheFillState::Off);
+    assert_eq!(s.state().cartouche_fill, CartoucheFillState::Off);
+
+    let on_res = toggle_fill_tab_cell(&mut s);
+    assert!(on_res.applied);
+    assert_eq!(s.state().mdc, "<-A1-B1->[fill]");
+    assert_eq!(s.state().caret_path, vec![0, 0, 1]);
+    assert_eq!(cartouche_fill_at_caret(&s), CartoucheFillState::On);
+
+    let off_res = toggle_fill_tab_cell(&mut s);
+    assert!(off_res.applied);
+    assert_eq!(s.state().mdc, "<-A1-B1->");
+    assert_eq!(s.state().caret_path, vec![0, 0, 1]);
+    assert_eq!(cartouche_fill_at_caret(&s), CartoucheFillState::Off);
+
+    // Single undo restores filled state and caret.
+    assert!(s.undo().is_some());
+    assert_eq!(s.state().mdc, "<-A1-B1->[fill]");
+    assert_eq!(s.state().caret_path, vec![0, 0, 1]);
+
+    // Mixed selection reports Mixed, toggles to On, and preserves selection.
+    assert!(s.set_mdc("<-A1->[fill]-<-B1->", false));
+    s.select_range_in_scope(&[], 0, 2);
+    assert_eq!(cartouche_fill_at_caret(&s), CartoucheFillState::Mixed);
+    assert!(toggle_fill_tab_cell(&mut s).applied);
+    assert_eq!(s.state().mdc, "<-A1->[fill]-<-B1->[fill]");
+    assert_eq!(s.selection_range(), (0, 2));
+    assert_eq!(cartouche_fill_at_caret(&s), CartoucheFillState::On);
+
+    assert!(set_cartouche_fill_at_caret(&mut s, false).applied);
+    assert_eq!(s.state().mdc, "<-A1->-<-B1->");
+    assert_eq!(cartouche_fill_at_caret(&s), CartoucheFillState::Off);
+
+    // Non-lone stacked cartouche inside a cadrat is ignored; zoned cartouche works.
+    assert!(s.set_mdc("A1:<-B1->", false));
+    s.move_caret(1, false);
+    assert_eq!(cartouche_fill_at_caret(&s), CartoucheFillState::None);
+
+    assert!(s.set_mdc("%zone(<-A1->)", false));
+    s.move_caret_path(vec![0, 0, 0, 0, 1], false);
+    assert_eq!(cartouche_fill_at_caret(&s), CartoucheFillState::Off);
+    assert!(toggle_fill_tab_cell(&mut s).applied);
+    assert_eq!(s.state().mdc, "%zone(<-A1->[fill])");
+    assert_eq!(s.state().caret_path, vec![0, 0, 0, 0, 1]);
+}
+
+#[test]
+fn paint_selection_color_and_toggle_red_recurse_into_zones() {
+    let mut s = EditorSession::new();
+    assert!(s.set_mdc("%zone(A1-!B1)", false));
+    s.select_range_in_scope(&[], 0, 1);
+
+    assert!(paint_selection_color(&mut s, true).applied);
+    assert_eq!(s.state().mdc, "%zone($r-A1-$b-!\n$r-B1$b-)");
+
+    s.select_range_in_scope(&[], 0, 1);
+    assert!(paint_selection_color(&mut s, false).applied);
+    assert_eq!(s.state().mdc, "%zone(A1-!\nB1)");
+
+    s.move_caret(1, false);
+    assert!(s.toggle_red().layout);
+    assert_eq!(s.state().mdc, "%zone($r-A1-$b-!\n$r-B1$b-)");
+    assert!(s.toggle_red().layout);
+    assert_eq!(s.state().mdc, "%zone(A1-!\nB1)");
+}
+
+#[test]
+fn legacy_ligature_combines_into_two_sided_complex_ligature() {
+    let mut s = EditorSession::new();
+    assert!(s.set_mdc("i^^^D2-X1", false));
+    s.move_caret(2, false);
+    let right_join = legacy_ligature(&mut s, false);
+    assert!(right_join.applied);
+    assert_eq!(s.state().mdc, "i^^^D2&&&X1");
+
+    // Cannot fill an already occupied &&& slot.
+    assert!(s.set_mdc("i^^^D2&&&X1-Z1", false));
+    s.move_caret(2, false);
+    assert!(!legacy_ligature(&mut s, false).applied);
+
+    // Filling the open ^^^ slot from the left succeeds.
+    assert!(s.set_mdc("i-D2&&&X1", false));
+    s.move_caret(2, false);
+    let left_join = legacy_ligature(&mut s, true);
+    assert!(left_join.applied);
+    assert_eq!(s.state().mdc, "i^^^D2&&&X1");
+
+    // Cannot fill an already occupied ^^^ slot.
+    assert!(s.set_mdc("Z1-i^^^D2&&&X1", false));
+    s.move_caret(2, false);
+    assert!(!legacy_ligature(&mut s, true).applied);
 }
 
 

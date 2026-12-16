@@ -453,6 +453,7 @@ fn sync_editor_menus(app: &tauri::AppHandle, win_state: &EditorWindowState) {
     menu::sync_inner_cursor_menu(app, win_state.session.inner_cursor());
     menu::sync_line_alignment_menu(app, win_state.session.get_line_alignment_at_caret());
     menu::sync_justify_menu(app, win_state.justified);
+    menu::sync_fill_tab_cell_menu(app, win_state.session.cartouche_fill_at_caret());
 }
 
 pub(crate) fn build_editor_snapshot(
@@ -1215,6 +1216,10 @@ pub(crate) fn editor_mutate(
             }
             "toggleGrammar" => jsesh_rust::editor::toggle_grammar(s),
             "toggleFillTabCell" => jsesh_rust::editor::toggle_fill_tab_cell(s),
+            "setCartoucheFill" => {
+                let fill = arg.as_ref().and_then(|v| v.as_bool()).unwrap_or(true);
+                jsesh_rust::editor::set_cartouche_fill_at_caret(s, fill)
+            }
             "wrapSelectionInCartouche" => {
                 let code = arg
                     .as_ref()

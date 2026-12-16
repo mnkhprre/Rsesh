@@ -18,6 +18,7 @@ pub struct AppMenuState {
     pub inner_cursor_item: Mutex<Option<CheckMenuItem<Wry>>>,
     pub line_alignment_items: Mutex<Option<LineAlignmentMenuItems>>,
     pub justify_item: Mutex<Option<CheckMenuItem<Wry>>>,
+    pub fill_tab_cell_item: Mutex<Option<CheckMenuItem<Wry>>>,
 }
 
 impl Default for AppMenuState {
@@ -28,6 +29,7 @@ impl Default for AppMenuState {
             inner_cursor_item: Mutex::new(None),
             line_alignment_items: Mutex::new(None),
             justify_item: Mutex::new(None),
+            fill_tab_cell_item: Mutex::new(None),
         }
     }
 }
@@ -49,6 +51,23 @@ pub fn sync_justify_menu(app: &tauri::AppHandle, checked: bool) {
     };
     if let Ok(guard) = state.justify_item.lock() {
         if let Some(item) = guard.as_ref() {
+            let _ = item.set_checked(checked);
+        }
+    };
+}
+
+pub fn sync_fill_tab_cell_menu(
+    app: &tauri::AppHandle,
+    fill_state: jsesh_rust::editor::CartoucheFillState,
+) {
+    let Some(state) = app.try_state::<AppMenuState>() else {
+        return;
+    };
+    if let Ok(guard) = state.fill_tab_cell_item.lock() {
+        if let Some(item) = guard.as_ref() {
+            let enabled = fill_state != jsesh_rust::editor::CartoucheFillState::None;
+            let checked = fill_state == jsesh_rust::editor::CartoucheFillState::On;
+            let _ = item.set_enabled(enabled);
             let _ = item.set_checked(checked);
         }
     };
@@ -523,6 +542,17 @@ pub fn build_app_menu(app: &tauri::AppHandle) -> tauri::Result<Menu<Wry>> {
         }
     }
 
+    let fill_tab_cell_item =
+        CheckMenuItemBuilder::with_id("format.fill_tab_cell", "Fill the Tab Cell")
+            .checked(false)
+            .enabled(false)
+            .build(app)?;
+    if let Some(menu_state) = app.try_state::<AppMenuState>() {
+        if let Ok(mut guard) = menu_state.fill_tab_cell_item.lock() {
+            *guard = Some(fill_tab_cell_item.clone());
+        }
+    }
+
     let format_menu = SubmenuBuilder::new(app, "Format")
         .item(&MenuItemBuilder::with_id("format.reverse_sign", "Reverse Sign").build(app)?)
         .item(&justify_item)
@@ -540,7 +570,7 @@ pub fn build_app_menu(app: &tauri::AppHandle) -> tauri::Result<Menu<Wry>> {
         .separator()
         .item(&philology_menu)
         .item(&word_menu)
-        .item(&MenuItemBuilder::with_id("format.fill_tab_cell", "Fill the Tab Cell").build(app)?)
+        .item(&fill_tab_cell_item)
         .build()?;
 
     let legacy_ligatures_menu = SubmenuBuilder::new(app, "Legacy Ligatures")

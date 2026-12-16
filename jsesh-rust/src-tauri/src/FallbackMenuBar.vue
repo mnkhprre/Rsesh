@@ -262,6 +262,12 @@
         <button @click="$emit('execute-command', 'format.word.end')">Word End (_)</button>
         <button @click="$emit('execute-command', 'format.word.sentence')">Sentence End (__)</button>
         <button @click="$emit('execute-command', 'format.word.grammar')">Toggle Grammar (=)</button>
+        <button
+          @click="$emit('execute-command', 'format.fill_tab_cell')"
+          :disabled="!wysiwygState.cartoucheFill || wysiwygState.cartoucheFill === 'NONE'"
+        >
+          {{ wysiwygState.cartoucheFill === 'ON' ? '✓ ' : (wysiwygState.cartoucheFill === 'MIXED' ? '◐ ' : '') }}Fill the Tab Cell
+        </button>
       </div>
     </div>
 

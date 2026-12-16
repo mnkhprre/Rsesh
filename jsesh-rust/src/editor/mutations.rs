@@ -3,14 +3,15 @@
 use uuid::Uuid;
 
 use crate::editor::session::{
-    is_cadrat_groupable, item_mdc, resolve_scope_items, EditorSession,
+    is_cadrat_groupable, item_mdc, resolve_scope_items, resolve_scope_items_mut,
+    set_lone_cartouche_fill, CartoucheFillState, EditorSession,
 };
 use crate::glyphs::GlyphProvider;
 use crate::layout_settings::{LayoutDirection, LayoutOrientation, SettingValue};
 use crate::mdcreader::parse_mdc_structural;
 use crate::model::{
-    Cadrat, HBox, Hieroglyph, HieroglyphPosition, HieroglyphicText, Insert, Ligature, Modifier,
-    TextDirection, TopItem, TopItemState, Zone,
+    Cadrat, ComplexLigature, HBox, Hieroglyph, HieroglyphPosition, HieroglyphicText, Insert,
+    Ligature, Modifier, TextDirection, TopItem, TopItemState, Zone,
 };
 use crate::render::glyph_drawer::resolve_hieroglyph_info;
 use crate::render::insert::{
@@ -438,9 +439,13 @@ pub fn paint_selection_color(session: &mut EditorSession, red: bool) -> Mutation
     };
     mutate_target_items(session, label, |items| {
         for item in items.iter_mut() {
-            let mut st = item.state();
-            st.is_red = red;
-            item.set_state(st);
+            for_each_item_in_zones_mut(item, &mut |node| {
+                if !node.is_break() {
+                    let mut st = node.state();
+                    st.is_red = red;
+                    node.set_state(st);
+                }
+            });
         }
         Ok(())
     })
@@ -640,6 +645,25 @@ fn extract_single_hieroglyph_mdc(item: &TopItem) -> Option<String> {
     }
 }
 
+fn extract_complex_ligature(item: &TopItem) -> Option<&ComplexLigature> {
+    match item {
+        TopItem::ComplexLigature(cl) => Some(cl),
+        TopItem::Cadrat(c) if c.h_boxes.len() == 1 && c.h_boxes[0].elements.len() == 1 => {
+            match &c.h_boxes[0].elements[0] {
+                TopItem::ComplexLigature(cl) => Some(cl),
+                _ => None,
+            }
+        }
+        TopItem::Cadrat(c) if c.h_boxes.is_empty() && c.children.len() == 1 => {
+            match &c.children[0] {
+                TopItem::ComplexLigature(cl) => Some(cl),
+                _ => None,
+            }
+        }
+        _ => None,
+    }
+}
+
 fn format_legacy_inner_group(items: &[TopItem]) -> Option<String> {
     if items.is_empty() || !items.iter().all(is_cadrat_groupable) {
         return None;
@@ -687,33 +711,71 @@ pub fn legacy_ligature(session: &mut EditorSession, group_before: bool) -> Mutat
         .map(|s| s[start..end].to_vec())
         .unwrap_or_default();
     let mdc = if group_before {
-        let Some(anchor) = extract_single_hieroglyph_mdc(&slice[slice.len() - 1]) else {
-            return MutationOutcome {
-                applied: false,
-                message: "The last item for ^^^ must be a single hieroglyph".to_string(),
-            };
-        };
         let Some(before) = format_legacy_inner_group(&slice[..slice.len() - 1]) else {
             return MutationOutcome {
                 applied: false,
                 message: "Preceding items cannot form a ^^^ ligature".to_string(),
             };
         };
-        format!("{before}^^^{anchor}")
-    } else {
-        let Some(anchor) = extract_single_hieroglyph_mdc(&slice[0]) else {
+        let last = &slice[slice.len() - 1];
+        if let Some(anchor) = extract_single_hieroglyph_mdc(last) {
+            format!("{before}^^^{anchor}")
+        } else if let Some(cl) = extract_complex_ligature(last) {
+            if cl.before_group.is_some() {
+                return MutationOutcome {
+                    applied: false,
+                    message: "The ^^^ slot of the target ligature is already filled".to_string(),
+                };
+            }
+            let anchor = item_mdc(&TopItem::Hieroglyph(cl.hieroglyph.clone()));
+            match cl
+                .after_group
+                .as_deref()
+                .and_then(|it| format_legacy_inner_group(std::slice::from_ref(it)))
+            {
+                Some(after) => format!("{before}^^^{anchor}&&&{after}"),
+                None => format!("{before}^^^{anchor}"),
+            }
+        } else {
             return MutationOutcome {
                 applied: false,
-                message: "The first item for &&& must be a single hieroglyph".to_string(),
+                message: "The last item for ^^^ must be a single hieroglyph or an open ligature"
+                    .to_string(),
             };
-        };
+        }
+    } else {
         let Some(after) = format_legacy_inner_group(&slice[1..]) else {
             return MutationOutcome {
                 applied: false,
                 message: "Following items cannot form a &&& ligature".to_string(),
             };
         };
-        format!("{anchor}&&&{after}")
+        let first = &slice[0];
+        if let Some(anchor) = extract_single_hieroglyph_mdc(first) {
+            format!("{anchor}&&&{after}")
+        } else if let Some(cl) = extract_complex_ligature(first) {
+            if cl.after_group.is_some() {
+                return MutationOutcome {
+                    applied: false,
+                    message: "The &&& slot of the target ligature is already filled".to_string(),
+                };
+            }
+            let anchor = item_mdc(&TopItem::Hieroglyph(cl.hieroglyph.clone()));
+            match cl
+                .before_group
+                .as_deref()
+                .and_then(|it| format_legacy_inner_group(std::slice::from_ref(it)))
+            {
+                Some(before) => format!("{before}^^^{anchor}&&&{after}"),
+                None => format!("{anchor}&&&{after}"),
+            }
+        } else {
+            return MutationOutcome {
+                applied: false,
+                message: "The first item for &&& must be a single hieroglyph or an open ligature"
+                    .to_string(),
+            };
+        }
     };
     session.select_range_in_scope(&scope_path, start, end);
     let change = session.insert_mdc(&mdc);
@@ -737,39 +799,63 @@ pub fn legacy_ligature(session: &mut EditorSession, group_before: bool) -> Mutat
     }
 }
 
+pub fn cartouche_fill_at_caret(session: &EditorSession) -> CartoucheFillState {
+    session.cartouche_fill_at_caret()
+}
+
+pub fn set_cartouche_fill_at_caret(session: &mut EditorSession, fill: bool) -> MutationOutcome {
+    if !session.state().code.is_empty() {
+        session.accept_separator(" ");
+    }
+    let Some((scope_path, start, end)) = session.cartouche_fill_targets() else {
+        return MutationOutcome {
+            applied: false,
+            message: "Place the cursor inside or after, or select a cartouche".to_string(),
+        };
+    };
+    let mut next_text = session.text().clone();
+    let Some(scope_items) = resolve_scope_items_mut(&mut next_text, &scope_path) else {
+        return MutationOutcome {
+            applied: false,
+            message: "Place the cursor inside or after, or select a cartouche".to_string(),
+        };
+    };
+    let mut any = false;
+    for item in &mut scope_items[start..end] {
+        if set_lone_cartouche_fill(item, fill) {
+            any = true;
+        }
+    }
+    if !any {
+        return MutationOutcome {
+            applied: false,
+            message: "Place the cursor inside or after, or select a cartouche".to_string(),
+        };
+    }
+    session.replace_text_preserving_selection(next_text);
+    MutationOutcome {
+        applied: true,
+        message: if fill {
+            "Filled cartouche cell".to_string()
+        } else {
+            "Cleared cartouche cell fill".to_string()
+        },
+    }
+}
+
 pub fn toggle_fill_tab_cell(session: &mut EditorSession) -> MutationOutcome {
-    mutate_target_items(session, "Toggled cartouche cell fill", |items| {
-        let mut any = false;
-        for item in items.iter_mut() {
-            match item {
-                TopItem::Cartouche(cart) => {
-                    cart.fill = !cart.fill;
-                    any = true;
-                }
-                TopItem::Cadrat(cadrat) => {
-                    if !cadrat.h_boxes.is_empty() {
-                        if cadrat.h_boxes.len() == 1 && cadrat.h_boxes[0].elements.len() == 1 {
-                            if let TopItem::Cartouche(cart) = &mut cadrat.h_boxes[0].elements[0] {
-                                cart.fill = !cart.fill;
-                                cadrat.children = vec![TopItem::Cartouche(cart.clone())];
-                                any = true;
-                            }
-                        }
-                    } else if cadrat.children.len() == 1 {
-                        if let TopItem::Cartouche(cart) = &mut cadrat.children[0] {
-                            cart.fill = !cart.fill;
-                            any = true;
-                        }
-                    }
-                }
-                _ => {}
-            }
-        }
-        if !any {
-            return Err("Place the cursor after or select a cartouche".to_string());
-        }
-        Ok(())
-    })
+    if !session.state().code.is_empty() {
+        session.accept_separator(" ");
+    }
+    let current = session.cartouche_fill_at_caret();
+    if current == CartoucheFillState::None {
+        return MutationOutcome {
+            applied: false,
+            message: "Place the cursor inside or after, or select a cartouche".to_string(),
+        };
+    }
+    let target = !matches!(current, CartoucheFillState::On);
+    set_cartouche_fill_at_caret(session, target)
 }
 
 fn parse_cartouche_spec(spec: Option<&str>) -> (char, u8, u8) {

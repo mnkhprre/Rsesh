@@ -17,24 +17,25 @@ pub use geometry::{
 };
 pub use mutations::{
     apply_reverse_sign, apply_rotation_angle, apply_shading_mask, apply_sign_size,
-    cancel_choice_of_insertion, center_target_group, change_insertion_enlargement_with_glyphs,
-    current_zone_params, edit_current_zone_params, edit_target_group_mdc, explode_target_group,
-    find_in_document, find_in_document_with_options, group_as_insertion,
-    group_as_insertion_with_glyphs, has_insertion_before_caret, legacy_ligature, ligature_elements,
-    move_to_parent_zone, number_sign_ids, paint_selection_color, parse_group_for_visual_editor,
+    cancel_choice_of_insertion, cartouche_fill_at_caret, center_target_group,
+    change_insertion_enlargement_with_glyphs, current_zone_params, edit_current_zone_params,
+    edit_target_group_mdc, explode_target_group, find_in_document, find_in_document_with_options,
+    group_as_insertion, group_as_insertion_with_glyphs, has_insertion_before_caret,
+    legacy_ligature, ligature_elements, move_to_parent_zone, number_sign_ids,
+    paint_selection_color, parse_group_for_visual_editor,
     prepare_choice_of_insertion_with_glyphs, select_current_zone, select_insertion,
     select_insertion_direction, selected_mdc, serialize_group_from_visual_editor,
-    set_current_line_mdc, set_word_ending, shade_zone, stack_target_group, strip_sign_ids,
-    target_group_mdc, toggle_fill_tab_cell, toggle_grammar, toggle_sign_modifier,
-    unwrap_current_zone, wrap_selection_in_cartouche, wrap_selection_in_philology, FindOutcome,
-    GroupEditorSign, InsertionChoice, InsertionSessionState, MutationOutcome,
-    ZoneParametersPayload, MAX_INSERTION_ENLARGEMENT,
+    set_cartouche_fill_at_caret, set_current_line_mdc, set_word_ending, shade_zone,
+    stack_target_group, strip_sign_ids, target_group_mdc, toggle_fill_tab_cell, toggle_grammar,
+    toggle_sign_modifier, unwrap_current_zone, wrap_selection_in_cartouche,
+    wrap_selection_in_philology, FindOutcome, GroupEditorSign, InsertionChoice,
+    InsertionSessionState, MutationOutcome, ZoneParametersPayload, MAX_INSERTION_ENLARGEMENT,
 };
 pub use session::{
     active_scope_prefix, canonicalize_path, collect_all_stops, is_cadrat_groupable, item_mdc,
-    resolve_scope_items, resolve_scope_items_mut, CaretGranularity, DocumentLoadOutcome,
-    EditorChange, EditorOptions, EditorSession, EditorState, InputMode, KeyInput,
-    PossibilityProvider,
+    resolve_scope_items, resolve_scope_items_mut, CaretGranularity, CartoucheFillState,
+    DocumentLoadOutcome, EditorChange, EditorOptions, EditorSession, EditorState, InputMode,
+    KeyInput, PossibilityProvider,
 };
 pub use tabs::{
     edit_tab_line, line_bounds, move_tab_in_line, set_tab_alignment_in_line, tab_near_caret,

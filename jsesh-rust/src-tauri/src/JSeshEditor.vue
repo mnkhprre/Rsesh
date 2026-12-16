@@ -133,6 +133,7 @@ const state = ref({
   innerCursor: false,
   inZone: false,
   inCartouche: false,
+  cartoucheFill: 'NONE',
   hasSignAtCaret: false,
   lineMdc: '',
   lineAlignment: 'START',
