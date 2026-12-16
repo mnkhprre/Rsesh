@@ -1,72 +1,29 @@
 # Qenherkhopeshef Utils
 
-Various reusable software packages I use, first in JSesh and then in other projects. 
-
-## `org.qenherkhopeshef.algo`
-
-Generic data structures. Currently:
-
-`ReversibleMultiHashMap`
-: a *n-to-m* map, which I use to link multiple views to multiple model elements. Of cours, it can be used for any purpose.
-
-## `org.qenherkhopeshef.beans`
-
-`MutableReference`
-: an observable bean holding an object.
+Various reusable software packages used by JSesh.
 
 ## `org.qenherkhopeshef.guiFramework`
 
-Small remaining action/defaults helpers (`AppDefaults`, `BundledAction`, `BundledActionFiller`, `PropertyHolder`) plus `busy.BusyInterface`.
+Small action/defaults helpers (`AppDefaults`, `BundledAction`, `BundledActionFiller`, `PropertyHolder`).
 
-## `org.qenherkhopeshef.json`
+## `org.qenherkhopeshef.observable`
 
-Generic JSON representation. I'm not even sure I have ever used it really.
-
-## `org.qenherkhopeshef.properties`
-
-A system of mutable and observable properties. Probably never used as well.
+Event listener and publisher support (`EventSupport`, `ObservableEventListener`, `ObservableEventPublisher`, `ObservableEventSupport`).
 
 ## `org.qenherkhopeshef.swingUtils`
 
-Generic usable small utilities for Swing.
-
-errorHandler
-: package to provide a simple way to display error messages to the end-user (especially for bug reports).
-
-`org.qenherkhopeshef.swingUtils.lists`
-: Utilities for `JLists`and `JComboboxes`.
-
 `org.qenherkhopeshef.swingUtils.portableFileDialog`
-: A front-end for file choosers, hiding both the old `FileDialog` and the new `JFileChooser` behind a common interface. I guess that `FlatLaf` has probably made this obsolete.
-
-`DoubleDimension`
-: a `Dimension` with double precision;
-
-`GraphicsUtils`
-: mainly provides a simple `antialias` method;
-
-`LabelDelegateListCellRenderer`
-: a `ListCellRenderer` which allow to compute the label of an entry with a specific method.
+: A front-end for file choosers, hiding both `FileDialog` and `JFileChooser` behind a common interface.
 
 `PortableToolKit`
-: a facade hiding the GUI toolkit, so that headless mode can be used.
+: A facade hiding the GUI toolkit, so that headless mode can be used.
 
 ## `org.qenherkhopeshef.utils`
 
 Generic utilities:
 
 `PlatformDetection`
-: returns the platform currently used (Windows, MacOS, Linux).
+: Returns the platform currently used (Windows, MacOS, Linux).
 
 `StringUtils`
-: generic string utilities.
-
-## `org.qenherkhopeshef.viewtoolkit`
-
-A generic toolkit for creating complex views, with examples. It's used in the editor of syntactic analysis of the Ramses project.
-
-The folder contains three demo projects.
-
-
-
-
+: Generic string utilities.
