@@ -2298,3 +2298,12 @@ Start of the TypeScript port (`jsesh-js/`, npm workspaces, Vite + Vitest). Goal:
 - Limits: `ArrowContext` is still the document's direction/orientation, not the one of the zone at the caret (`getTextDirectionAtCaret`/`getTextOrientationAtCaret` in Java), and the visual policy has no zone-boundary correction (`cursorHorizontally`/`zoneBoundaryTarget`): the simple Next/Previous move is used instead. Word moves (Alt/Ctrl + Left/Right) are still not ported.
 - Tests: resolution table for the four logical modes and the visual policy (`editor/arrows.rs`); line moves, column moves, zone entry/exit and Shift+Down in `tests/editor_session.rs`.
 - Not tried in the running app.
+
+## Arrow key lines, columns and word moves in the JS port (2026-12-16)
+
+- The JS editor's arrow policies now resolve an `ArrowCommand` (`next`, `previous`, `nextLine`, `previousLine`) and decide word-move direction, like the Java/Rust policies, instead of returning a ±1 step.
+- `EditorSession.moveKey` handles line/column moves over the top-level items: `verticalPosition` uses line and page breaks (`isBreak()`), with Home/End limited to the current line (`lineStart`/`lineEnd`). Shift + arrows/line moves extends the selection as before.
+- Ctrl/Alt + Left/Right move by word (skipping spaces then letters of the same script, matching `JMDCEditorWorkflow.nextWordPosition`/`previousWordPosition` and the Rust `next_word_index`/`previous_word_index`).
+- Word moves now work even if the code being typed isn't flushed yet (the code is accepted first, as in Rust/Java).
+- Limit unchanged: the JS editor only edits top-level items (no zones), so `ArrowContext` is the document's direction/orientation; zone-aware arrow context and visual boundary correction remain Rust-only for now. Updated `jsesh-js/documentation/user-guide.md` and the stale glossary paragraph about arrow ports.
+- Tests: policy resolution and word-move directions, line/column moves, Home/End on a line, Shift+Down selection and word navigation in `jsesh-js/packages/editor/test/arrows.test.ts` and `session.test.ts`.

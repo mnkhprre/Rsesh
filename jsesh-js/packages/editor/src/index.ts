@@ -27,6 +27,7 @@ export {
 export {
   LogicalArrowKeyPolicy,
   VisualArrowKeyPolicy,
+  type ArrowCommand,
   type ArrowContext,
   type ArrowKeyPolicy,
 } from "./arrows.js";

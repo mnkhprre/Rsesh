@@ -1390,8 +1390,8 @@ mod tests {
         assert_eq!(en.get("arrowMode.mode.vertical.rtl"), Some("Columns, right to left"));
 
         let fr = jsesh_rust::LabelsBundle::for_locale("fr");
-        assert_eq!(fr.get("arrowMode.mode.horizontal.ltr"), Some("Lignes, gauche à droite"));
-        assert_eq!(fr.get("arrowMode.mode.vertical.rtl"), Some("Colonnes, droite à gauche"));
+        assert_eq!(fr.get("arrowMode.mode.horizontal.ltr"), Some("Lignes, gauche → droite"));
+        assert_eq!(fr.get("arrowMode.mode.vertical.rtl"), Some("Colonnes, droite → gauche"));
     }
 
     #[test]

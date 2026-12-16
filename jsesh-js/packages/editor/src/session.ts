@@ -12,6 +12,7 @@
 /// cartouches) are built by writing the items in MdC and reading them back.
 
 import {
+  AlphabeticCharacter,
   Cadrat,
   DEFAULT_DOCUMENT_PREFERENCES,
   HieroglyphicText,
@@ -23,7 +24,7 @@ import {
   type StyleChanges,
   type TopItem,
 } from "@jsesh/core";
-import { LogicalArrowKeyPolicy, type ArrowKeyPolicy } from "./arrows.js";
+import { LogicalArrowKeyPolicy, type ArrowCommand, type ArrowContext, type ArrowKeyPolicy } from "./arrows.js";
 import { editTabLine, moveTabChange, type TabLineChange } from "./tabs.js";
 
 /// What the session needs to know about a key press. A DOM `KeyboardEvent` fits.
@@ -156,6 +157,12 @@ export class EditorSession {
 
   get isRightToLeft(): boolean {
     return this._options.textDirection === "RIGHT_TO_LEFT";
+  }
+
+  /// The text direction and orientation used by the arrow policy. The JS editor only moves along the
+  /// top-level items, so this is the document's setting, not a zone's.
+  get arrowContext(): ArrowContext {
+    return { isRightToLeft: this.isRightToLeft, isVertical: this.isVertical };
   }
 
   /// Changes the style options (`textDirection`, `textOrientation`...).
@@ -431,6 +438,11 @@ export class EditorSession {
   /// prevent the browser's default action).
   handleKey(e: KeyInput): boolean {
     const key = e.key;
+    const ctrlOnly = (e.ctrlKey === true) !== (e.altKey === true);
+    if (ctrlOnly && !e.metaKey && (key === "ArrowLeft" || key === "ArrowRight")) {
+      this.moveWordKey(key, e.shiftKey === true);
+      return true;
+    }
     if (e.ctrlKey || e.metaKey) {
       const lower = key.toLowerCase();
       if (lower === "z") {
@@ -479,14 +491,40 @@ export class EditorSession {
   // ---- Moving
 
   /// Handles the arrows, Home and End. Returns false for other keys. The arrows are interpreted by `arrowPolicy`.
+  ///
+  /// Up/Down (or Left/Right in column mode) follow the lines of the text: line and page breaks end a
+  /// line. Home and End go to the start and end of the current line. The cursor stays at the top level
+  /// (the editor doesn't enter zones yet).
   moveKey(key: string, extend: boolean): boolean {
-    const step = key.startsWith("Arrow") ? this.arrowPolicy.step(key, this) : undefined;
+    const items = this._text.topItems;
     let target: number;
-    if (step !== undefined) target = this._caret + step;
-    else if (key.startsWith("Arrow")) return false;
-    else if (key === "Home") target = 0;
-    else if (key === "End") target = this._text.topItems.length;
-    else return false;
+    if (key.startsWith("Arrow")) {
+      const command: ArrowCommand | undefined = this.arrowPolicy.resolve(key, this.arrowContext);
+      if (command === undefined) return false;
+      if (command === "next" || command === "previous") {
+        target = this._caret + (command === "next" ? 1 : -1);
+      } else {
+        target = verticalPosition(items, this._caret, command === "nextLine");
+      }
+    } else if (key === "Home") {
+      target = lineStart(items, this._caret);
+    } else if (key === "End") {
+      target = lineEnd(items, this._caret);
+    } else {
+      return false;
+    }
+    this.moveCaret(target, extend);
+    return true;
+  }
+
+  /// Moves the cursor, or extends the selection, by one word for Ctrl/Alt + Left/Right.
+  /// Returns false if `key` is not a horizontal arrow or the policy doesn't handle it.
+  moveWordKey(key: string, extend: boolean): boolean {
+    if (key !== "ArrowLeft" && key !== "ArrowRight") return false;
+    if (this._code !== "") this.acceptSeparator(" ");
+    const forward = this.arrowPolicy.isWordMoveForward(key === "ArrowLeft", this.arrowContext);
+    const items = this._text.topItems;
+    const target = forward ? nextWordIndex(items, this._caret) : previousWordIndex(items, this._caret);
     this.moveCaret(target, extend);
     return true;
   }
@@ -602,6 +640,69 @@ export class EditorSession {
     if (!keepRetry) this.retry = undefined;
     for (const listener of [...this.listeners]) listener({ layout });
   }
+}
+
+/// The gap at the start of the line containing `local` (the index of the break before it, or 0).
+function lineStart(items: readonly TopItem[], local: number): number {
+  let i = Math.min(local, items.length);
+  while (i > 0 && !items[i - 1]!.isBreak()) i--;
+  return i;
+}
+
+/// The gap just after the last item of the line containing `local` (the index of the next break, or the
+/// length of `items`).
+function lineEnd(items: readonly TopItem[], local: number): number {
+  let i = Math.min(local, items.length);
+  while (i < items.length && !items[i]!.isBreak()) i++;
+  return i;
+}
+
+/// The position above or below the caret: the start of the previous or next line. At the first line,
+/// going up stays at its start; at the last line, going down goes to the end of the text.
+function verticalPosition(items: readonly TopItem[], caret: number, down: boolean): number {
+  const local = Math.min(caret, items.length);
+  const start = lineStart(items, local);
+  const end = lineEnd(items, local);
+  if (down) return end < items.length ? end + 1 : items.length;
+  return start > 0 ? lineStart(items, start - 1) : 0;
+}
+
+/// The position after the next word: skips spaces, then letters, staying in the same run of text.
+function nextWordIndex(items: readonly TopItem[], index: number): number {
+  if (index >= items.length) return items.length;
+  const first = items[index]!;
+  if (!(first instanceof AlphabeticCharacter)) return index + 1;
+  let i = index;
+  while (i < items.length) {
+    const item = items[i]!;
+    if (item instanceof AlphabeticCharacter && item.isSameScriptAs(first) && item.isSpace()) i++;
+    else break;
+  }
+  while (i < items.length) {
+    const item = items[i]!;
+    if (item instanceof AlphabeticCharacter && item.isSameScriptAs(first) && !item.isSpace()) i++;
+    else break;
+  }
+  return i;
+}
+
+/// The position before the previous word: skips spaces, then letters, staying in the same run of text.
+function previousWordIndex(items: readonly TopItem[], index: number): number {
+  if (index === 0) return 0;
+  const last = items[index - 1]!;
+  if (!(last instanceof AlphabeticCharacter)) return index - 1;
+  let i = index;
+  while (i > 0) {
+    const item = items[i - 1]!;
+    if (item instanceof AlphabeticCharacter && item.isSameScriptAs(last) && item.isSpace()) i--;
+    else break;
+  }
+  while (i > 0) {
+    const item = items[i - 1]!;
+    if (item instanceof AlphabeticCharacter && item.isSameScriptAs(last) && !item.isSpace()) i--;
+    else break;
+  }
+  return i;
 }
 
 /// The MdC of one top item, without its colour (kept apart, in its state).
