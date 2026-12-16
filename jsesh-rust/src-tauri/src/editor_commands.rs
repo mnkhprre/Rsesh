@@ -505,6 +505,7 @@ pub(crate) fn sync_editor_menus(app: &tauri::AppHandle, win_state: &EditorWindow
         app,
         &win_state.ui_menu_state.arrow_policy,
         &win_state.ui_menu_state.arrow_direction,
+        &win_state.ui_menu_state.arrow_orientation,
     );
     menu::sync_input_mode_menu(app, state.input_mode);
     menu::sync_selection_zone_menu(app, state.in_zone, state.selection > 0);
@@ -534,6 +535,8 @@ pub(crate) struct UiMenuSyncPayload {
     pub(crate) copy_size: String,
     pub(crate) arrow_policy: String,
     pub(crate) arrow_direction: String,
+    #[serde(default = "crate::state::default_arrow_orientation")]
+    pub(crate) arrow_orientation: String,
     #[serde(default)]
     pub(crate) last_export_format: Option<String>,
 }
@@ -551,6 +554,7 @@ pub(crate) fn sync_ui_menus_helper(win_state: &mut EditorWindowState, payload: U
         copy_size: payload.copy_size,
         arrow_policy: payload.arrow_policy,
         arrow_direction: payload.arrow_direction,
+        arrow_orientation: payload.arrow_orientation,
         last_export_format: payload.last_export_format,
     };
 }

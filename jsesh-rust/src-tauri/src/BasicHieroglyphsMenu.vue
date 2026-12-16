@@ -82,7 +82,7 @@
 <script setup>
 import { computed, nextTick, onUnmounted, ref, watch } from 'vue'
 import { invoke } from '@tauri-apps/api/core'
-import { t } from './i18n.js'
+import { resolvedLocale, t } from './i18n.js'
 
 const props = defineProps({
   inTauri: { type: Boolean, default: false },
@@ -212,7 +212,8 @@ const signTooltip = (code) => {
   if (!info) return code
   const parts = [code]
   if (info.values?.length) parts.push(info.values.slice(0, 4).join(', '))
-  if (info.name_en && info.name_en !== code) parts.push(info.name_en)
+  const label = (resolvedLocale.value === 'fr' ? info.name_fr : null) || info.name_en || info.name_fr
+  if (label && label !== code) parts.push(label)
   return parts.join(' — ')
 }
 

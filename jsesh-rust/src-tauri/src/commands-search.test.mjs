@@ -1,11 +1,23 @@
 import test from 'node:test'
 import assert from 'node:assert/strict'
+import { readFileSync } from 'node:fs'
 import {
   buildMenuGuideRows,
   filterLocalizedCommands,
   normalizeSearchText,
   resolveLocalizedCommand,
 } from './commands-search.mjs'
+
+function loadCommandCatalog() {
+  const source = readFileSync(new URL('./commands.js', import.meta.url), 'utf8')
+    .replace(/^import\s+.*?from\s+['"][^'"]+['"]\s*$/gm, '')
+    .replace(/^export\s+/gm, '')
+  return new Function(
+    'buildMenuGuideRows',
+    'filterLocalizedCommands',
+    `${source}\nreturn COMMAND_CATALOG`,
+  )(buildMenuGuideRows, filterLocalizedCommands)
+}
 
 test('normalizeSearchText folds accents and case', () => {
   assert.equal(normalizeSearchText('Édition ▸ Crénage Réglages'), 'edition ▸ crenage reglages')
@@ -105,4 +117,19 @@ test('resolveLocalizedCommand and buildMenuGuideRows format localized menu paths
     menuPath: 'File ▸ Export Again',
   }, t)
   assert.equal(resolved.label, 'Exporter à nouveau en PDF')
+})
+
+test('COMMAND_CATALOG assigns Mod+Shift+F1 to quick_pdf_export and defines four arrow modes', () => {
+  const catalog = loadCommandCatalog()
+  const byId = new Map(catalog.map((c) => [c.id, c]))
+  assert.equal(byId.get('file.quick_pdf_export')?.shortcut, 'Mod+Shift+F1')
+  assert.equal(byId.get('file.export_again')?.shortcut, '')
+  for (const [id, labelKey] of [
+    ['view.arrows.horizontal_ltr', 'arrowMode.mode.horizontal.ltr'],
+    ['view.arrows.horizontal_rtl', 'arrowMode.mode.horizontal.rtl'],
+    ['view.arrows.vertical_ltr', 'arrowMode.mode.vertical.ltr'],
+    ['view.arrows.vertical_rtl', 'arrowMode.mode.vertical.rtl'],
+  ]) {
+    assert.equal(byId.get(id)?.labelKey, labelKey)
+  }
 })

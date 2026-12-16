@@ -32,6 +32,7 @@
       :show-wrap-to-window-width="showWrapToWindowWidth"
       :arrow-policy="appPreferences.other.arrowKeyPolicy"
       :arrow-direction="editorArrowDirection"
+      :arrow-orientation="editorArrowOrientation"
       :selected-item-count="selectedItemCount"
       :last-export-format="lastExportFormatLabel"
       @execute-command="executeCommand"
@@ -96,18 +97,22 @@
             ref="findBarInput"
             v-model="findQuery"
             type="text"
-            placeholder="Search in document (e.g. Htp, A1*B1)"
+            :placeholder="t('chrome.find.placeholder', 'Search in document (e.g. Htp, A1*B1)')"
             @keydown.enter.prevent="findInDocument(false)"
             @keydown.esc.prevent="showFindBar = false"
           />
-          <select v-model="findMode" aria-label="Search mode" title="Search mode">
-            <option value="auto">Smart (Auto)</option>
+          <select
+            v-model="findMode"
+            :aria-label="t('chrome.find.modeLabel', 'Search mode')"
+            :title="t('chrome.find.modeLabel', 'Search mode')"
+          >
+            <option value="auto">{{ t('chrome.find.modeAuto', 'Smart (Auto)') }}</option>
             <option value="quadrat">{{ t('jsesh.search.matchLayout.text', 'Exact Quadrat') }}</option>
-            <option value="signs">Sign Sequence</option>
+            <option value="signs">{{ t('chrome.find.modeSigns', 'Sign Sequence') }}</option>
             <option value="wildcard-exact">{{ t('jsesh.search.variant_level.exact_search', 'Wildcard (Exact)') }}</option>
             <option value="wildcard-variants">{{ t('jsesh.search.variant_level.full_variants', 'Wildcard + Variants') }}</option>
-            <option value="plain-text">Plain Text</option>
-            <option value="raw-mdc">Raw MdC</option>
+            <option value="plain-text">{{ t('chrome.find.modePlainText', 'Plain Text') }}</option>
+            <option value="raw-mdc">{{ t('chrome.find.modeRawMdc', 'Raw MdC') }}</option>
           </select>
           <button class="tb" @click="findInDocument(false)">{{ t('edit.findNext.text', 'Find Next') }}</button>
           <button class="tb" @click="executeCommand('edit.find_in_folder')">{{ t('edit.findInFolder.text', 'In Folder…') }}</button>
@@ -137,20 +142,20 @@
 
         <div v-if="showMdcPanels" class="editor-split">
           <div class="editor-block">
-            <div class="pane-subtitle">MDC / Manuel de Codage</div>
-            <textarea v-model="mdcInput" class="mdc-textarea" rows="4" placeholder="A1-A2-G17" @input="markDocumentDirty"></textarea>
+            <div class="pane-subtitle">{{ t('chrome.panels.mdcTitle', 'MDC / Manuel de Codage') }}</div>
+            <textarea v-model="mdcInput" class="mdc-textarea" rows="4" :placeholder="t('chrome.panels.mdcPlaceholder', 'A1-A2-G17')" @input="markDocumentDirty"></textarea>
             <div class="row">
-              <button class="tb primary" @click="applyMdcInputToEditor">Apply to Editor</button>
-              <button class="tb" @click="renderRustSVG" :disabled="isRendering">{{ isRendering ? 'Rendering…' : 'Rust SVG Preview' }}</button>
-              <button class="tb" @click="copyMDC">Copy MDC</button>
+              <button class="tb primary" @click="applyMdcInputToEditor">{{ t('chrome.panels.applyToEditor', 'Apply to Editor') }}</button>
+              <button class="tb" @click="renderRustSVG" :disabled="isRendering">{{ isRendering ? t('chrome.panels.rendering', 'Rendering…') : t('chrome.panels.rustSvgPreview', 'Rust Native SVG Preview') }}</button>
+              <button class="tb" @click="copyMDC">{{ t('chrome.panels.copyMdc', 'Copy MDC') }}</button>
             </div>
           </div>
           <div class="editor-block">
-            <div class="pane-subtitle">Rust Native SVG Preview</div>
+            <div class="pane-subtitle">{{ t('chrome.panels.rustSvgPreview', 'Rust Native SVG Preview') }}</div>
             <div class="editor-canvas">
               <div v-if="svgOutput" class="svg-preview" v-html="svgOutput"></div>
               <div v-else class="empty-editor">
-                <p class="muted">Click “Rust SVG Preview” to inspect native Rust SVG output.</p>
+                <p class="muted">{{ t('chrome.panels.previewHint', 'Click “Rust SVG Preview” to inspect native Rust SVG output.') }}</p>
               </div>
             </div>
           </div>
@@ -159,15 +164,15 @@
 
       <!-- Right: Rust model inspector (toggleable with MdC/Model) -->
       <aside v-if="showMdcPanels" class="model-pane">
-        <div class="pane-title">Rust Model / AST</div>
+        <div class="pane-title">{{ t('chrome.panels.rustModel', 'Rust Model / AST') }}</div>
         <div class="model-actions">
-          <button class="tb" @click="parseMDC">Parse Model</button>
-          <button class="tb" @click="exportJSON">Export JSON</button>
-          <button class="tb" @click="copyJSON">Copy JSON</button>
+          <button class="tb" @click="parseMDC">{{ t('chrome.panels.parseModel', 'Parse Model') }}</button>
+          <button class="tb" @click="exportJSON">{{ t('chrome.panels.exportJson', 'Export JSON') }}</button>
+          <button class="tb" @click="copyJSON">{{ t('chrome.panels.copyJson', 'Copy JSON') }}</button>
         </div>
-        <div class="pane-subtitle">Result</div>
+        <div class="pane-subtitle">{{ t('chrome.panels.result', 'Result') }}</div>
         <pre class="result-box">{{ parseResult }}</pre>
-        <div class="pane-subtitle">Model (JSON)</div>
+        <div class="pane-subtitle">{{ t('chrome.panels.modelJson', 'Model (JSON)') }}</div>
         <pre class="json-box">{{ jsonOutput }}</pre>
       </aside>
     </div>
@@ -316,14 +321,14 @@
 
     <!-- JSesh inline current-line MdC bar -->
     <div class="mdc-line-bar">
-      <span class="mdc-line-label" title="Current line Manuel de Codage (press Enter to apply)">MdC</span>
+      <span class="mdc-line-label" :title="t('chrome.status.lineMdcTooltip', 'Current line Manuel de Codage (press Enter to apply)')">MdC</span>
       <input
         ref="lineMdcInputRef"
         v-model="lineMdcInput"
         type="text"
         class="mdc-line-input"
         spellcheck="false"
-        placeholder="Current line MdC (e.g. A1-A2:G17)"
+        :placeholder="t('chrome.status.lineMdcPlaceholder', 'Current line MdC (e.g. A1-A2:G17)')"
         @focus="lineMdcFocused = true"
         @blur="onLineMdcBlur"
         @keydown.enter.prevent="applyLineMdc"
@@ -335,7 +340,7 @@
         class="tb tb-apply-line"
         @mousedown.prevent
         @click="applyLineMdc"
-        title="Apply current line MdC (Enter)"
+        :title="t('chrome.status.lineMdcApplyTitle', 'Apply current line MdC (Enter)')"
       >{{ t('generic.apply.text', 'Apply') }}</button>
     </div>
 
@@ -345,18 +350,18 @@
         <span class="status-badge">{{ inputModeLabel(wysiwygState.inputMode) }}</span>
         <code v-if="wysiwygState.code" class="status-chip status-code">{{ wysiwygState.code }}</code>
         <span v-if="wysiwygState.separator && wysiwygState.separator !== ' '" class="status-chip">{{ wysiwygState.separator }}</span>
-        <span class="status-msg">{{ basicHieroHoverMessage || parseResult || 'Ready' }}</span>
+        <span class="status-msg">{{ basicHieroHoverMessage || parseResult || t('chrome.status.ready', 'Ready') }}</span>
       </div>
       <div class="status-right">
         <span
           v-if="wysiwygState.originalCoordinates"
           class="status-tag"
-          title="Original document coordinates (last line number before caret)"
+          :title="t('chrome.status.coordinatesTitle', 'Original document coordinates (last line number before caret)')"
         >|{{ wysiwygState.originalCoordinates }}</span>
-        <span v-if="wysiwygState.innerCursor" class="status-tag">Inner</span>
-        <span v-if="wysiwygState.inZone" class="status-tag">Zone</span>
-        <span v-if="wysiwygState.inCartouche" class="status-tag">Cartouche</span>
-        <span v-if="wysiwygState.selection > 0" class="status-tag">{{ wysiwygState.selection }} selected</span>
+        <span v-if="wysiwygState.innerCursor" class="status-tag">{{ t('chrome.status.inner', 'Inner') }}</span>
+        <span v-if="wysiwygState.inZone" class="status-tag">{{ t('chrome.status.zone', 'Zone') }}</span>
+        <span v-if="wysiwygState.inCartouche" class="status-tag">{{ t('chrome.status.cartouche', 'Cartouche') }}</span>
+        <span v-if="wysiwygState.selection > 0" class="status-tag">{{ t('chrome.status.selectedCount', '{0} selected', wysiwygState.selection) }}</span>
         <span v-if="wysiwygState.mdc || mdcInput" class="status-mdc">{{ wysiwygState.mdc || mdcInput }}</span>
         <BasicHieroglyphsMenu
           ref="basicHieroglyphsMenuRef"
@@ -404,8 +409,10 @@ import {
 } from './application-preferences.js'
 import {
   applyUiLabelsPayload,
+  resolvedLocale,
   syncLocaleWithBackend,
   t,
+  tNoColon,
 } from './i18n.js'
 import {
   decodeTextFile,
@@ -794,7 +801,8 @@ const onBasicHieroHover = (code) => {
   }
   const parts = [code]
   if (info.values?.length) parts.push(info.values.slice(0, 4).join(', '))
-  if (info.name_en && info.name_en !== code) parts.push(info.name_en)
+  const label = (resolvedLocale.value === 'fr' ? info.name_fr : null) || info.name_en || info.name_fr
+  if (label && label !== code) parts.push(label)
   basicHieroHoverMessage.value = parts.join(' — ')
 }
 
@@ -1052,9 +1060,13 @@ const savePreferences = (updated) => {
     return
   }
   applyLiveUiPreferences(appPreferences.value)
-  syncLocaleWithBackend(invoke, appPreferences.value.other.locale, isTauri()).catch(error => {
-    console.error('Unable to synchronize UI locale:', error)
-  })
+  syncLocaleWithBackend(invoke, appPreferences.value.other.locale, isTauri())
+    .then(() => {
+      syncNativeUiMenus()
+    })
+    .catch(error => {
+      console.error('Unable to synchronize UI locale:', error)
+    })
   saveExportPreferencesLocal({
     ...exportPreferences.value,
     rtfMode: appPreferences.value.export.granularity === 'picture-per-cadrat'
@@ -2781,27 +2793,45 @@ const executeCommand = async (id) => {
       editor?.focus()
       parseResult.value = wysiwygState.value.innerCursor ? 'Inner cursor enabled' : 'Inner cursor disabled'
       break
-    case 'view.arrows_visual':
-      appPreferences.value.other.arrowKeyPolicy = 'VISUAL'
-      persistArrowPreferences()
-      applyEditorArrowPolicy()
-      parseResult.value = 'Arrows: Visual direction'
-      break
-    case 'view.arrows_ltr':
+    case 'view.arrows.horizontal_ltr':
       appPreferences.value.other.arrowKeyPolicy = 'LOGICAL_SWITCHABLE'
+      appPreferences.value.other.arrowKeyOrientation = 'HORIZONTAL'
       appPreferences.value.other.arrowKeyDirection = 'LEFT_TO_RIGHT'
+      editorArrowOrientation.value = 'HORIZONTAL'
       editorArrowDirection.value = 'LEFT_TO_RIGHT'
       persistArrowPreferences()
       applyEditorArrowPolicy()
-      parseResult.value = 'Arrows: Logical Left-to-Right'
+      parseResult.value = `${tNoColon('arrowMode.direction.label', 'Keyboard Arrows')}: ${t('arrowMode.mode.horizontal.ltr', 'Lines, left to right')}`
       break
-    case 'view.arrows_rtl':
+    case 'view.arrows.horizontal_rtl':
       appPreferences.value.other.arrowKeyPolicy = 'LOGICAL_SWITCHABLE'
+      appPreferences.value.other.arrowKeyOrientation = 'HORIZONTAL'
       appPreferences.value.other.arrowKeyDirection = 'RIGHT_TO_LEFT'
+      editorArrowOrientation.value = 'HORIZONTAL'
       editorArrowDirection.value = 'RIGHT_TO_LEFT'
       persistArrowPreferences()
       applyEditorArrowPolicy()
-      parseResult.value = 'Arrows: Logical Right-to-Left'
+      parseResult.value = `${tNoColon('arrowMode.direction.label', 'Keyboard Arrows')}: ${t('arrowMode.mode.horizontal.rtl', 'Lines, right to left')}`
+      break
+    case 'view.arrows.vertical_ltr':
+      appPreferences.value.other.arrowKeyPolicy = 'LOGICAL_SWITCHABLE'
+      appPreferences.value.other.arrowKeyOrientation = 'VERTICAL'
+      appPreferences.value.other.arrowKeyDirection = 'LEFT_TO_RIGHT'
+      editorArrowOrientation.value = 'VERTICAL'
+      editorArrowDirection.value = 'LEFT_TO_RIGHT'
+      persistArrowPreferences()
+      applyEditorArrowPolicy()
+      parseResult.value = `${tNoColon('arrowMode.direction.label', 'Keyboard Arrows')}: ${t('arrowMode.mode.vertical.ltr', 'Columns, left to right')}`
+      break
+    case 'view.arrows.vertical_rtl':
+      appPreferences.value.other.arrowKeyPolicy = 'LOGICAL_SWITCHABLE'
+      appPreferences.value.other.arrowKeyOrientation = 'VERTICAL'
+      appPreferences.value.other.arrowKeyDirection = 'RIGHT_TO_LEFT'
+      editorArrowOrientation.value = 'VERTICAL'
+      editorArrowDirection.value = 'RIGHT_TO_LEFT'
+      persistArrowPreferences()
+      applyEditorArrowPolicy()
+      parseResult.value = `${tNoColon('arrowMode.direction.label', 'Keyboard Arrows')}: ${t('arrowMode.mode.vertical.rtl', 'Columns, right to left')}`
       break
 
     // Insert
@@ -3005,7 +3035,7 @@ const handleKeydown = (e) => {
   if (key === 's' && e.shiftKey) { e.preventDefault(); executeCommand('file.save_as'); return }
   if (key === 's' && !e.shiftKey) { e.preventDefault(); executeCommand('file.save'); return }
   if (key === 'b' && e.shiftKey) { e.preventDefault(); executeCommand('file.export'); return }
-  if (e.key === 'F1' && e.shiftKey) { e.preventDefault(); executeCommand('file.export_again'); return }
+  if (e.key === 'F1' && e.shiftKey) { e.preventDefault(); executeCommand('file.quick_pdf_export'); return }
   if (key === 'f' && e.shiftKey) { e.preventDefault(); executeCommand('edit.find_next'); return }
   if (key === 'f' && !e.shiftKey) { e.preventDefault(); executeCommand('edit.find'); return }
   if (key === '+' || key === '=') { e.preventDefault(); executeCommand('view.zoom_in'); return }
@@ -3064,6 +3094,7 @@ const syncNativeUiMenus = () => {
       copySize: copySize.value,
       arrowPolicy: appPreferences.value.other.arrowKeyPolicy,
       arrowDirection: editorArrowDirection.value,
+      arrowOrientation: editorArrowOrientation.value,
       lastExportFormat: lastExportFormatLabel.value || null,
     },
   }).catch(() => {})
@@ -3090,6 +3121,7 @@ if (isTauri()) {
       copySize,
       () => appPreferences.value.other.arrowKeyPolicy,
       editorArrowDirection,
+      editorArrowOrientation,
       lastExportFormatLabel,
     ],
     syncNativeUiMenus,
@@ -3123,9 +3155,13 @@ onMounted(async () => {
   editorArrowDirection.value = appPreferences.value.other.arrowKeyDirection
   editorArrowOrientation.value = appPreferences.value.other.arrowKeyOrientation || 'HORIZONTAL'
   applyEditorArrowPolicy()
-  syncLocaleWithBackend(invoke, appPreferences.value.other.locale, isTauri()).catch(error => {
-    console.error('Unable to initialize UI locale:', error)
-  })
+  syncLocaleWithBackend(invoke, appPreferences.value.other.locale, isTauri())
+    .then(() => {
+      syncNativeUiMenus()
+    })
+    .catch(error => {
+      console.error('Unable to initialize UI locale:', error)
+    })
   loadGlossary()
   loadSignPalette()
   await refreshFontMetrics()

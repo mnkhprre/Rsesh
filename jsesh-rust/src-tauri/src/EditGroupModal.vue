@@ -13,32 +13,32 @@
         <div class="visual-group-layout">
           <div class="visual-canvas-col">
             <div class="visual-toolbar">
-              <button type="button" class="tb" @click="addSignToVisualGroup">+ Add</button>
-              <button type="button" class="tb" :disabled="signs.length === 0" @click="selectPrevSign">Prev</button>
-              <button type="button" class="tb" :disabled="signs.length === 0" @click="selectNextSign">Next</button>
-              <button type="button" class="tb" :disabled="!selectedVisualSign" @click="resetSelectedSign">Reset</button>
-              <button type="button" class="tb" @click="loadVisualGroupFromMdc(mdc)">Sync</button>
+              <button type="button" class="tb" @click="addSignToVisualGroup">{{ t('chrome.groupEditor.add', '+ Add') }}</button>
+              <button type="button" class="tb" :disabled="signs.length === 0" @click="selectPrevSign">{{ t('chrome.groupEditor.prev', 'Prev') }}</button>
+              <button type="button" class="tb" :disabled="signs.length === 0" @click="selectNextSign">{{ t('chrome.groupEditor.next', 'Next') }}</button>
+              <button type="button" class="tb" :disabled="!selectedVisualSign" @click="resetSelectedSign">{{ t('chrome.groupEditor.reset', 'Reset') }}</button>
+              <button type="button" class="tb" @click="loadVisualGroupFromMdc(mdc)">{{ t('chrome.groupEditor.sync', 'Sync') }}</button>
             </div>
             <div class="visual-toolbar">
-              <div class="visual-mode-group" role="group" aria-label="Group editor tool mode">
+              <div class="visual-mode-group" role="group" :aria-label="t('chrome.groupEditor.toolGroupLabel', 'Group editor tool mode')">
                 <button
                   type="button"
                   class="tb"
                   :class="{ primary: toolMode === 'move' }"
                   @click="toolMode = 'move'"
-                >Move</button>
+                >{{ t('chrome.groupEditor.move', 'Move') }}</button>
                 <button
                   type="button"
                   class="tb"
                   :class="{ primary: toolMode === 'resize' }"
                   @click="toolMode = 'resize'"
-                >Resize</button>
+                >{{ t('chrome.groupEditor.resize', 'Resize') }}</button>
                 <button
                   type="button"
                   class="tb"
                   :class="{ primary: toolMode === 'rotate' }"
                   @click="toolMode = 'rotate'"
-                >Rotate</button>
+                >{{ t('chrome.groupEditor.rotate', 'Rotate') }}</button>
               </div>
               <span class="muted">{{ toolModeHint }}</span>
             </div>
@@ -138,12 +138,12 @@
 
           <div class="visual-inspector-col">
             <div v-if="selectedVisualSign" class="visual-inspector">
-              <div class="pane-subtitle">Sign #{{ selectedIndex + 1 }} Properties</div>
+              <div class="pane-subtitle">{{ t('chrome.groupEditor.signProperties', 'Sign #{0} Properties', selectedIndex + 1) }}</div>
               <div class="preferences-grid">
-                <label>Code
+                <label>{{ t('chrome.groupEditor.code', 'Code') }}
                   <input v-model="selectedVisualSign.code" type="text" @input="onVisualSignEdited(true)" />
                 </label>
-                <label>Scale (%)
+                <label>{{ t('chrome.groupEditor.scalePercent', 'Scale (%)') }}
                   <input v-model.number="selectedVisualSign.scale_percent" type="number" min="10" max="500" step="5" @input="onVisualSignEdited(false)" />
                 </label>
                 <label>X (0–1000)
@@ -174,7 +174,7 @@
                     :checked="hasSignModifier(selectedVisualSign, 'red')"
                     @change="toggleSelectedSignModifier('red', $event.target.checked)"
                   />
-                  Red (\red)
+                  {{ t('chrome.groupEditor.redFlag', 'Red (\\red)') }}
                 </label>
                 <label class="preferences-check">
                   <input
@@ -182,7 +182,7 @@
                     :checked="hasSignModifier(selectedVisualSign, 'i')"
                     @change="toggleSelectedSignModifier('i', $event.target.checked)"
                   />
-                  Gray (\i)
+                  {{ t('chrome.groupEditor.grayFlag', 'Gray (\\i)') }}
                 </label>
                 <label class="preferences-check">
                   <input v-model="selectedVisualSign.is_grammar" type="checkbox" @change="onVisualSignEdited(false)" />
@@ -190,16 +190,16 @@
                 </label>
               </div>
               <div class="visual-sign-actions">
-                <button type="button" class="tb" :disabled="selectedIndex <= 0" @click="moveVisualSign(-1)">Send Back</button>
-                <button type="button" class="tb" :disabled="selectedIndex >= signs.length - 1" @click="moveVisualSign(1)">Bring Forward</button>
+                <button type="button" class="tb" :disabled="selectedIndex <= 0" @click="moveVisualSign(-1)">{{ t('chrome.groupEditor.sendBack', 'Send Back') }}</button>
+                <button type="button" class="tb" :disabled="selectedIndex >= signs.length - 1" @click="moveVisualSign(1)">{{ t('chrome.groupEditor.bringForward', 'Bring Forward') }}</button>
                 <button type="button" class="tb" @click="removeSelectedVisualSign">{{ t('JRemoveButtonCell.remove.label', 'Remove') }}</button>
               </div>
             </div>
             <div v-else class="preferences-note">
-              Click a sign on the canvas or add a sign to adjust coordinates.
+              {{ t('chrome.groupEditor.emptySelection', 'Click a sign on the canvas or add a sign to adjust coordinates.') }}
             </div>
 
-            <label>Group MdC
+            <label>{{ t('chrome.groupEditor.groupMdc', 'Group MdC') }}
               <textarea
                 ref="editGroupInputRef"
                 v-model="mdc"
@@ -211,7 +211,7 @@
             </label>
             <div class="modal-preview-box">
               <div v-if="previewSvg" class="svg-preview" v-html="previewSvg"></div>
-              <span v-else class="preferences-note">Preview updates as you type…</span>
+              <span v-else class="preferences-note">{{ t('chrome.groupEditor.previewPending', 'Preview updates as you type…') }}</span>
             </div>
           </div>
         </div>
@@ -263,9 +263,9 @@ let previewTimer = null
 let syncSeq = 0
 
 const toolModeHint = computed(() => {
-  if (toolMode.value === 'resize') return 'Drag square handles to resize'
-  if (toolMode.value === 'rotate') return 'Drag sign or circle handles to rotate'
-  return 'Drag signs on the 0–1000 grid'
+  if (toolMode.value === 'resize') return t('chrome.groupEditor.hintResize', 'Drag square handles to resize')
+  if (toolMode.value === 'rotate') return t('chrome.groupEditor.hintRotate', 'Drag sign or circle handles to rotate')
+  return t('chrome.groupEditor.hintMove', 'Drag signs on the 0–1000 grid')
 })
 
 const selectedVisualSign = computed(() => {
@@ -631,7 +631,7 @@ watch(mdc, (val) => {
 const submit = () => {
   const edited = (mdc.value || '').trim()
   if (!edited) {
-    errorMsg.value = 'Enter MdC text for the group.'
+    errorMsg.value = t('chrome.groupEditor.errEmptyMdc', 'Enter MdC text for the group.')
     return
   }
   emit('apply', edited)

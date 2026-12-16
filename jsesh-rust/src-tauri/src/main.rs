@@ -1668,6 +1668,7 @@ mod tests {
                 copy_size: "small".to_string(),
                 arrow_policy: "VISUAL".to_string(),
                 arrow_direction: "RIGHT_TO_LEFT".to_string(),
+                arrow_orientation: "VERTICAL".to_string(),
                 last_export_format: Some("PDF".to_string()),
             },
         );
@@ -1683,6 +1684,7 @@ mod tests {
         assert_eq!(win.ui_menu_state.copy_size, "small");
         assert_eq!(win.ui_menu_state.arrow_policy, "VISUAL");
         assert_eq!(win.ui_menu_state.arrow_direction, "RIGHT_TO_LEFT");
+        assert_eq!(win.ui_menu_state.arrow_orientation, "VERTICAL");
         assert_eq!(win.ui_menu_state.last_export_format.as_deref(), Some("PDF"));
     }
 

@@ -67,7 +67,7 @@
         <button @click="$emit('execute-command', 'edit.find')">{{ t('edit.find.text', 'Find…') }}</button>
         <button @click="$emit('execute-command', 'edit.find_next')">{{ t('edit.findNext.text', 'Find Next') }}</button>
         <button @click="$emit('execute-command', 'edit.find_in_folder')">{{ t('edit.findInFolder.text', 'Find in Folder…') }}</button>
-        <button @click="$emit('execute-command', 'edit.find_command')">{{ t('edit.findCommand.text', 'Find Command…') }} (Ctrl+Shift+K)</button>
+        <button @click="$emit('execute-command', 'edit.find_command')">{{ t('edit.findCommand.text', 'Find Command…') }}</button>
         <button @click="$emit('execute-command', 'edit.preferences')">{{ t('file.applicationPreferences.text', 'Preferences…') }}</button>
       </div>
     </div>
@@ -91,9 +91,22 @@
         <div class="menu-submenu">
           <button>{{ tNoColon('arrowMode.direction.label', 'Keyboard Arrows') }} ▸</button>
           <div class="menu-submenu-items">
-            <button @click="$emit('execute-command', 'view.arrows_visual')">{{ arrowPolicy === 'VISUAL' ? '✓ ' : '' }}{{ t('chrome.view.arrowsVisual', 'Visual Direction') }}</button>
-            <button @click="$emit('execute-command', 'view.arrows_ltr')">{{ arrowPolicy !== 'VISUAL' && arrowDirection !== 'RIGHT_TO_LEFT' ? '✓ ' : '' }}{{ t('chrome.view.arrowsLtr', 'Logical Left-to-Right') }}</button>
-            <button @click="$emit('execute-command', 'view.arrows_rtl')">{{ arrowPolicy !== 'VISUAL' && arrowDirection === 'RIGHT_TO_LEFT' ? '✓ ' : '' }}{{ t('chrome.view.arrowsRtl', 'Logical Right-to-Left') }}</button>
+            <button
+              @click="$emit('execute-command', 'view.arrows.horizontal_ltr')"
+              :disabled="arrowPolicy !== 'LOGICAL_SWITCHABLE'"
+            >{{ arrowPolicy === 'LOGICAL_SWITCHABLE' && arrowOrientation !== 'VERTICAL' && arrowDirection !== 'RIGHT_TO_LEFT' ? '✓ ' : '' }}{{ t('arrowMode.mode.horizontal.ltr', 'Lines, left to right') }}</button>
+            <button
+              @click="$emit('execute-command', 'view.arrows.horizontal_rtl')"
+              :disabled="arrowPolicy !== 'LOGICAL_SWITCHABLE'"
+            >{{ arrowPolicy === 'LOGICAL_SWITCHABLE' && arrowOrientation !== 'VERTICAL' && arrowDirection === 'RIGHT_TO_LEFT' ? '✓ ' : '' }}{{ t('arrowMode.mode.horizontal.rtl', 'Lines, right to left') }}</button>
+            <button
+              @click="$emit('execute-command', 'view.arrows.vertical_ltr')"
+              :disabled="arrowPolicy !== 'LOGICAL_SWITCHABLE'"
+            >{{ arrowPolicy === 'LOGICAL_SWITCHABLE' && arrowOrientation === 'VERTICAL' && arrowDirection !== 'RIGHT_TO_LEFT' ? '✓ ' : '' }}{{ t('arrowMode.mode.vertical.ltr', 'Columns, left to right') }}</button>
+            <button
+              @click="$emit('execute-command', 'view.arrows.vertical_rtl')"
+              :disabled="arrowPolicy !== 'LOGICAL_SWITCHABLE'"
+            >{{ arrowPolicy === 'LOGICAL_SWITCHABLE' && arrowOrientation === 'VERTICAL' && arrowDirection === 'RIGHT_TO_LEFT' ? '✓ ' : '' }}{{ t('arrowMode.mode.vertical.rtl', 'Columns, right to left') }}</button>
           </div>
         </div>
       </div>
@@ -159,19 +172,19 @@
             <div class="menu-submenu">
               <button>{{ t('text.cartoucheMenu.variants.cartouche.text', 'Cartouche Variants') }} ▸</button>
               <div class="menu-submenu-items">
-                <button @click="$emit('execute-command', 'insert.cartouche.c:1:1')">Start / Start (&lt;1-…-1&gt;)</button>
-                <button @click="$emit('execute-command', 'insert.cartouche.c:2:1')">End / Start (&lt;2-…-1&gt;)</button>
-                <button @click="$emit('execute-command', 'insert.cartouche.c:0:1')">Open / Start (&lt;0-…-1&gt;)</button>
-                <button @click="$emit('execute-command', 'insert.cartouche.c:1:0')">Start / Open (&lt;1-…-0&gt;)</button>
-                <button @click="$emit('execute-command', 'insert.cartouche.c:2:0')">End / Open (&lt;2-…-0&gt;)</button>
-                <button @click="$emit('execute-command', 'insert.cartouche.c:0:2')">Open / End (&lt;0-…-2&gt;)</button>
+                <button @click="$emit('execute-command', 'insert.cartouche.c:1:1')">{{ t('chrome.cartouche.startStart', 'Start / Start (<1-…-1>)') }}</button>
+                <button @click="$emit('execute-command', 'insert.cartouche.c:2:1')">{{ t('chrome.cartouche.endStart', 'End / Start (<2-…-1>)') }}</button>
+                <button @click="$emit('execute-command', 'insert.cartouche.c:0:1')">{{ t('chrome.cartouche.openStart', 'Open / Start (<0-…-1>)') }}</button>
+                <button @click="$emit('execute-command', 'insert.cartouche.c:1:0')">{{ t('chrome.cartouche.startOpen', 'Start / Open (<1-…-0>)') }}</button>
+                <button @click="$emit('execute-command', 'insert.cartouche.c:2:0')">{{ t('chrome.cartouche.endOpen', 'End / Open (<2-…-0>)') }}</button>
+                <button @click="$emit('execute-command', 'insert.cartouche.c:0:2')">{{ t('chrome.cartouche.openEnd', 'Open / End (<0-…-2>)') }}</button>
               </div>
             </div>
             <button @click="$emit('execute-command', 'insert.cartouche.serekh')">{{ t('text.cartoucheMenu.type.serekh.text', 'Serekh') }}</button>
             <div class="menu-submenu">
               <button>{{ t('text.cartoucheMenu.variants.serekh.text', 'Serekh Variants') }} ▸</button>
               <div class="menu-submenu-items">
-                <button @click="$emit('execute-command', 'insert.cartouche.s:2:1')">Reversed Serekh (&lt;s2-…-s1&gt;)</button>
+                <button @click="$emit('execute-command', 'insert.cartouche.s:2:1')">{{ t('chrome.cartouche.reversedSerekh', 'Reversed Serekh (<s2-…-s1>)') }}</button>
               </div>
             </div>
             <button @click="$emit('execute-command', 'insert.cartouche.hwt')">{{ t('text.cartoucheMenu.type.hwt.text', 'Hwt') }}</button>
@@ -251,11 +264,11 @@
             <div class="menu-submenu">
               <button>{{ t('text.ecdoticMenu.arrows.text', 'Arrows') }} ▸</button>
               <div class="menu-submenu-items">
-                <button @click="$emit('execute-command', 'insert.arrow.PF1')">Right Arrow (PF1)</button>
-                <button @click="$emit('execute-command', 'insert.arrow.PF2')">Left Arrow (PF2)</button>
-                <button @click="$emit('execute-command', 'insert.arrow.PF3')">Up Arrow (PF3)</button>
-                <button @click="$emit('execute-command', 'insert.arrow.PF4')">Down Arrow (PF4)</button>
-                <button @click="$emit('execute-command', 'insert.arrow.PF5')">Bidirectional Arrow (PF5)</button>
+                <button @click="$emit('execute-command', 'insert.arrow.PF1')">{{ t('chrome.philology.arrowRight', 'Right Arrow (PF1)') }}</button>
+                <button @click="$emit('execute-command', 'insert.arrow.PF2')">{{ t('chrome.philology.arrowLeft', 'Left Arrow (PF2)') }}</button>
+                <button @click="$emit('execute-command', 'insert.arrow.PF3')">{{ t('chrome.philology.arrowUp', 'Up Arrow (PF3)') }}</button>
+                <button @click="$emit('execute-command', 'insert.arrow.PF4')">{{ t('chrome.philology.arrowDown', 'Down Arrow (PF4)') }}</button>
+                <button @click="$emit('execute-command', 'insert.arrow.PF5')">{{ t('chrome.philology.arrowBidirectional', 'Bidirectional Arrow (PF5)') }}</button>
               </div>
             </div>
           </div>
@@ -424,6 +437,7 @@ defineProps({
   showWrapToWindowWidth: { type: Boolean, default: false },
   arrowPolicy: { type: String, default: 'LOGICAL_SWITCHABLE' },
   arrowDirection: { type: String, default: 'LEFT_TO_RIGHT' },
+  arrowOrientation: { type: String, default: 'HORIZONTAL' },
   selectedItemCount: { type: Number, default: 0 },
   lastExportFormat: { type: String, default: '' },
 })

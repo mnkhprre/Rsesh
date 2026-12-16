@@ -11,22 +11,22 @@
     >
       <header class="sign-editor-header">
         <div>
-          <h2 id="sign-editor-title">Sign information editor</h2>
+          <h2 id="sign-editor-title">{{ t('chrome.signEditor.title', 'Sign information editor') }}</h2>
           <div class="sign-editor-status-row">
-            <span class="sign-editor-status">{{ expertMode ? 'Expert mode' : 'User mode' }} · {{ dirty ? 'Unsaved changes' : 'Saved' }}</span>
+            <span class="sign-editor-status">{{ expertMode ? t('chrome.signEditor.expertMode', 'Expert mode') : t('chrome.signEditor.userMode', 'User mode') }} · {{ dirty ? t('chrome.signEditor.unsaved', 'Unsaved changes') : t('chrome.signEditor.saved', 'Saved') }}</span>
             <label class="sign-editor-expert-toggle">
               <input :checked="expertMode" type="checkbox" @change="setExpertMode($event)" />
-              Expert mode
+              {{ t('chrome.signEditor.expertMode', 'Expert mode') }}
             </label>
           </div>
         </div>
         <div class="sign-editor-actions">
-          <button class="tb" @click="copySign">Copy sign</button>
-          <button class="tb" :disabled="!copiedRecord" @click="pasteSign">Paste sign</button>
-          <button class="tb" @click="loadXml">{{ expertMode ? 'Open expert file...' : 'Import XML...' }}</button>
-          <button class="tb primary" @click="saveXml">{{ expertMode ? 'Save expert file' : 'Export XML...' }}</button>
-          <button v-if="expertMode" class="tb" @click="saveXmlAs">Save As...</button>
-          <button class="sign-editor-close" aria-label="Close sign information editor" @click="requestClose">×</button>
+          <button class="tb" @click="copySign">{{ t('chrome.signEditor.copySign', 'Copy sign') }}</button>
+          <button class="tb" :disabled="!copiedRecord" @click="pasteSign">{{ t('chrome.signEditor.pasteSign', 'Paste sign') }}</button>
+          <button class="tb" @click="loadXml">{{ expertMode ? t('chrome.signEditor.openExpertFile', 'Open expert file...') : t('chrome.signEditor.importXml', 'Import XML...') }}</button>
+          <button class="tb primary" @click="saveXml">{{ expertMode ? t('chrome.signEditor.saveExpertFile', 'Save expert file') : t('chrome.signEditor.exportXml', 'Export XML...') }}</button>
+          <button v-if="expertMode" class="tb" @click="saveXmlAs">{{ t('chrome.signEditor.saveAs', 'Save As...') }}</button>
+          <button class="sign-editor-close" :aria-label="t('chrome.signEditor.closeAria', 'Close sign information editor')" @click="requestClose">×</button>
         </div>
       </header>
 
@@ -35,17 +35,17 @@
       <p v-if="glyphPreviewError" class="sign-editor-preview-warning" role="status">{{ glyphPreviewError }}</p>
 
       <div class="sign-editor-content">
-        <section class="sign-editor-palette" aria-label="Sign palette">
+        <section class="sign-editor-palette" :aria-label="t('chrome.signEditor.signPalette', 'Sign palette')">
           <label>
-            Sign palette
-            <input v-model="paletteSearch" type="search" placeholder="Filter by code or name" />
+            {{ t('chrome.signEditor.signPalette', 'Sign palette') }}
+            <input v-model="paletteSearch" type="search" :placeholder="t('chrome.signEditor.filterPlaceholder', 'Filter by code or name')" />
           </label>
           <div class="sign-editor-palette-grid">
             <button
               v-for="sign in paletteResults"
               :key="sign.code"
               class="sign-editor-palette-sign"
-              :title="sign.code + (sign.name_en || sign.name_fr ? ` — ${sign.name_en || sign.name_fr}` : '')"
+              :title="signTooltip(sign)"
               draggable="true"
               @click="selectCode(sign.code)"
               @dragstart="startSignCodeDrag($event, sign.code)"
@@ -53,13 +53,13 @@
               <span>{{ sign.unicode || sign.code }}</span>
               <small>{{ sign.code }}</small>
             </button>
-            <span v-if="paletteResults.length === 0" class="sign-editor-empty">No matching signs</span>
+            <span v-if="paletteResults.length === 0" class="sign-editor-empty">{{ t('chrome.signEditor.noMatchingSigns', 'No matching signs') }}</span>
           </div>
         </section>
         <section class="sign-editor-main">
           <div class="sign-editor-sign-row">
             <label>
-              Code
+              {{ t('chrome.signEditor.code', 'Code') }}
               <input
                 v-model="codeInput"
                 list="known-sign-codes"
@@ -73,8 +73,8 @@
                 <option v-for="code in codes" :key="code" :value="code" />
               </datalist>
             </label>
-            <button class="tb" :disabled="!previousCode" title="Previous sign" @click="navigate(-1)">‹ Previous</button>
-            <button class="tb" :disabled="!nextCode" title="Next sign" @click="navigate(1)">Next ›</button>
+            <button class="tb" :disabled="!previousCode" :title="t('chrome.signEditor.previousSign', 'Previous sign')" @click="navigate(-1)">‹ {{ t('chrome.signEditor.previous', 'Previous') }}</button>
+            <button class="tb" :disabled="!nextCode" :title="t('chrome.signEditor.nextSign', 'Next sign')" @click="navigate(1)">{{ t('chrome.signEditor.next', 'Next') }} ›</button>
             <div class="sign-editor-glyph" :title="currentCode" @dragover.prevent @drop.stop.prevent="dropCodeToCurrent">
               <div v-if="glyphPreviews[currentCode]" class="sign-editor-glyph-svg" aria-hidden="true" v-html="glyphPreviews[currentCode]"></div>
               <span v-else>{{ glyphFor(currentCode) }}</span>
@@ -86,43 +86,43 @@
                 :disabled="currentRecord.alwaysDisplay && !currentRecord.alwaysDisplayUserDefined"
                 @change="updateAlwaysDisplay"
               />
-              Basic sign
+              {{ t('chrome.signEditor.basicSign', 'Basic sign') }}
             </label>
           </div>
 
           <section class="sign-editor-block">
             <div class="sign-editor-block-title">
-              <h3>Transliteration</h3>
+              <h3>{{ t('chrome.signEditor.transliteration', 'Transliteration') }}</h3>
               <form class="sign-editor-add-row" @submit.prevent="addTransliteration">
-                <input v-model="transliterationInput" aria-label="Transliteration" placeholder="Value" />
-                <button class="tb primary" :disabled="!transliterationInput.trim()">Add</button>
+                <input v-model="transliterationInput" :aria-label="t('chrome.signEditor.transliteration', 'Transliteration')" :placeholder="t('chrome.signEditor.valuePlaceholder', 'Value')" />
+                <button class="tb primary" :disabled="!transliterationInput.trim()">{{ t('JGlossaryEditor.add.label', 'Add') }}</button>
               </form>
             </div>
             <div class="sign-editor-table-wrap">
               <table>
-                <thead><tr><th>Transliteration</th><th>Type</th><th>Use</th><th></th></tr></thead>
+                <thead><tr><th>{{ t('chrome.signEditor.transliteration', 'Transliteration') }}</th><th>{{ t('chrome.signEditor.type', 'Type') }}</th><th>{{ t('chrome.signEditor.use', 'Use') }}</th><th></th></tr></thead>
                 <tbody>
                   <tr v-for="(item, index) in currentRecord.transliterations" :key="index">
-                    <td><input v-model="item.value" aria-label="Transliteration value" :disabled="!item.userDefined" @input="markDirty" /></td>
+                    <td><input v-model="item.value" :aria-label="t('chrome.signEditor.transliteration', 'Transliteration')" :disabled="!item.userDefined" @input="markDirty" /></td>
                     <td>
-                      <select v-model="item.type" aria-label="Transliteration type" :disabled="!item.userDefined" @change="markDirty">
+                      <select v-model="item.type" :aria-label="t('chrome.signEditor.type', 'Type')" :disabled="!item.userDefined" @change="markDirty">
                         <option v-for="type in valueTypes" :key="type" :value="type">{{ type }}</option>
                       </select>
                     </td>
                     <td>
-                      <select v-model="item.use" aria-label="Transliteration use" :disabled="!item.userDefined" @change="markDirty">
+                      <select v-model="item.use" :aria-label="t('chrome.signEditor.use', 'Use')" :disabled="!item.userDefined" @change="markDirty">
                         <option v-for="use in transliterationUses" :key="use" :value="use">{{ use }}</option>
                       </select>
                     </td>
-                    <td><button class="tb danger" :disabled="!item.userDefined" :aria-label="`Remove transliteration ${index + 1}`" @click="removeItem(currentRecord.transliterations, index)">Remove</button></td>
+                    <td><button class="tb danger" :disabled="!item.userDefined" :aria-label="`${t('JRemoveButtonCell.remove.label', 'Remove')} ${index + 1}`" @click="removeItem(currentRecord.transliterations, index)">{{ t('JRemoveButtonCell.remove.label', 'Remove') }}</button></td>
                   </tr>
-                  <tr v-if="currentRecord.transliterations.length === 0"><td colspan="4" class="sign-editor-empty">No transliterations</td></tr>
+                  <tr v-if="currentRecord.transliterations.length === 0"><td colspan="4" class="sign-editor-empty">{{ t('chrome.signEditor.noTransliterations', 'No transliterations') }}</td></tr>
                 </tbody>
               </table>
             </div>
           </section>
 
-          <div class="sign-editor-tabs" role="tablist" aria-label="Sign information sections">
+          <div class="sign-editor-tabs" role="tablist" :aria-label="t('chrome.signEditor.sectionsAria', 'Sign information sections')">
             <button
               v-for="tab in tabs"
               :key="tab.id"
@@ -137,10 +137,10 @@
             <div class="sign-editor-columns">
               <div class="sign-editor-block">
                 <div class="sign-editor-block-title">
-                  <h3>Parts</h3>
+                  <h3>{{ t('chrome.signEditor.parts', 'Parts') }}</h3>
                   <form class="sign-editor-add-row" @submit.prevent="addPart">
-                    <input v-model="partInput" list="known-sign-codes" aria-label="Part sign code" placeholder="Sign code" @dragover.prevent @drop.stop.prevent="dropCodeIntoPartInput" />
-                    <button class="tb primary" :disabled="!partInput.trim()">Add</button>
+                    <input v-model="partInput" list="known-sign-codes" :aria-label="t('chrome.signEditor.signCodePlaceholder', 'Sign code')" :placeholder="t('chrome.signEditor.signCodePlaceholder', 'Sign code')" @dragover.prevent @drop.stop.prevent="dropCodeIntoPartInput" />
+                    <button class="tb primary" :disabled="!partInput.trim()">{{ t('JGlossaryEditor.add.label', 'Add') }}</button>
                   </form>
                 </div>
                 <ul class="sign-editor-list">
@@ -149,24 +149,24 @@
                       <div v-if="glyphPreviews[part.code]" class="sign-editor-glyph-svg" aria-hidden="true" v-html="glyphPreviews[part.code]"></div>
                       <span v-else>{{ glyphFor(part.code) }}</span>
                     </div>
-                    <input v-model="part.code" list="known-sign-codes" aria-label="Part code" :disabled="!part.userDefined" @change="markDirty" @dragover.prevent @drop.stop.prevent="dropCodeToPart($event, part)" />
-                    <button class="tb danger" :disabled="!part.userDefined" @click="removeItem(currentRecord.parts, index)">Remove</button>
+                    <input v-model="part.code" list="known-sign-codes" :aria-label="t('chrome.signEditor.signCodePlaceholder', 'Sign code')" :disabled="!part.userDefined" @change="markDirty" @dragover.prevent @drop.stop.prevent="dropCodeToPart($event, part)" />
+                    <button class="tb danger" :disabled="!part.userDefined" @click="removeItem(currentRecord.parts, index)">{{ t('JRemoveButtonCell.remove.label', 'Remove') }}</button>
                   </li>
-                  <li v-if="currentRecord.parts.length === 0" class="sign-editor-empty">No parts</li>
+                  <li v-if="currentRecord.parts.length === 0" class="sign-editor-empty">{{ t('chrome.signEditor.noParts', 'No parts') }}</li>
                 </ul>
               </div>
 
               <div class="sign-editor-block">
                 <div class="sign-editor-block-title">
-                  <h3>Variants</h3>
+                  <h3>{{ t('chrome.signEditor.variants', 'Variants') }}</h3>
                   <form class="sign-editor-add-row" @submit.prevent="addVariant">
-                    <input v-model="variantInput" list="known-sign-codes" aria-label="Variant base sign code" placeholder="Base sign" @dragover.prevent @drop.stop.prevent="dropCodeIntoVariantInput" />
-                    <button class="tb primary" :disabled="!variantInput.trim()">Add</button>
+                    <input v-model="variantInput" list="known-sign-codes" :aria-label="t('chrome.signEditor.baseSignPlaceholder', 'Base sign')" :placeholder="t('chrome.signEditor.baseSignPlaceholder', 'Base sign')" @dragover.prevent @drop.stop.prevent="dropCodeIntoVariantInput" />
+                    <button class="tb primary" :disabled="!variantInput.trim()">{{ t('JGlossaryEditor.add.label', 'Add') }}</button>
                   </form>
                 </div>
                 <div class="sign-editor-table-wrap">
                   <table>
-                    <thead><tr><th>Base</th><th>Similar</th><th>Degree</th><th></th></tr></thead>
+                    <thead><tr><th>{{ t('chrome.signEditor.base', 'Base') }}</th><th>{{ t('chrome.signEditor.similar', 'Similar') }}</th><th>{{ t('chrome.signEditor.degree', 'Degree') }}</th><th></th></tr></thead>
                     <tbody>
                       <tr v-for="(item, index) in currentRecord.variants" :key="index">
                         <td class="sign-editor-variant-cell" @dragover.prevent @drop.stop.prevent="dropCodeToVariant($event, item)">
@@ -174,17 +174,17 @@
                             <div v-if="glyphPreviews[item.baseSign]" class="sign-editor-glyph-svg" aria-hidden="true" v-html="glyphPreviews[item.baseSign]"></div>
                             <span v-else>{{ glyphFor(item.baseSign) }}</span>
                           </div>
-                          <input v-model="item.baseSign" list="known-sign-codes" aria-label="Variant base sign" :disabled="!item.userDefined" @input="markDirty" @dragover.prevent @drop.stop.prevent="dropCodeToVariant($event, item)" />
+                          <input v-model="item.baseSign" list="known-sign-codes" :aria-label="t('chrome.signEditor.baseSignPlaceholder', 'Base sign')" :disabled="!item.userDefined" @input="markDirty" @dragover.prevent @drop.stop.prevent="dropCodeToVariant($event, item)" />
                         </td>
-                        <td class="sign-editor-checkbox"><input v-model="item.isSimilar" type="checkbox" aria-label="Graphically similar" :disabled="!item.userDefined" @change="markDirty" /></td>
+                        <td class="sign-editor-checkbox"><input v-model="item.isSimilar" type="checkbox" :aria-label="t('chrome.signEditor.similar', 'Similar')" :disabled="!item.userDefined" @change="markDirty" /></td>
                         <td>
-                          <select v-model="item.degree" aria-label="Variant degree" :disabled="!item.userDefined" @change="markDirty">
+                          <select v-model="item.degree" :aria-label="t('chrome.signEditor.degree', 'Degree')" :disabled="!item.userDefined" @change="markDirty">
                             <option v-for="degree in variantDegrees" :key="degree" :value="degree">{{ degree }}</option>
                           </select>
                         </td>
-                        <td><button class="tb danger" :disabled="!item.userDefined" :aria-label="`Remove variant ${index + 1}`" @click="removeItem(currentRecord.variants, index)">Remove</button></td>
+                        <td><button class="tb danger" :disabled="!item.userDefined" :aria-label="`${t('JRemoveButtonCell.remove.label', 'Remove')} ${index + 1}`" @click="removeItem(currentRecord.variants, index)">{{ t('JRemoveButtonCell.remove.label', 'Remove') }}</button></td>
                       </tr>
-                      <tr v-if="currentRecord.variants.length === 0"><td colspan="4" class="sign-editor-empty">No variants</td></tr>
+                      <tr v-if="currentRecord.variants.length === 0"><td colspan="4" class="sign-editor-empty">{{ t('chrome.signEditor.noVariants', 'No variants') }}</td></tr>
                     </tbody>
                   </table>
                 </div>
@@ -194,7 +194,7 @@
 
           <section v-else-if="activeTab === 'descriptions'" class="sign-editor-tab-content">
             <div class="sign-editor-description-toolbar">
-              <label>Language
+              <label>{{ t('chrome.signEditor.language', 'Language') }}
                 <select
                   :value="currentDescription?.lang || 'en'"
                   :disabled="!currentDescription?.userDefined"
@@ -204,20 +204,20 @@
                 </select>
               </label>
               <div class="sign-editor-actions">
-                <button class="tb" :disabled="descriptionIndex <= 0" @click="descriptionIndex--">Previous</button>
-                <span>{{ currentRecord.descriptions.length ? `${descriptionIndex + 1} / ${currentRecord.descriptions.length}` : 'No descriptions' }}</span>
-                <button class="tb" :disabled="descriptionIndex >= currentRecord.descriptions.length - 1" @click="descriptionIndex++">Next</button>
-                <button class="tb primary" @click="addDescription">Add</button>
-                <button class="tb danger" :disabled="!currentDescription?.userDefined" @click="removeDescription">Remove</button>
+                <button class="tb" :disabled="descriptionIndex <= 0" @click="descriptionIndex--">{{ t('chrome.signEditor.previous', 'Previous') }}</button>
+                <span>{{ currentRecord.descriptions.length ? `${descriptionIndex + 1} / ${currentRecord.descriptions.length}` : t('chrome.signEditor.noDescriptions', 'No descriptions') }}</span>
+                <button class="tb" :disabled="descriptionIndex >= currentRecord.descriptions.length - 1" @click="descriptionIndex++">{{ t('chrome.signEditor.next', 'Next') }}</button>
+                <button class="tb primary" @click="addDescription">{{ t('JGlossaryEditor.add.label', 'Add') }}</button>
+                <button class="tb danger" :disabled="!currentDescription?.userDefined" @click="removeDescription">{{ t('JRemoveButtonCell.remove.label', 'Remove') }}</button>
               </div>
             </div>
-            <label class="sign-editor-description-label" for="sign-description">Sign description (MdC)</label>
+            <label class="sign-editor-description-label" for="sign-description">{{ t('chrome.signEditor.descriptionLabel', 'Sign description (MdC)') }}</label>
             <textarea
               id="sign-description"
               :value="currentDescription?.content || ''"
               :disabled="!currentDescription?.userDefined"
               rows="8"
-              placeholder="Description, sign values, bibliography..."
+              :placeholder="t('chrome.signEditor.descriptionPlaceholder', 'Description, sign values, bibliography...')"
               @input="updateDescription($event.target.value)"
             ></textarea>
           </section>
@@ -226,80 +226,80 @@
             <div class="sign-editor-tags-layout">
               <div class="sign-editor-block">
                 <div class="sign-editor-block-title">
-                  <h3>Available tags</h3>
-                  <button class="tb" @click="showTagManager = true">Manage tags...</button>
+                  <h3>{{ t('chrome.signEditor.availableTags', 'Available tags') }}</h3>
+                  <button class="tb" @click="showTagManager = true">{{ t('chrome.signEditor.manageTags', 'Manage tags...') }}</button>
                 </div>
                 <ul class="sign-editor-list sign-editor-tag-list">
                   <li v-for="tag in availableTags" :key="tag">
-                    <span>{{ tag }}</span><button class="tb primary" @click="addTag(tag)">Add</button>
+                    <span>{{ tag }}</span><button class="tb primary" @click="addTag(tag)">{{ t('JGlossaryEditor.add.label', 'Add') }}</button>
                   </li>
-                  <li v-if="availableTags.length === 0" class="sign-editor-empty">No available tags</li>
+                  <li v-if="availableTags.length === 0" class="sign-editor-empty">{{ t('chrome.signEditor.noAvailableTags', 'No available tags') }}</li>
                 </ul>
               </div>
               <div class="sign-editor-block">
-                <div class="sign-editor-block-title"><h3>This sign's tags</h3></div>
+                <div class="sign-editor-block-title"><h3>{{ t('chrome.signEditor.thisSignTags', "This sign's tags") }}</h3></div>
                 <ul class="sign-editor-list sign-editor-tag-list">
                   <li v-for="(tag, index) in currentRecord.tags" :key="`${tag.name}-${index}`">
-                    <span>{{ tag.name }}</span><button class="tb danger" :disabled="!tag.userDefined" @click="removeItem(currentRecord.tags, index)">Remove</button>
+                    <span>{{ tag.name }}</span><button class="tb danger" :disabled="!tag.userDefined" @click="removeItem(currentRecord.tags, index)">{{ t('JRemoveButtonCell.remove.label', 'Remove') }}</button>
                   </li>
-                  <li v-if="currentRecord.tags.length === 0" class="sign-editor-empty">No tags assigned</li>
+                  <li v-if="currentRecord.tags.length === 0" class="sign-editor-empty">{{ t('chrome.signEditor.noAssignedTags', 'No tags assigned') }}</li>
                 </ul>
               </div>
             </div>
             <div class="sign-editor-copy-tags">
-              <button class="tb" :disabled="!previousCode" @click="copyPreviousSignTags">Copy Previous Sign Tags</button>
+              <button class="tb" :disabled="!previousCode" @click="copyPreviousSignTags">{{ t('chrome.signEditor.copyPrevTags', 'Copy Previous Sign Tags') }}</button>
             </div>
           </section>
         </section>
       </div>
 
       <footer class="sign-editor-footer">
-        <span>{{ currentCode || 'No known signs loaded' }}</span>
+        <span>{{ currentCode || t('chrome.signEditor.noSignsLoaded', 'No known signs loaded') }}</span>
         <div class="sign-editor-actions">
-          <button class="tb" @click="resetEdits">Reset editor data</button>
-          <button class="tb" @click="requestClose">Close</button>
+          <button class="tb" @click="resetEdits">{{ t('chrome.signEditor.resetData', 'Reset editor data') }}</button>
+          <button class="tb" @click="requestClose">{{ t('menuChanges.close', 'Close') }}</button>
         </div>
       </footer>
 
       <div v-if="showTagManager" class="sign-editor-manager-backdrop" @click.self="showTagManager = false">
         <section class="sign-editor-manager" role="dialog" aria-modal="true" aria-labelledby="tag-manager-title" @keydown.esc.stop.prevent="showTagManager = false">
           <header class="sign-editor-manager-header">
-            <h3 id="tag-manager-title">Tag editor</h3>
-            <button class="sign-editor-close" aria-label="Close tag editor" @click="showTagManager = false">×</button>
+            <h3 id="tag-manager-title">{{ t('chrome.signEditor.tagEditor', 'Tag editor') }}</h3>
+            <button class="sign-editor-close" :aria-label="t('chrome.signEditor.closeTagEditorAria', 'Close tag editor')" @click="showTagManager = false">×</button>
           </header>
           <div class="sign-editor-manager-content">
             <section class="sign-editor-block">
-              <h4>Tags</h4>
+              <h4>{{ t('chrome.signEditor.tags', 'Tags') }}</h4>
               <form class="sign-editor-add-row" @submit.prevent="addTagCategory">
-                <input v-model="tagInput" aria-label="New tag" placeholder="New tag name" />
-                <button class="tb primary" :disabled="!tagInput.trim()">Add tag</button>
+                <input v-model="tagInput" :aria-label="t('chrome.signEditor.newTagPlaceholder', 'New tag name')" :placeholder="t('chrome.signEditor.newTagPlaceholder', 'New tag name')" />
+                <button class="tb primary" :disabled="!tagInput.trim()">{{ t('chrome.signEditor.addTag', 'Add tag') }}</button>
               </form>
               <ul class="sign-editor-list">
                 <li v-for="tag in state.tags" :key="tag.name" :class="{ selected: selectedTag === tag.name }">
                   <button class="sign-editor-select-tag" @click="selectedTag = tag.name">{{ tag.name }}</button>
-                  <button class="tb danger" :disabled="!tag.userDefined || isTagUsed(tag.name)" :title="!tag.userDefined ? 'System tag categories cannot be removed' : isTagUsed(tag.name) ? 'Remove this tag from signs before deleting it' : 'Remove tag'" @click="removeTagCategory(tag.name)">Remove</button>
+                  <button class="tb danger" :disabled="!tag.userDefined || isTagUsed(tag.name)" :title="!tag.userDefined ? t('chrome.signEditor.systemTagTooltip', 'System tag categories cannot be removed') : isTagUsed(tag.name) ? t('chrome.signEditor.usedTagTooltip', 'Remove this tag from signs before deleting it') : t('chrome.signEditor.removeTagTooltip', 'Remove tag')" @click="removeTagCategory(tag.name)">{{ t('JRemoveButtonCell.remove.label', 'Remove') }}</button>
                 </li>
               </ul>
             </section>
             <section class="sign-editor-block">
-              <h4>Labels{{ selectedTag ? `: ${selectedTag}` : '' }}</h4>
+              <h4>{{ t('chrome.signEditor.labels', 'Labels') }}{{ selectedTag ? `: ${selectedTag}` : '' }}</h4>
               <form class="sign-editor-add-row" @submit.prevent="addTagLabel">
-                <select v-model="labelLanguage" aria-label="Label language">
+                <select v-model="labelLanguage" :aria-label="t('chrome.signEditor.language', 'Language')">
                   <option v-for="language in languages" :key="language" :value="language">{{ language }}</option>
                 </select>
-                <input v-model="labelInput" aria-label="Tag label" placeholder="Label" />
-                <button class="tb primary" :disabled="!selectedTag || !labelInput.trim()">Add label</button>
+                <input v-model="labelInput" :aria-label="t('chrome.signEditor.labelPlaceholder', 'Label')" :placeholder="t('chrome.signEditor.labelPlaceholder', 'Label')" />
+                <button class="tb primary" :disabled="!selectedTag || !labelInput.trim()">{{ t('chrome.signEditor.addLabel', 'Add label') }}</button>
               </form>
               <div class="sign-editor-table-wrap">
                 <table>
-                  <thead><tr><th>Language</th><th>Label</th><th></th></tr></thead>
+                  <thead><tr><th>{{ t('chrome.signEditor.language', 'Language') }}</th><th>{{ t('chrome.signEditor.labelPlaceholder', 'Label') }}</th><th></th></tr></thead>
                   <tbody>
                     <tr v-for="(label, index) in selectedTagInfo?.labels || []" :key="index">
-                      <td><select v-model="label.lang" aria-label="Label language" :disabled="!label.userDefined" @change="markDirty"><option v-for="language in languages" :key="language" :value="language">{{ language }}</option></select></td>
-                      <td><input v-model="label.label" aria-label="Label text" :disabled="!label.userDefined" @input="markDirty" /></td>
-                      <td><button class="tb danger" :disabled="!label.userDefined" @click="removeTagLabel(index)">Remove</button></td>
+                      <td><select v-model="label.lang" :aria-label="t('chrome.signEditor.language', 'Language')" :disabled="!label.userDefined" @change="markDirty"><option v-for="language in languages" :key="language" :value="language">{{ language }}</option></select></td>
+                      <td><input v-model="label.label" :aria-label="t('chrome.signEditor.labelPlaceholder', 'Label')" :disabled="!label.userDefined" @input="markDirty" /></td>
+                      <td><button class="tb danger" :disabled="!label.userDefined" @click="removeTagLabel(index)">{{ t('JRemoveButtonCell.remove.label', 'Remove') }}</button></td>
                     </tr>
-                    <tr v-if="!selectedTagInfo?.labels.length"><td colspan="3" class="sign-editor-empty">No labels</td></tr>
+                    <tr v-if="!selectedTagInfo?.labels.length"><td colspan="3" class="sign-editor-empty">{{ t('chrome.signEditor.noLabels', 'No labels') }}</td></tr>
                   </tbody>
                 </table>
               </div>
@@ -314,6 +314,7 @@
 <script setup>
 import { computed, nextTick, onMounted, ref, watch } from 'vue'
 import { invoke } from '@tauri-apps/api/core'
+import { resolvedLocale, t } from './i18n.js'
 
 const props = defineProps({
   signCodes: { type: Array, default: () => [] },
@@ -330,11 +331,17 @@ const languages = ['en', 'ar', 'de', 'es', 'fr', 'he', 'it', 'nl', 'ru']
 const valueTypes = ['phonogram', 'ideogram', 'abbreviation', 'typical']
 const transliterationUses = ['keyboard', 'palette', 'informative']
 const variantDegrees = ['full', 'partial', 'other', 'unspecified', 'no']
-const tabs = [
-  { id: 'relationships', label: 'Relationships' },
-  { id: 'descriptions', label: 'Description' },
-  { id: 'tags', label: 'Tags' },
-]
+const tabs = computed(() => [
+  { id: 'relationships', label: t('chrome.signEditor.tabRelationships', 'Relationships') },
+  { id: 'descriptions', label: t('chrome.signEditor.tabDescription', 'Description') },
+  { id: 'tags', label: t('chrome.signEditor.tabTags', 'Tags') },
+])
+const signTooltip = sign => {
+  const name = resolvedLocale.value === 'fr'
+    ? (sign.name_fr || sign.name_en)
+    : (sign.name_en || sign.name_fr)
+  return sign.code + (name ? ` — ${name}` : '')
+}
 
 const codes = computed(() => [...new Set(
   [...(props.signCodes.length ? props.signCodes : props.signs.map(sign => sign.code)), ...Object.keys(state.value.signs)]
@@ -547,7 +554,7 @@ const syncRustModel = async () => {
     modelSyncError.value = ''
   } catch (reason) {
     console.error('Unable to synchronize sign editor data with the Rust model:', reason)
-    modelSyncError.value = `Rust sign-info model could not be updated: ${reason instanceof Error ? reason.message : String(reason)}`
+    modelSyncError.value = t('chrome.signEditor.errSyncRust', 'Rust sign-info model could not be updated: {0}', reason instanceof Error ? reason.message : String(reason))
   }
 }
 
@@ -565,7 +572,7 @@ const persist = () => {
     queueRustModelSync()
   } catch (reason) {
     console.error('Unable to persist sign editor data:', reason)
-    error.value = 'Sign editor changes could not be saved to application storage.'
+    error.value = t('chrome.signEditor.errPersist', 'Sign editor changes could not be saved to application storage.')
   }
 }
 
@@ -580,7 +587,7 @@ const dropSignCode = (event, update) => {
     || ''
   if (!code) return
   if (!codes.value.includes(code)) {
-    error.value = `Unknown sign code: ${code}`
+    error.value = t('chrome.signEditor.errUnknownCode', 'Unknown sign code: {0}', code)
     return
   }
   update(code)
@@ -633,7 +640,7 @@ const ensureRecord = code => {
 
 const selectCode = code => {
   if (!codes.value.includes(code)) {
-    error.value = `Unknown sign code: ${code}`
+    error.value = t('chrome.signEditor.errUnknownCode', 'Unknown sign code: {0}', code)
     codeInput.value = currentCode.value
     return
   }
@@ -683,7 +690,7 @@ const addDescription = () => {
 }
 
 const removeDescription = () => {
-  if (!currentDescription.value || !window.confirm('Really remove this description?')) return
+  if (!currentDescription.value || !window.confirm(t('chrome.signEditor.confirmRemoveDesc', 'Really remove this description?'))) return
   currentRecord.value.descriptions.splice(descriptionIndex.value, 1)
   descriptionIndex.value = Math.min(descriptionIndex.value, currentRecord.value.descriptions.length - 1)
   markDirty()
@@ -778,7 +785,7 @@ const loadGlyphPreviews = async codesToRender => {
     } catch (reason) {
       console.error(`Unable to render sign glyph preview for ${code}:`, reason)
       glyphPreviews.value = { ...glyphPreviews.value, [code]: '' }
-      glyphPreviewError.value = `Glyph preview unavailable: ${reason instanceof Error ? reason.message : String(reason)}`
+      glyphPreviewError.value = t('chrome.signEditor.errPreview', 'Glyph preview unavailable: {0}', reason instanceof Error ? reason.message : String(reason))
     }
   }
 }
@@ -996,7 +1003,7 @@ const loadXml = async () => {
     } else {
       imported = parseXml(text)
     }
-    if (dirty.value && !window.confirm('Discard the current unsaved changes and open this file?')) return
+    if (dirty.value && !window.confirm(t('chrome.signEditor.confirmDiscardOpen', 'Discard the current unsaved changes and open this file?'))) return
     state.value = expertMode.value ? imported : mergeStates(baseState.value, imported)
     if (expertMode.value && path) {
       expertFilePath.value = path
@@ -1007,7 +1014,7 @@ const loadXml = async () => {
     persist()
   } catch (reason) {
     console.error('Unable to open sign description XML:', reason)
-    error.value = `Could not open sign description XML: ${reason instanceof Error ? reason.message : String(reason)}`
+    error.value = t('chrome.signEditor.errOpenXml', 'Could not open sign description XML: {0}', reason instanceof Error ? reason.message : String(reason))
   }
 }
 
@@ -1042,7 +1049,7 @@ const saveXml = async () => {
     persist()
   } catch (reason) {
     console.error('Unable to save sign description XML:', reason)
-    error.value = `Could not save sign description XML: ${reason instanceof Error ? reason.message : String(reason)}`
+    error.value = t('chrome.signEditor.errSaveXml', 'Could not save sign description XML: {0}', reason instanceof Error ? reason.message : String(reason))
   }
 }
 
@@ -1072,14 +1079,14 @@ const saveXmlAs = async () => {
     persist()
   } catch (reason) {
     console.error('Unable to save sign description XML as a new file:', reason)
-    error.value = `Could not save sign description XML: ${reason instanceof Error ? reason.message : String(reason)}`
+    error.value = t('chrome.signEditor.errSaveXml', 'Could not save sign description XML: {0}', reason instanceof Error ? reason.message : String(reason))
   }
 }
 
 const setExpertMode = event => {
   const enabled = event.target.checked
   if (enabled === expertMode.value) return
-  if (dirty.value && !window.confirm('Discard the current unsaved changes and switch editor modes?')) {
+  if (dirty.value && !window.confirm(t('chrome.signEditor.confirmSwitchMode', 'Discard the current unsaved changes and switch editor modes?'))) {
     event.target.checked = expertMode.value
     return
   }
@@ -1095,12 +1102,12 @@ const setExpertMode = event => {
   } catch (reason) {
     event.target.checked = expertMode.value
     console.error('Unable to switch sign editor mode:', reason)
-    error.value = `Could not switch editor mode: ${reason instanceof Error ? reason.message : String(reason)}`
+    error.value = t('chrome.signEditor.errSwitchMode', 'Could not switch editor mode: {0}', reason instanceof Error ? reason.message : String(reason))
   }
 }
 
 const resetEdits = () => {
-  if (!window.confirm('Clear the locally stored sign editor data?')) return
+  if (!window.confirm(t('chrome.signEditor.confirmReset', 'Clear the locally stored sign editor data?'))) return
   state.value = expertMode.value ? { signs: {}, tags: [] } : cloneState(baseState.value)
   dirty.value = true
   descriptionIndex.value = -1
@@ -1108,7 +1115,7 @@ const resetEdits = () => {
 }
 
 const requestClose = () => {
-  if (dirty.value && !window.confirm('Close the editor with changes not saved to XML?')) return
+  if (dirty.value && !window.confirm(t('chrome.signEditor.confirmCloseUnsaved', 'Close the editor with changes not saved to XML?'))) return
   emit('close')
 }
 
@@ -1129,7 +1136,7 @@ onMounted(async () => {
     dirty.value = restored.dirty
   } catch (reason) {
     console.error('Unable to load sign editor data:', reason)
-    loadError = `Sign editor data could not be loaded: ${reason instanceof Error ? reason.message : String(reason)}`
+    loadError = t('chrome.signEditor.errLoadData', 'Sign editor data could not be loaded: {0}', reason instanceof Error ? reason.message : String(reason))
     state.value = expertMode.value ? { signs: {}, tags: [] } : cloneState(baseState.value)
   }
   if (codes.value.length) selectCode(codes.value[0])

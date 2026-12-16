@@ -22,25 +22,25 @@
 
       <div v-if="preferencesTab === 'export'" class="preferences-content">
         <h3>{{ t('applicationPreferences.exportPreferences.label', 'Export Preferences') }}</h3>
-        <p class="preferences-note">Defaults used by File ▸ Export… (PDF, RTF, SVG, PNG, JPEG, Unicode).</p>
+        <p class="preferences-note">{{ t('chrome.prefs.exportNote', 'Defaults used by File ▸ Export… (PDF, RTF, SVG, PNG, JPEG, Unicode).') }}</p>
         <label>{{ t('exportPrefs.exportMode', 'Quadrats grouping') }}
           <select v-model="preferencesDraft.export.granularity">
-            <option value="large-picture">One large picture</option>
-            <option value="grouped-cadrats">Grouped quadrats</option>
-            <option value="picture-per-cadrat">One picture per quadrat</option>
+            <option value="large-picture">{{ t('chrome.export.rtfOneLarge', 'One large picture') }}</option>
+            <option value="grouped-cadrats">{{ t('chrome.export.rtfGrouped', 'Grouped quadrats') }}</option>
+            <option value="picture-per-cadrat">{{ t('chrome.export.rtfPerCadrat', 'One picture per quadrat') }}</option>
           </select>
         </label>
         <label>{{ t('exportPrefs.graphicFormat', 'Graphic Format') }}
           <select v-model="preferencesDraft.export.graphicFormat" disabled>
-            <option value="DEFAULT">Platform default</option>
+            <option value="DEFAULT">{{ t('chrome.prefs.graphicDefault', 'Platform default') }}</option>
             <option value="MACPICT">Mac PICT</option>
             <option value="WMF">WMF</option>
             <option value="EMF">EMF</option>
           </select>
         </label>
-        <p class="preferences-note">RTF export currently embeds PNG images only.</p>
+        <p class="preferences-note">{{ t('chrome.prefs.rtfPngOnlyNote', 'RTF export currently embeds PNG images only.') }}</p>
         <label class="preferences-check"><input v-model="preferencesDraft.export.respectTextLayout" type="checkbox" /> {{ t('exportPrefs.respectTextLayout', 'Respect text layout (small/large copy and file)') }}</label>
-        <p class="preferences-note">When enabled, right-to-left and vertical documents export as a single picture in RTF.</p>
+        <p class="preferences-note">{{ t('chrome.prefs.rtfLayoutNote', 'When enabled, right-to-left and vertical documents export as a single picture in RTF.') }}</p>
         <div class="preferences-grid">
           <label>{{ t('exportPrefs.quadratHeightSmall', 'Small quadrat height (pt)') }}<input v-model.number="preferencesDraft.export.quadratHeightSmall" type="number" min="1" step="1" /></label>
           <label>{{ t('exportPrefs.quadratHeightLarge', 'Large quadrat height (pt)') }}<input v-model.number="preferencesDraft.export.quadratHeightLarge" type="number" min="1" step="1" /></label>
@@ -49,7 +49,7 @@
         </div>
         <label>{{ t('file.selectQuickPDFExportFolder.text', 'Quick PDF export folder') }}
           <div class="preferences-path">
-            <input v-model="preferencesDraft.export.quickPdfFolder" type="text" placeholder="Ask on first Quick PDF Export" />
+            <input v-model="preferencesDraft.export.quickPdfFolder" type="text" :placeholder="t('chrome.prefs.quickPdfPlaceholder', 'Ask on first Quick PDF Export')" />
             <button type="button" class="tb" @click="browseQuickPdfFolder">{{ t('generic.browse.text', 'Browse') }}…</button>
           </div>
         </label>
@@ -57,10 +57,10 @@
 
       <div v-else-if="preferencesTab === 'clipboard'" class="preferences-content">
         <h3>{{ t('applicationPreferences.clipboardFormat.label', 'Clipboard format') }}</h3>
-        <p class="preferences-note">Choose default plain-text format for Copy and Export.</p>
+        <p class="preferences-note">{{ t('chrome.prefs.clipboardNote', 'Choose default plain-text format for Copy and Export.') }}</p>
         <label class="preferences-check"><input v-model="preferencesDraft.clipboard.rtf" type="checkbox" /> {{ t('clipboardFormat.rtf.text', 'RTF') }}</label>
         <label class="preferences-check"><input v-model="preferencesDraft.clipboard.pdf" type="checkbox" /> {{ t('clipboardFormat.pdf.text', 'PDF') }}</label>
-        <label class="preferences-check"><input v-model="preferencesDraft.clipboard.emf" type="checkbox" disabled /> EMF <span class="preferences-note">(not supported yet)</span></label>
+        <label class="preferences-check"><input v-model="preferencesDraft.clipboard.emf" type="checkbox" disabled /> EMF <span class="preferences-note">{{ t('chrome.prefs.notSupportedYet', '(not supported yet)') }}</span></label>
         <label class="preferences-check"><input v-model="preferencesDraft.clipboard.image" type="checkbox" /> {{ t('clipboardFormat.bitmap.text', 'Bitmap image') }}</label>
         <label class="preferences-check"><input v-model="preferencesDraft.clipboard.text" type="checkbox" /> {{ t('clipboardFormat.plaintext.label', 'Plain text') }}</label>
         <fieldset :disabled="!preferencesDraft.clipboard.text">
@@ -76,17 +76,17 @@
         <h3>{{ t('applicationPreferences.fontPreferences.label', 'Font Preferences') }}</h3>
         <label>{{ t('fontPreferences.hiero.label.text', 'Hieroglyph font folder') }}
           <div class="preferences-path">
-            <input v-model="preferencesDraft.fonts.glyphFolder" type="text" placeholder="Use the bundled glyphs" />
+            <input v-model="preferencesDraft.fonts.glyphFolder" type="text" :placeholder="t('chrome.prefs.glyphFolderPlaceholder', 'Use the bundled glyphs')" />
             <button class="tb" @click="browseGlyphFolder">{{ t('fontPreferences.browseHiero.text', 'Browse') }}…</button>
           </div>
         </label>
         <label>{{ t('fontPreferences.font.label.text', 'Alphabetic font') }}<input v-model="preferencesDraft.fonts.baseFont" type="text" /></label>
-        <label>Alphabetic font size (pt)<input v-model.number="preferencesDraft.fonts.baseFontSize" type="number" min="1" step="1" /></label>
+        <label>{{ t('chrome.prefs.baseFontSizePt', 'Alphabetic font size (pt)') }}<input v-model.number="preferencesDraft.fonts.baseFontSize" type="number" min="1" step="1" /></label>
         <label>{{ t('fontPreferences.transliterationFont.label.text', 'Transliteration font') }}<input v-model="preferencesDraft.fonts.transliterationFont" type="text" /></label>
-        <label>Transliteration font size (pt)<input v-model.number="preferencesDraft.fonts.transliterationFontSize" type="number" min="1" step="1" /></label>
+        <label>{{ t('chrome.prefs.translitFontSizePt', 'Transliteration font size (pt)') }}<input v-model.number="preferencesDraft.fonts.transliterationFontSize" type="number" min="1" step="1" /></label>
         <label class="preferences-check"><input v-model="preferencesDraft.fonts.useUnicode" type="checkbox" /> {{ t('fontPreferences.useUnicodeRadioButton.text', 'Use Unicode transliteration') }}</label>
         <label class="preferences-check"><input v-model="preferencesDraft.fonts.useEmbeddedFont" type="checkbox" /> {{ t('fontPreferences.useDefaultJSeshFontCB.text', 'Use embedded JSesh MdC font') }}</label>
-        <label>Egyptological yod
+        <label>{{ t('chrome.prefs.yodLabel', 'Egyptological yod') }}
           <select v-model="preferencesDraft.fonts.yodChoice">
             <option value="U0313">{{ t('fontPreferences.yodUsesU0313.text', 'U+0313') }}</option>
             <option value="U0486">{{ t('fontPreferences.yodUsesU0486.text', 'U+0486') }}</option>
@@ -123,7 +123,7 @@
             <option value="sv">Svenska</option>
           </select>
         </label>
-        <p class="preferences-note">Applies immediately using bundled JSesh translations; German (de) and untranslated strings fall back to English.</p>
+        <p class="preferences-note">{{ t('chrome.prefs.localeNote', 'Applies immediately using bundled JSesh translations; German (de) and untranslated strings fall back to English.') }}</p>
         <label>{{ t('otherPrefs.arrowKeys.policy.label', 'Arrow-key policy') }}
           <select v-model="preferencesDraft.other.arrowKeyPolicy">
             <option value="VISUAL">{{ t('otherPrefs.arrowKeys.policy.VISUAL', 'Visual direction') }}</option>
@@ -131,13 +131,13 @@
             <option value="LOGICAL_SWITCHABLE">{{ t('otherPrefs.arrowKeys.policy.LOGICAL_SWITCHABLE', 'Logical direction (switchable)') }}</option>
           </select>
         </label>
-        <label>Initial logical direction
+        <label>{{ t('chrome.prefs.initialDirection', 'Initial logical direction') }}
           <select v-model="preferencesDraft.other.arrowKeyDirection">
             <option value="LEFT_TO_RIGHT">{{ t('zone.direction.LEFT_TO_RIGHT', 'Left to right') }}</option>
             <option value="RIGHT_TO_LEFT">{{ t('zone.direction.RIGHT_TO_LEFT', 'Right to left') }}</option>
           </select>
         </label>
-        <label>Initial logical orientation
+        <label>{{ t('chrome.prefs.initialOrientation', 'Initial logical orientation') }}
           <select v-model="preferencesDraft.other.arrowKeyOrientation">
             <option value="HORIZONTAL">{{ t('zone.orientation.HORIZONTAL', 'Lines') }}</option>
             <option value="VERTICAL">{{ t('zone.orientation.VERTICAL', 'Columns') }}</option>
@@ -179,7 +179,7 @@ const preferencesError = ref('')
 
 const browseGlyphFolder = async () => {
   if (!props.inTauri) {
-    preferencesError.value = 'Choose a glyph folder from the desktop app.'
+    preferencesError.value = t('chrome.prefs.errGlyphFolderWeb', 'Choose a glyph folder from the desktop app.')
     return
   }
   try {
@@ -188,13 +188,13 @@ const browseGlyphFolder = async () => {
     if (typeof selected === 'string') preferencesDraft.value.fonts.glyphFolder = selected
   } catch (error) {
     console.error('Unable to choose glyph folder:', error)
-    preferencesError.value = 'The glyph folder could not be selected.'
+    preferencesError.value = t('chrome.prefs.errGlyphFolderPick', 'The glyph folder could not be selected.')
   }
 }
 
 const browseQuickPdfFolder = async () => {
   if (!props.inTauri) {
-    preferencesError.value = 'Choose a Quick PDF folder from the desktop app.'
+    preferencesError.value = t('chrome.prefs.errQuickPdfWeb', 'Choose a Quick PDF folder from the desktop app.')
     return
   }
   try {
@@ -203,7 +203,7 @@ const browseQuickPdfFolder = async () => {
     if (typeof selected === 'string') preferencesDraft.value.export.quickPdfFolder = selected
   } catch (error) {
     console.error('Unable to choose Quick PDF folder:', error)
-    preferencesError.value = 'The Quick PDF folder could not be selected.'
+    preferencesError.value = t('chrome.prefs.errQuickPdfPick', 'The Quick PDF folder could not be selected.')
   }
 }
 
@@ -217,11 +217,11 @@ const savePreferences = () => {
     preferencesDraft.value.fonts.transliterationFontSize,
   ]
   if (numericValues.some(value => !Number.isFinite(value) || value <= 0)) {
-    preferencesError.value = 'Font sizes and export heights must be positive numbers.'
+    preferencesError.value = t('chrome.prefs.errPositiveSizes', 'Font sizes and export heights must be positive numbers.')
     return
   }
   if (![0, ...uiScaleOptions].includes(preferencesDraft.value.other.uiScale)) {
-    preferencesError.value = 'Choose a supported interface scale.'
+    preferencesError.value = t('chrome.prefs.errUiScale', 'Choose a supported interface scale.')
     return
   }
   preferencesError.value = ''

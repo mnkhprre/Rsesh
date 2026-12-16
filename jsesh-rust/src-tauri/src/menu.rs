@@ -36,9 +36,10 @@ pub struct ShowMarksMenuItems {
 }
 
 pub struct ArrowsMenuItems {
-    pub visual: CheckMenuItem<Wry>,
-    pub ltr: CheckMenuItem<Wry>,
-    pub rtl: CheckMenuItem<Wry>,
+    pub horizontal_ltr: CheckMenuItem<Wry>,
+    pub horizontal_rtl: CheckMenuItem<Wry>,
+    pub vertical_ltr: CheckMenuItem<Wry>,
+    pub vertical_rtl: CheckMenuItem<Wry>,
 }
 
 pub struct InputModeMenuItems {
@@ -154,14 +155,23 @@ pub fn resolve_copy_size_flags(copy_size: &str) -> (bool, bool, bool) {
     }
 }
 
-pub fn resolve_arrow_flags(policy: &str, direction: &str) -> (bool, bool, bool) {
-    if policy.trim().eq_ignore_ascii_case("VISUAL") {
-        (true, false, false)
-    } else if direction.trim().eq_ignore_ascii_case("RIGHT_TO_LEFT") {
-        (false, false, true)
-    } else {
-        (false, true, false)
+pub fn resolve_arrow_flags(
+    policy: &str,
+    direction: &str,
+    orientation: &str,
+) -> (bool, (bool, bool, bool, bool)) {
+    if !policy.trim().eq_ignore_ascii_case("LOGICAL_SWITCHABLE") {
+        return (false, (false, false, false, false));
     }
+    let is_rtl = direction.trim().eq_ignore_ascii_case("RIGHT_TO_LEFT");
+    let is_vertical = orientation.trim().eq_ignore_ascii_case("VERTICAL");
+    let checks = match (is_vertical, is_rtl) {
+        (false, false) => (true, false, false, false),
+        (false, true) => (false, true, false, false),
+        (true, false) => (false, false, true, false),
+        (true, true) => (false, false, false, true),
+    };
+    (true, checks)
 }
 
 pub fn format_export_again_label(
@@ -265,16 +275,27 @@ pub fn sync_show_marks_menu(
     };
 }
 
-pub fn sync_arrows_menu(app: &tauri::AppHandle, policy: &str, direction: &str) {
+pub fn sync_arrows_menu(
+    app: &tauri::AppHandle,
+    policy: &str,
+    direction: &str,
+    orientation: &str,
+) {
     let Some(state) = app.try_state::<AppMenuState>() else {
         return;
     };
-    let (visual, ltr, rtl) = resolve_arrow_flags(policy, direction);
+    let (enabled, (h_ltr, h_rtl, v_ltr, v_rtl)) =
+        resolve_arrow_flags(policy, direction, orientation);
     if let Ok(guard) = state.arrows_items.lock() {
         if let Some(items) = guard.as_ref() {
-            let _ = items.visual.set_checked(visual);
-            let _ = items.ltr.set_checked(ltr);
-            let _ = items.rtl.set_checked(rtl);
+            let _ = items.horizontal_ltr.set_enabled(enabled);
+            let _ = items.horizontal_rtl.set_enabled(enabled);
+            let _ = items.vertical_ltr.set_enabled(enabled);
+            let _ = items.vertical_rtl.set_enabled(enabled);
+            let _ = items.horizontal_ltr.set_checked(h_ltr);
+            let _ = items.horizontal_rtl.set_checked(h_rtl);
+            let _ = items.vertical_ltr.set_checked(v_ltr);
+            let _ = items.vertical_rtl.set_checked(v_rtl);
         }
     };
 }
@@ -586,7 +607,6 @@ pub fn build_app_menu_for_locale(
         "file.export_again",
         t("file.exportAgain.text", "Export Again"),
     )
-    .accelerator("CmdOrCtrl+Shift+F1")
     .build(app)?;
     if let Some(menu_state) = app.try_state::<AppMenuState>() {
         if let Ok(mut guard) = menu_state.export_again_item.lock() {
@@ -607,7 +627,7 @@ pub fn build_app_menu_for_locale(
         .separator()
         .item(&MenuItemBuilder::with_id("file.export", t("file.exportDialog.text", "Export…")).accelerator("CmdOrCtrl+Shift+B").build(app)?)
         .item(&export_again_item)
-        .item(&MenuItemBuilder::with_id("file.quick_pdf_export", t("file.quickPDFExport.text", "Quick PDF Export")).build(app)?)
+        .item(&MenuItemBuilder::with_id("file.quick_pdf_export", t("file.quickPDFExport.text", "Quick PDF Export")).accelerator("CmdOrCtrl+Shift+F1").build(app)?)
         .separator()
         .item(&MenuItemBuilder::with_id("file.document_settings", t("file.documentSettings.text", "Document Settings…")).build(app)?)
         .item(&MenuItemBuilder::with_id("file.document_resources", t("file.documentResources.text", "Document Resources…")).build(app)?)
@@ -762,30 +782,37 @@ pub fn build_app_menu_for_locale(
         .item(&show_page_limits_item)
         .build()?;
 
-    let arrows_visual_item = CheckMenuItemBuilder::with_id(
-        "view.arrows_visual",
-        t("chrome.view.arrowsVisual", "Visual Direction"),
-    )
-    .checked(false)
-    .build(app)?;
-    let arrows_ltr_item = CheckMenuItemBuilder::with_id(
-        "view.arrows_ltr",
-        t("chrome.view.arrowsLtr", "Logical Left-to-Right"),
+    let arrows_h_ltr_item = CheckMenuItemBuilder::with_id(
+        "view.arrows.horizontal_ltr",
+        t("arrowMode.mode.horizontal.ltr", "Lines, left to right"),
     )
     .checked(true)
     .build(app)?;
-    let arrows_rtl_item = CheckMenuItemBuilder::with_id(
-        "view.arrows_rtl",
-        t("chrome.view.arrowsRtl", "Logical Right-to-Left"),
+    let arrows_h_rtl_item = CheckMenuItemBuilder::with_id(
+        "view.arrows.horizontal_rtl",
+        t("arrowMode.mode.horizontal.rtl", "Lines, right to left"),
+    )
+    .checked(false)
+    .build(app)?;
+    let arrows_v_ltr_item = CheckMenuItemBuilder::with_id(
+        "view.arrows.vertical_ltr",
+        t("arrowMode.mode.vertical.ltr", "Columns, left to right"),
+    )
+    .checked(false)
+    .build(app)?;
+    let arrows_v_rtl_item = CheckMenuItemBuilder::with_id(
+        "view.arrows.vertical_rtl",
+        t("arrowMode.mode.vertical.rtl", "Columns, right to left"),
     )
     .checked(false)
     .build(app)?;
     if let Some(menu_state) = app.try_state::<AppMenuState>() {
         if let Ok(mut guard) = menu_state.arrows_items.lock() {
             *guard = Some(ArrowsMenuItems {
-                visual: arrows_visual_item.clone(),
-                ltr: arrows_ltr_item.clone(),
-                rtl: arrows_rtl_item.clone(),
+                horizontal_ltr: arrows_h_ltr_item.clone(),
+                horizontal_rtl: arrows_h_rtl_item.clone(),
+                vertical_ltr: arrows_v_ltr_item.clone(),
+                vertical_rtl: arrows_v_rtl_item.clone(),
             });
         }
     }
@@ -794,9 +821,10 @@ pub fn build_app_menu_for_locale(
         app,
         menu_lbl_no_colon(bundle, "arrowMode.direction.label", "Keyboard Arrows"),
     )
-    .item(&arrows_visual_item)
-    .item(&arrows_ltr_item)
-    .item(&arrows_rtl_item)
+    .item(&arrows_h_ltr_item)
+    .item(&arrows_h_rtl_item)
+    .item(&arrows_v_ltr_item)
+    .item(&arrows_v_rtl_item)
     .build()?;
 
     let toggle_toolbar_item = CheckMenuItemBuilder::with_id(
@@ -896,16 +924,16 @@ pub fn build_app_menu_for_locale(
         .build()?;
 
     let cartouche_variants_menu = SubmenuBuilder::new(app, t("text.cartoucheMenu.variants.cartouche.text", "Cartouche Variants"))
-        .item(&MenuItemBuilder::with_id("insert.cartouche.c:1:1", "Start / Start (<1-…-1>)").build(app)?)
-        .item(&MenuItemBuilder::with_id("insert.cartouche.c:2:1", "End / Start (<2-…-1>)").build(app)?)
-        .item(&MenuItemBuilder::with_id("insert.cartouche.c:0:1", "Open / Start (<0-…-1>)").build(app)?)
-        .item(&MenuItemBuilder::with_id("insert.cartouche.c:1:0", "Start / Open (<1-…-0>)").build(app)?)
-        .item(&MenuItemBuilder::with_id("insert.cartouche.c:2:0", "End / Open (<2-…-0>)").build(app)?)
-        .item(&MenuItemBuilder::with_id("insert.cartouche.c:0:2", "Open / End (<0-…-2>)").build(app)?)
+        .item(&MenuItemBuilder::with_id("insert.cartouche.c:1:1", t("chrome.cartouche.startStart", "Start / Start (<1-…-1>)")).build(app)?)
+        .item(&MenuItemBuilder::with_id("insert.cartouche.c:2:1", t("chrome.cartouche.endStart", "End / Start (<2-…-1>)")).build(app)?)
+        .item(&MenuItemBuilder::with_id("insert.cartouche.c:0:1", t("chrome.cartouche.openStart", "Open / Start (<0-…-1>)")).build(app)?)
+        .item(&MenuItemBuilder::with_id("insert.cartouche.c:1:0", t("chrome.cartouche.startOpen", "Start / Open (<1-…-0>)")).build(app)?)
+        .item(&MenuItemBuilder::with_id("insert.cartouche.c:2:0", t("chrome.cartouche.endOpen", "End / Open (<2-…-0>)")).build(app)?)
+        .item(&MenuItemBuilder::with_id("insert.cartouche.c:0:2", t("chrome.cartouche.openEnd", "Open / End (<0-…-2>)")).build(app)?)
         .build()?;
 
     let serekh_variants_menu = SubmenuBuilder::new(app, t("text.cartoucheMenu.variants.serekh.text", "Serekh Variants"))
-        .item(&MenuItemBuilder::with_id("insert.cartouche.s:2:1", "Reversed Serekh (<s2-…-s1>)").build(app)?)
+        .item(&MenuItemBuilder::with_id("insert.cartouche.s:2:1", t("chrome.cartouche.reversedSerekh", "Reversed Serekh (<s2-…-s1>)")).build(app)?)
         .build()?;
 
     let hwt_variants_menu = SubmenuBuilder::new(app, t("text.cartoucheMenu.variants.hwt.text", "Hwt Variants"))
@@ -965,11 +993,11 @@ pub fn build_app_menu_for_locale(
         .item(&MenuItemBuilder::with_id("insert.philology.dubious.end", format!("{end_lbl} (?])")).build(app)?)
         .build()?;
     let phil_arrows = SubmenuBuilder::new(app, t("text.ecdoticMenu.arrows.text", "Arrows"))
-        .item(&MenuItemBuilder::with_id("insert.arrow.PF1", "Right Arrow (PF1)").build(app)?)
-        .item(&MenuItemBuilder::with_id("insert.arrow.PF2", "Left Arrow (PF2)").build(app)?)
-        .item(&MenuItemBuilder::with_id("insert.arrow.PF3", "Up Arrow (PF3)").build(app)?)
-        .item(&MenuItemBuilder::with_id("insert.arrow.PF4", "Down Arrow (PF4)").build(app)?)
-        .item(&MenuItemBuilder::with_id("insert.arrow.PF5", "Bidirectional Arrow (PF5)").build(app)?)
+        .item(&MenuItemBuilder::with_id("insert.arrow.PF1", t("chrome.philology.arrowRight", "Right Arrow (PF1)")).build(app)?)
+        .item(&MenuItemBuilder::with_id("insert.arrow.PF2", t("chrome.philology.arrowLeft", "Left Arrow (PF2)")).build(app)?)
+        .item(&MenuItemBuilder::with_id("insert.arrow.PF3", t("chrome.philology.arrowUp", "Up Arrow (PF3)")).build(app)?)
+        .item(&MenuItemBuilder::with_id("insert.arrow.PF4", t("chrome.philology.arrowDown", "Down Arrow (PF4)")).build(app)?)
+        .item(&MenuItemBuilder::with_id("insert.arrow.PF5", t("chrome.philology.arrowBidirectional", "Bidirectional Arrow (PF5)")).build(app)?)
         .build()?;
 
     let philological_markers_menu = SubmenuBuilder::new(app, t("insert.philologicalMarkers.text", "Philological Markers"))
@@ -1329,15 +1357,41 @@ mod tests {
         assert_eq!(resolve_copy_size_flags("wysiwyg"), (false, false, true));
         assert_eq!(resolve_copy_size_flags("unknown"), (false, false, true));
 
-        assert_eq!(resolve_arrow_flags("VISUAL", "RIGHT_TO_LEFT"), (true, false, false));
         assert_eq!(
-            resolve_arrow_flags("LOGICAL_SWITCHABLE", "LEFT_TO_RIGHT"),
-            (false, true, false)
+            resolve_arrow_flags("VISUAL", "RIGHT_TO_LEFT", "VERTICAL"),
+            (false, (false, false, false, false))
         );
         assert_eq!(
-            resolve_arrow_flags("LOGICAL_SWITCHABLE", "RIGHT_TO_LEFT"),
-            (false, false, true)
+            resolve_arrow_flags("LOGICAL_FIXED", "LEFT_TO_RIGHT", "HORIZONTAL"),
+            (false, (false, false, false, false))
         );
+        assert_eq!(
+            resolve_arrow_flags("LOGICAL_SWITCHABLE", "LEFT_TO_RIGHT", "HORIZONTAL"),
+            (true, (true, false, false, false))
+        );
+        assert_eq!(
+            resolve_arrow_flags("LOGICAL_SWITCHABLE", "RIGHT_TO_LEFT", "HORIZONTAL"),
+            (true, (false, true, false, false))
+        );
+        assert_eq!(
+            resolve_arrow_flags("LOGICAL_SWITCHABLE", "LEFT_TO_RIGHT", "VERTICAL"),
+            (true, (false, false, true, false))
+        );
+        assert_eq!(
+            resolve_arrow_flags("LOGICAL_SWITCHABLE", "RIGHT_TO_LEFT", "VERTICAL"),
+            (true, (false, false, false, true))
+        );
+    }
+
+    #[test]
+    fn resolves_arrow_mode_labels_for_en_and_fr() {
+        let en = jsesh_rust::LabelsBundle::for_locale("en");
+        assert_eq!(en.get("arrowMode.mode.horizontal.ltr"), Some("Lines, left to right"));
+        assert_eq!(en.get("arrowMode.mode.vertical.rtl"), Some("Columns, right to left"));
+
+        let fr = jsesh_rust::LabelsBundle::for_locale("fr");
+        assert_eq!(fr.get("arrowMode.mode.horizontal.ltr"), Some("Lignes, gauche à droite"));
+        assert_eq!(fr.get("arrowMode.mode.vertical.rtl"), Some("Colonnes, droite à gauche"));
     }
 
     #[test]

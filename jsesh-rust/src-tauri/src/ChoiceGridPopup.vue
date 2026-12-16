@@ -4,7 +4,7 @@
     ref="popupRef"
     class="choice-grid-popup"
     role="dialog"
-    :aria-label="kind === 'insertion' ? 'Insertion placement choices' : 'Sign possibilities'"
+    :aria-label="kind === 'insertion' ? t('chrome.choice.insertionTitle', 'Insertion placement choices') : t('chrome.choice.possibilitiesTitle', 'Sign possibilities')"
     tabindex="-1"
     :style="popupStyle"
     @keydown="onKeyDown"
@@ -39,8 +39,8 @@
         </div>
       </div>
 
-      <div v-if="kind === 'insertion'" class="insertion-compass" aria-label="Insertion direction and enlargement">
-        <div class="compass-grid" role="group" aria-label="Insertion direction">
+      <div v-if="kind === 'insertion'" class="insertion-compass" :aria-label="t('chrome.choice.compassAndEnlarge', 'Insertion direction and enlargement')">
+        <div class="compass-grid" role="group" :aria-label="t('chrome.choice.compassDir', 'Insertion direction')">
           <button
             v-for="cell in compassCells"
             :key="cell.dir"
@@ -62,13 +62,13 @@
         </div>
 
         <div class="compass-steppers">
-          <div class="stepper-row" title="Horizontal enlargement (Alt+Left / Alt+Right)">
+          <div class="stepper-row" :title="t('chrome.choice.enlargeWidthTitle', 'Horizontal enlargement (Alt+Left / Alt+Right)')">
             <span class="stepper-axis">↔</span>
             <button
               type="button"
               class="stepper-btn"
               :disabled="!usesDw || dw <= 0"
-              aria-label="Decrease width enlargement"
+              :aria-label="t('chrome.choice.decWidth', 'Decrease width enlargement')"
               @mousedown.prevent
               @click="$emit('change-enlargement', { deltaDw: -5, deltaDh: 0 })"
             >
@@ -79,7 +79,7 @@
               type="button"
               class="stepper-btn"
               :disabled="!usesDw || dw >= 200"
-              aria-label="Increase width enlargement"
+              :aria-label="t('chrome.choice.incWidth', 'Increase width enlargement')"
               @mousedown.prevent
               @click="$emit('change-enlargement', { deltaDw: 5, deltaDh: 0 })"
             >
@@ -87,13 +87,13 @@
             </button>
           </div>
 
-          <div class="stepper-row" title="Vertical enlargement (Alt+Down / Alt+Up)">
+          <div class="stepper-row" :title="t('chrome.choice.enlargeHeightTitle', 'Vertical enlargement (Alt+Down / Alt+Up)')">
             <span class="stepper-axis">↕</span>
             <button
               type="button"
               class="stepper-btn"
               :disabled="!usesDh || dh <= 0"
-              aria-label="Decrease height enlargement"
+              :aria-label="t('chrome.choice.decHeight', 'Decrease height enlargement')"
               @mousedown.prevent
               @click="$emit('change-enlargement', { deltaDw: 0, deltaDh: -5 })"
             >
@@ -104,7 +104,7 @@
               type="button"
               class="stepper-btn"
               :disabled="!usesDh || dh >= 200"
-              aria-label="Increase height enlargement"
+              :aria-label="t('chrome.choice.incHeight', 'Increase height enlargement')"
               @mousedown.prevent
               @click="$emit('change-enlargement', { deltaDw: 0, deltaDh: 5 })"
             >
@@ -119,6 +119,7 @@
 
 <script setup>
 import { computed, nextTick, onBeforeUpdate, ref, watch } from 'vue'
+import { t } from './i18n.js'
 
 const MAX_COLUMNS = 6
 const MAX_VISIBLE_ROWS = 8
@@ -149,17 +150,17 @@ const emit = defineEmits([
   'change-enlargement',
 ])
 
-const compassCells = [
-  { dir: 'ts', symbol: '↘', keyNum: '7', title: 'Top-Start (7)' },
-  { dir: 't', symbol: '↓', keyNum: '8', title: 'Top (8)' },
-  { dir: 'te', symbol: '↙', keyNum: '9', title: 'Top-End (9)' },
-  { dir: 's', symbol: '→', keyNum: '4', title: 'Start (4)' },
-  { dir: 'c', symbol: '•', keyNum: '5', title: 'Center (5)' },
-  { dir: 'e', symbol: '←', keyNum: '6', title: 'End (6)' },
-  { dir: 'bs', symbol: '↗', keyNum: '1', title: 'Bottom-Start (1)' },
-  { dir: 'b', symbol: '↑', keyNum: '2', title: 'Bottom (2)' },
-  { dir: 'be', symbol: '↖', keyNum: '3', title: 'Bottom-End (3)' },
-]
+const compassCells = computed(() => [
+  { dir: 'ts', symbol: '↘', keyNum: '7', title: t('chrome.choice.dir.ts', 'Top-Start (7)') },
+  { dir: 't', symbol: '↓', keyNum: '8', title: t('chrome.choice.dir.t', 'Top (8)') },
+  { dir: 'te', symbol: '↙', keyNum: '9', title: t('chrome.choice.dir.te', 'Top-End (9)') },
+  { dir: 's', symbol: '→', keyNum: '4', title: t('chrome.choice.dir.s', 'Start (4)') },
+  { dir: 'c', symbol: '•', keyNum: '5', title: t('chrome.choice.dir.c', 'Center (5)') },
+  { dir: 'e', symbol: '←', keyNum: '6', title: t('chrome.choice.dir.e', 'End (6)') },
+  { dir: 'bs', symbol: '↗', keyNum: '1', title: t('chrome.choice.dir.bs', 'Bottom-Start (1)') },
+  { dir: 'b', symbol: '↑', keyNum: '2', title: t('chrome.choice.dir.b', 'Bottom (2)') },
+  { dir: 'be', symbol: '↖', keyNum: '3', title: t('chrome.choice.dir.be', 'Bottom-End (3)') },
+])
 
 const DIGIT_TO_DIR = {
   '1': 'bs',

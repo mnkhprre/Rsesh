@@ -44,6 +44,10 @@ pub(crate) struct GlyphProviderCache {
 
 pub(crate) struct GlyphProviderState(pub(crate) Mutex<GlyphProviderCache>);
 
+pub(crate) fn default_arrow_orientation() -> String {
+    "HORIZONTAL".to_string()
+}
+
 #[derive(Debug, Clone, PartialEq, Eq, serde::Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub(crate) struct UiMenuState {
@@ -53,6 +57,8 @@ pub(crate) struct UiMenuState {
     pub(crate) copy_size: String,
     pub(crate) arrow_policy: String,
     pub(crate) arrow_direction: String,
+    #[serde(default = "default_arrow_orientation")]
+    pub(crate) arrow_orientation: String,
     #[serde(default)]
     pub(crate) last_export_format: Option<String>,
 }
@@ -66,6 +72,7 @@ impl Default for UiMenuState {
             copy_size: "wysiwyg".to_string(),
             arrow_policy: "LOGICAL_SWITCHABLE".to_string(),
             arrow_direction: "LEFT_TO_RIGHT".to_string(),
+            arrow_orientation: default_arrow_orientation(),
             last_export_format: None,
         }
     }
@@ -419,11 +426,13 @@ pub(crate) fn set_ui_locale_command(
         .or_else(|| windows.values().next())
         .map(|w| w.label().to_string());
 
-    if let Some(label) = target_label {
-        if let Ok(guard) = editor_mgr.0.lock() {
-            if let Some(win_state) = guard.get(&label) {
-                crate::editor_commands::sync_editor_menus(&app, win_state);
-            }
+    if let Ok(guard) = editor_mgr.0.lock() {
+        let win_state = target_label
+            .as_deref()
+            .and_then(|label| guard.get(label))
+            .or_else(|| guard.values().next());
+        if let Some(win_state) = win_state {
+            crate::editor_commands::sync_editor_menus(&app, win_state);
         }
     }
 

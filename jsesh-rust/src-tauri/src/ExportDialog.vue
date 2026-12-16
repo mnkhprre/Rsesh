@@ -28,20 +28,20 @@
         <div class="export-options">
           <label v-if="hasSelection" class="preferences-check">
             <input v-model="draft.selectionOnly" type="checkbox" />
-            Export current WYSIWYG selection only
+            {{ t('chrome.export.selectionOnly', 'Export current WYSIWYG selection only') }}
           </label>
 
           <template v-if="draft.format === 'pdf'">
-            <label>Title
+            <label>{{ t('chrome.export.title', 'Title') }}
               <input v-model="draft.title" type="text" />
             </label>
-            <label>Author
+            <label>{{ t('chrome.export.author', 'Author') }}
               <input v-model="draft.author" type="text" />
             </label>
-            <label>Keywords
+            <label>{{ t('chrome.export.keywords', 'Keywords') }}
               <input v-model="draft.keywords" type="text" />
             </label>
-            <label>Page format
+            <label>{{ t('chrome.export.pageFormat', 'Page format') }}
               <select v-model="draft.pageSize" :disabled="draft.encapsulated">
                 <option value="A3">A3</option>
                 <option value="A4">A4</option>
@@ -50,56 +50,56 @@
                 <option value="LEGAL">Legal</option>
               </select>
             </label>
-            <label>Quadrat height (pt)
+            <label>{{ t('chrome.export.quadratHeightPt', 'Quadrat height (pt)') }}
               <input v-model.number="draft.cadratHeight" type="number" min="4" step="1" />
             </label>
-            <label>Scale
+            <label>{{ t('chrome.export.scale', 'Scale') }}
               <input v-model.number="draft.scale" type="number" min="0.25" max="10" step="0.25" />
             </label>
             <label class="preferences-check">
               <input v-model="draft.paginated" type="checkbox" :disabled="draft.encapsulated" />
-              Paginated PDF
+              {{ t('chrome.export.paginatedPdf', 'Paginated PDF') }}
             </label>
             <label class="preferences-check">
               <input v-model="draft.showPageNumbers" type="checkbox" :disabled="draft.encapsulated" />
-              Show page numbers
+              {{ t('chrome.export.showPageNumbers', 'Show page numbers') }}
             </label>
             <label class="preferences-check">
               <input v-model="draft.encapsulated" type="checkbox" />
-              Encapsulated PDF (single page, content bounds)
+              {{ t('chrome.export.encapsulatedPdf', 'Encapsulated PDF (single page, content bounds)') }}
             </label>
             <small class="preferences-note">
-              Paginated source documents use their own page dimensions.
+              {{ t('chrome.export.paginatedNote', 'Paginated source documents use their own page dimensions.') }}
             </small>
           </template>
 
           <template v-else-if="draft.format === 'rtf'">
-            <label>Quadrat height (pt)
+            <label>{{ t('chrome.export.quadratHeightPt', 'Quadrat height (pt)') }}
               <input v-model.number="draft.cadratHeight" type="number" min="4" step="1" />
             </label>
-            <label>RTF picture grouping
+            <label>{{ t('chrome.export.rtfGrouping', 'RTF picture grouping') }}
               <select v-model="draft.rtfMode">
-                <option value="one_large_picture">One large picture</option>
-                <option value="grouped_cadrats">Grouped quadrats</option>
-                <option value="picture_per_cadrat">One picture per quadrat</option>
+                <option value="one_large_picture">{{ t('chrome.export.rtfOneLarge', 'One large picture') }}</option>
+                <option value="grouped_cadrats">{{ t('chrome.export.rtfGrouped', 'Grouped quadrats') }}</option>
+                <option value="picture_per_cadrat">{{ t('chrome.export.rtfPerCadrat', 'One picture per quadrat') }}</option>
               </select>
             </label>
             <label class="preferences-check">
               <input v-model="draft.rtfRespectTextLayout" type="checkbox" />
-              Respect text layout (single picture for RTL / columns)
+              {{ t('chrome.export.rtfRespectLayout', 'Respect text layout (single picture for RTL / columns)') }}
             </label>
           </template>
 
           <template v-else-if="draft.format === 'svg' || draft.format === 'eps' || draft.format === 'html'">
-            <label>Quadrat height (pt)
+            <label>{{ t('chrome.export.quadratHeightPt', 'Quadrat height (pt)') }}
               <input v-model.number="draft.cadratHeight" type="number" min="4" step="1" />
             </label>
-            <label>Scale
+            <label>{{ t('chrome.export.scale', 'Scale') }}
               <input v-model.number="draft.scale" type="number" min="0.25" max="10" step="0.25" />
             </label>
             <label class="preferences-check">
               <input v-model="draft.background" type="checkbox" />
-              Include white background
+              {{ t('chrome.export.whiteBackground', 'Include white background') }}
             </label>
             <template v-if="draft.format === 'svg'">
               <label class="preferences-check">
@@ -143,35 +143,35 @@
           </template>
 
           <template v-else-if="draft.format === 'png' || draft.format === 'jpg'">
-            <label>Quadrat height (px)
+            <label>{{ t('chrome.export.quadratHeightPx', 'Quadrat height (px)') }}
               <input v-model.number="draft.cadratHeight" type="number" min="4" step="1" />
             </label>
-            <label>Scale
+            <label>{{ t('chrome.export.scale', 'Scale') }}
               <input v-model.number="draft.scale" type="number" min="0.5" max="10" step="0.5" />
             </label>
             <label v-if="draft.format === 'png'" class="preferences-check">
               <input v-model="draft.transparent" type="checkbox" />
-              Transparent background
+              {{ t('chrome.export.transparentBackground', 'Transparent background') }}
             </label>
           </template>
 
           <template v-else>
             <label class="preferences-check">
               <input v-model="draft.unicodeControls" type="checkbox" />
-              Include Unicode 17 (UAX #57) format controls
+              {{ t('chrome.export.unicodeControls', 'Include Unicode 17 (UAX #57) format controls') }}
             </label>
             <label class="preferences-check">
               <input v-model="draft.unicodeApproximations" type="checkbox" />
-              Approximate Unicode equivalents
+              {{ t('chrome.export.unicodeApproximations', 'Approximate Unicode equivalents') }}
             </label>
             <label class="preferences-check">
               <input v-model="draft.unicodeRtl" type="checkbox" />
-              Right-to-left order
+              {{ t('chrome.export.unicodeRtl', 'Right-to-left order') }}
             </label>
           </template>
 
           <p class="preferences-note">
-            Rust native exporter generates PDF, RTF, SVG, EPS, PNG, HTML, and Unicode 17 directly.
+            {{ t('chrome.export.nativeNote', 'Rust native exporter generates PDF, RTF, SVG, EPS, PNG, HTML, and Unicode 17 directly.') }}
           </p>
         </div>
       </div>
@@ -184,9 +184,9 @@
           class="tb"
           :disabled="exporting"
           @click="copyUnicode"
-        >Copy Unicode</button>
+        >{{ t('chrome.export.copyUnicode', 'Copy Unicode') }}</button>
         <button class="tb primary" :disabled="exporting" @click="runExport">
-          {{ exporting ? 'Exporting…' : t('file.exportDialog.text', 'Export…') }}
+          {{ exporting ? t('chrome.export.exporting', 'Exporting…') : t('file.exportDialog.text', 'Export…') }}
         </button>
       </div>
     </section>
@@ -212,9 +212,9 @@ const formats = computed(() => [
   { id: 'svg', label: t('export.format.SVG.text', 'SVG'), ext: '.svg' },
   { id: 'eps', label: t('export.format.EPS.text', 'EPS'), ext: '.eps' },
   { id: 'html', label: t('export.format.HTML.text', 'HTML'), ext: '.html' },
-  { id: 'png', label: 'PNG Image', ext: '.png' },
-  { id: 'jpg', label: 'JPEG Image', ext: '.jpg' },
-  { id: 'unicode', label: 'Unicode Text', ext: '.txt' },
+  { id: 'png', label: t('chrome.export.pngImage', 'PNG Image'), ext: '.png' },
+  { id: 'jpg', label: t('chrome.export.jpegImage', 'JPEG Image'), ext: '.jpg' },
+  { id: 'unicode', label: t('chrome.export.unicodeText', 'Unicode Text'), ext: '.txt' },
 ])
 
 const draft = reactive({
@@ -259,18 +259,18 @@ const validateModifierList = (rawList) => {
     const eq = entry.indexOf('=')
     const modifier = eq >= 0 ? entry.slice(0, eq).trim() : entry
     const attribute = eq >= 0 ? entry.slice(eq + 1).trim() : entry.toLowerCase()
-    if (!modifier) return `missing modifier name in "${entry}"`
+    if (!modifier) return t('chrome.export.errMissingModifier', 'missing modifier name in "{0}"', entry)
     if (!/^[a-z][a-z0-9-]*$/.test(attribute)) {
-      return `invalid attribute name "${attribute}" (lower-case letters, digits and '-' only; use name=attribute)`
+      return t('chrome.export.errInvalidAttr', 'invalid attribute name "{0}" (lower-case letters, digits and \'-\' only; use name=attribute)', attribute)
     }
     if (reservedSvgAnnotations.has(attribute)) {
-      return `reserved attribute name "${attribute}"`
+      return t('chrome.export.errReservedAttr', 'reserved attribute name "{0}"', attribute)
     }
     if (seenModifiers.has(modifier)) {
-      return `modifier "${modifier}" listed twice`
+      return t('chrome.export.errDuplicateModifier', 'modifier "{0}" listed twice', modifier)
     }
     if (usedAttributes.has(attribute)) {
-      return `modifiers "${usedAttributes.get(attribute)}" and "${modifier}" both give attribute "${attribute}"`
+      return t('chrome.export.errAttrCollision', 'modifiers "{0}" and "{1}" both give attribute "{2}"', usedAttributes.get(attribute), modifier, attribute)
     }
     seenModifiers.add(modifier)
     usedAttributes.set(attribute, modifier)
@@ -283,7 +283,7 @@ const runExport = () => {
   if (draft.format === 'svg') {
     const modError = validateModifierList(draft.svgAnnotateModifiers)
     if (modError) {
-      localError.value = `Invalid SVG modifier list: ${modError}`
+      localError.value = t('chrome.export.errModifierList', 'Invalid SVG modifier list: {0}', modError)
       return
     }
   }
