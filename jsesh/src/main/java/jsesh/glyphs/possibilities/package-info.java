@@ -20,6 +20,6 @@
 ///   A source whose proposals depend on what the others propose is written as a
 ///   decorator instead ([jsesh.document.embeddedsigns.EmbeddedSignPossibilityRepository]).
 ///
-/// To add a source: implement `PossibilityRepository` and add it to the
-/// composite built by [jsesh.defaults.HieroglyphResourcesBuilder].
+/// To add a source: implement `PossibilityRepository` and combine it with
+/// [jsesh.glyphs.possibilities.CompositePossibilityRepository].
 package jsesh.glyphs.possibilities;

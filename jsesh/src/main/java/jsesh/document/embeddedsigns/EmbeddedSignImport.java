@@ -14,9 +14,9 @@ import java.util.Map;
 /// built by [EmbeddedSignList#planImport(java.util.Collection)], which
 /// changes nothing.
 ///
-/// The caller renames the codes of the incoming text with [#renaming()]
-/// (see [jsesh.model.tools.SignCodeRenamer]), inserts it, and only then
-/// calls [#commit()], so that a refused insertion adds no sign.
+/// The caller renames the codes of the incoming text with [#renaming()],
+/// inserts it, and only then calls [#commit()], so that a refused
+/// insertion adds no sign.
 public final class EmbeddedSignImport {
 
     private final EmbeddedSignList target;

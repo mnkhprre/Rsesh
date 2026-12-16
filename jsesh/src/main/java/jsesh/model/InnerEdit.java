@@ -14,8 +14,7 @@ import java.util.Optional;
 ///
 /// The gaps between the quadrats of a cartouche or of a sub-quadrat are not
 /// inner positions: they belong to an editing scope ([TextScope]), which is
-/// edited like the top level of the text (see
-/// `jsesh.document.EditingScope`). The operations below refuse them. They
+/// edited like the top level of the text. The operations below refuse them. They
 /// work, however, inside a quadrat of such a scope.
 ///
 /// The text itself is never modified. Each operation computes the new version

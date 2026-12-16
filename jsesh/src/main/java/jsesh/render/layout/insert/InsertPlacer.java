@@ -18,8 +18,8 @@ import jsesh.render.view.MDCView;
 
 /// Places the inserted element of an insertion, given the laid-out views of its two parts.
 ///
-/// This is the geometric heart of the layout of `%insert`, shared by
-/// `jsesh.render.layout.Layout` and by [InsertionRanker].
+/// This is the geometric heart of the layout of `%insert`, used by
+/// `jsesh.render.layout.Layout`.
 ///
 /// The result is given in *drawing* coordinates, as the signs are drawn: in
 /// right-to-left text, "start" is on the right.

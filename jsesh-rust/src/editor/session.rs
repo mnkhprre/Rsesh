@@ -335,13 +335,16 @@ impl EditorSession {
             return EditorChange { layout: false };
         }
         self.granularity = next;
-        if !enabled && !self.is_in_scope_gap() {
-            let scope = self.active_scope_path();
-            let q = self.caret_path.get(scope.len()).copied().unwrap_or(0);
-            let mut snapped = scope;
-            snapped.push(q);
-            self.caret_path = canonicalize_path(&self.text, &snapped, self.granularity);
-            self.mark_path = None;
+        if !enabled {
+            let snapped = canonicalize_path(&self.text, &self.caret_path, self.granularity);
+            if snapped != self.caret_path {
+                self.caret_path = snapped;
+                self.mark_path = None;
+            } else if let Some(mark) = self.mark_path.as_ref() {
+                if canonicalize_path(&self.text, mark, self.granularity) != *mark {
+                    self.mark_path = None;
+                }
+            }
         }
         self.retry = None;
         EditorChange { layout: true }
@@ -4377,5 +4380,40 @@ mod hierarchical_tests {
         let cl_after = collect_all_stops(s.text(), CaretGranularity::Inner);
         assert!(cl_after.contains(&vec![0, 0, 0, 1]));
         assert!(!cl_after.contains(&vec![0, 0, 0, 2]));
+    }
+
+    #[test]
+    fn disabling_inner_cursor_snaps_out_of_non_quadrat_scopes() {
+        let mut s = EditorSession::new();
+
+        // SubCadrat gap is only reachable in Inner mode; disabling inner cursor snaps out to [0].
+        assert!(s.set_mdc("(A1-B1)-C1", false));
+        s.set_inner_cursor(true);
+        s.move_caret_path(vec![0, 0, 0, 0, 1], false);
+        s.move_caret_path(vec![0, 0, 0, 0, 2], true);
+        assert!(s.is_in_scope_gap());
+        s.set_inner_cursor(false);
+        assert_eq!(s.caret_path(), &[0]);
+        assert!(s.mark_path().is_none());
+
+        // Insert/Stack gaps also snap out to enclosing Quadrat stop.
+        assert!(s.set_mdc("A1-%insert[dir=e](B1-C1,D1)-E1", false));
+        s.set_inner_cursor(true);
+        s.move_caret_path(vec![1, 0, 0, 0, 1], false);
+        s.set_inner_cursor(false);
+        assert_eq!(s.caret_path(), &[1]);
+
+        assert!(s.set_mdc("A1-%stack(p,t)-E1", false));
+        s.set_inner_cursor(true);
+        s.move_caret_path(vec![1, 0, 0, 0, 1], false);
+        s.set_inner_cursor(false);
+        assert_eq!(s.caret_path(), &[1]);
+
+        // Cartouche and Zone gaps stay reachable in Quadrat mode.
+        assert!(s.set_mdc("<-A1-B1->", false));
+        s.set_inner_cursor(true);
+        s.move_caret_path(vec![0, 0, 1], false);
+        s.set_inner_cursor(false);
+        assert_eq!(s.caret_path(), &[0, 0, 1]);
     }
 }

@@ -53,15 +53,6 @@ running log of layering fixes) live in
 `00_Documents/documentation/jsesh-package-dependencies.md` — treat that file
 as the source of truth for which package may depend on which.
 
-**Embedding note:** `jsesh.defaults.UserFontDirectoryManager` is the only class
-in `jsesh.defaults` that touches `java.util.prefs`. A library embedder that
-doesn't want JSesh's own preference tree can ignore it and call
-`HieroglyphResourcesBuilder.buildFull(DirectoryReference, Glossary)` directly with
-a bare `DirectoryReference`/`Glossary`. Conversely, `buildFullFromUserPreferences()`
-is the one-line convenience for embedders who *do* want "use it like JSesh
-itself" (reads the user's font directory and glossary from prefs for you). See
-`00_Documents/documentation/programmer_documentation.md` §11.
-
 ### Document Model (`jsesh.model`)
 
 The model is a tree (`HieroglyphicText` → `TopItem`s such as `Cadrat`, `Cartouche`, `LineBreak` → `HBox` → `HorizontalListElement`s: `Hieroglyph`, `InnerGroup`, `ComplexLigature`) with visitor and observer patterns. `Zone` (`%zone[...](...)`) is a `TopItem` with its own layout area; its `ZoneContent` is an item sequence of `TopItem`s, so zones can nest. `AbsoluteTab` (`?N`) and `Tab` (`%tab`, dynamic tab stops) are also `TopItem`s, as are `HRule` and `RunningAnnotation` (`%haplography`, `%lacuna`: a line along the text, possibly filling its tab cell).
@@ -81,7 +72,7 @@ The model is a tree (`HieroglyphicText` → `TopItem`s such as `Cadrat`, `Cartou
 
 - `jsesh.glyphs.signdata.HieroglyphDatabase` — abstraction for querying ~6500 Egyptian signs
 - `ManuelDeCodage` / `GardinerCode` (in `jsesh.signcodes`, a separate top-level package, not under `jsesh.glyphs`) — Gardiner sign code system (standard Egyptology codes like `A1`, `G17`)
-- `jsesh.glyphs.fonts` — shape repositories (`PredefinedFonts`, `DirectoryHieroglyphShapeRepository`, `CompositeHieroglyphShapeRepository`, `ResourcesHieroglyphicShapeRepository`)
+- `jsesh.glyphs.fonts` — shape repositories (`PredefinedFonts`, `CompositeHieroglyphShapeRepository`, `ResourcesHieroglyphicShapeRepository`)
 - `jsesh.glyphs.signsource` — importers reading sign shapes from SVG, TTF, BZR and TML
 
 **Resources caveat:** `EmbeddedGlyphsPathResources` and `MdcUnicodeTable` load

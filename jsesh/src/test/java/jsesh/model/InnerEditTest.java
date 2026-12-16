@@ -125,7 +125,7 @@ class InnerEditTest {
 
     @Test
     void gapsOfACartoucheAreNotInnerPositions() throws Exception {
-        // They are edited as a scope (jsesh.document.EditingScope).
+        // They are edited as a scope (TextScope).
         HieroglyphicText t = parse("<-A1-B1->");
         assertTrue(new InnerEdit(t, p(0, 0, 0, 0, 1)).insertSign(new Hieroglyph("C1")).isEmpty());
         assertTrue(new InnerEdit(t, p(0, 0, 0, 0, 1)).deleteBefore().isEmpty());
