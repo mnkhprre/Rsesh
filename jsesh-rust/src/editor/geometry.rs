@@ -6,7 +6,7 @@ use crate::editor::session::{
     collect_all_stops, is_virtual_cadrat_item, CaretGranularity, EditorSession,
 };
 use crate::model::{HieroglyphicText, TextDirection, TextOrientation, TopItem};
-use crate::render::text::alphabetic_chars_from_mdc;
+use crate::render::text::{alphabetic_chars_from_mdc, is_run_right_to_left};
 use crate::render::view::{MDCView, Rect, ViewModel};
 use crate::render::LaidOutText;
 
@@ -17,6 +17,16 @@ pub struct Area {
     pub y: f64,
     pub width: f64,
     pub height: f64,
+}
+
+/// A cursor line segment in CSS pixels (`CursorShape` in `CursorLocator`).
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct CaretLine {
+    pub x1: f64,
+    pub y1: f64,
+    pub x2: f64,
+    pub y2: f64,
+    pub wide: bool,
 }
 
 /// How the text flows.
@@ -208,6 +218,22 @@ fn unwrap_to_cadrat_view<'a>(view: &'a MDCView, tr: ViewTransform) -> (&'a MDCVi
     (view, tr)
 }
 
+fn unwrap_synthetic_element_view<'a>(
+    view: &'a MDCView,
+    tr: ViewTransform,
+) -> Option<(&'a MDCView, ViewTransform)> {
+    if !matches!(view.model, ViewModel::Cadrat { .. }) || view.subviews.is_empty() {
+        return None;
+    }
+    let (_, hbox_tr) = tr.child_area_and_transform(view, 0);
+    let hbox_view = &view.subviews[0];
+    if hbox_view.subviews.is_empty() {
+        return None;
+    }
+    let (_, el_tr) = hbox_tr.child_area_and_transform(hbox_view, 0);
+    Some((&hbox_view.subviews[0], el_tr))
+}
+
 fn unwrap_to_cartouche_content_view<'a>(
     item: &TopItem,
     view: &'a MDCView,
@@ -293,6 +319,77 @@ fn resolve_scope_view<'a>(
                 let (list_view, list_tr) =
                     unwrap_to_cartouche_content_view(item, item_view, *item_tr)?;
                 items = &c.text.top_items;
+                view = list_view;
+                tr = list_tr;
+                flow = flow_for_view(view, flow);
+            }
+            TopItem::SubCadrat(s) => {
+                if *scope_path.get(idx)? != 0 {
+                    return None;
+                }
+                idx += 1;
+                let (el_view, el_tr) = unwrap_synthetic_element_view(item_view, *item_tr)?;
+                if !matches!(el_view.model, ViewModel::SubCadrat) || el_view.subviews.is_empty() {
+                    return None;
+                }
+                let (_, list_tr) = el_tr.child_area_and_transform(el_view, 0);
+                items = &s.content;
+                view = &el_view.subviews[0];
+                tr = list_tr;
+                flow = flow_for_view(view, flow);
+            }
+            TopItem::Philology(p) => {
+                if *scope_path.get(idx)? != 0 {
+                    return None;
+                }
+                idx += 1;
+                let (el_view, el_tr) = unwrap_synthetic_element_view(item_view, *item_tr)?;
+                if !matches!(el_view.model, ViewModel::Philology(_)) || el_view.subviews.is_empty()
+                {
+                    return None;
+                }
+                let (_, list_tr) = el_tr.child_area_and_transform(el_view, 0);
+                items = &p.content;
+                view = &el_view.subviews[0];
+                tr = list_tr;
+                flow = flow_for_view(view, flow);
+            }
+            TopItem::Insert(ins) => {
+                let slot = *scope_path.get(idx)?;
+                if slot >= 2 {
+                    return None;
+                }
+                idx += 1;
+                let (el_view, el_tr) = unwrap_synthetic_element_view(item_view, *item_tr)?;
+                let sub_view = el_view.subviews.get(slot)?;
+                let (_, sub_tr) = el_tr.child_area_and_transform(el_view, slot);
+                let list_view = sub_view.subviews.first()?;
+                let (_, list_tr) = sub_tr.child_area_and_transform(sub_view, 0);
+                items = if slot == 0 {
+                    &ins.first_items
+                } else {
+                    &ins.second_items
+                };
+                view = list_view;
+                tr = list_tr;
+                flow = flow_for_view(view, flow);
+            }
+            TopItem::Stack(st) => {
+                let slot = *scope_path.get(idx)?;
+                if slot >= 2 {
+                    return None;
+                }
+                idx += 1;
+                let (el_view, el_tr) = unwrap_synthetic_element_view(item_view, *item_tr)?;
+                let sub_view = el_view.subviews.get(slot)?;
+                let (_, sub_tr) = el_tr.child_area_and_transform(el_view, slot);
+                let list_view = sub_view.subviews.first()?;
+                let (_, list_tr) = sub_tr.child_area_and_transform(sub_view, 0);
+                items = if slot == 0 {
+                    &st.first_items
+                } else {
+                    &st.second_items
+                };
                 view = list_view;
                 tr = list_tr;
                 flow = flow_for_view(view, flow);
@@ -412,6 +509,45 @@ pub fn item_areas_for_scope(
     )
 }
 
+fn is_comment_item(item: &TopItem) -> bool {
+    matches!(item, TopItem::AlphabeticText(t) if t.script.as_deref() == Some("+"))
+}
+
+fn is_non_layout_item(item: &TopItem, area: Area) -> bool {
+    matches!(item, TopItem::Other)
+        || is_comment_item(item)
+        || (area.width <= 0.0 && area.height <= 0.0)
+}
+
+fn is_non_highlight_item(item: &TopItem, area: Area) -> bool {
+    item.is_break()
+        || matches!(item, TopItem::Tab(_) | TopItem::AbsoluteTab(_) | TopItem::Other)
+        || is_comment_item(item)
+        || area.width <= 0.0
+        || area.height <= 0.0
+}
+
+fn same_row_or_column(a: Area, b: Area, vertical: bool) -> bool {
+    if vertical {
+        a.x.max(b.x) < (a.x + a.width).min(b.x + b.width)
+    } else {
+        a.y.max(b.y) < (a.y + a.height).min(b.y + b.height)
+    }
+}
+
+fn union_area(a: Area, b: Area) -> Area {
+    let x1 = a.x.min(b.x);
+    let y1 = a.y.min(b.y);
+    let x2 = (a.x + a.width).max(b.x + b.width);
+    let y2 = (a.y + a.height).max(b.y + b.height);
+    Area {
+        x: x1,
+        y: y1,
+        width: x2 - x1,
+        height: y2 - y1,
+    }
+}
+
 /// Selection highlight boxes for the active session scope using a cached root `MDCView`.
 pub fn selection_boxes_for_view(
     session: &EditorSession,
@@ -423,18 +559,47 @@ pub fn selection_boxes_for_view(
     if end <= start {
         return Vec::new();
     }
-    let areas = item_areas_for_scope_with_view(
+    let base_flow = TextFlow {
+        vertical: session.is_vertical(),
+        right_to_left: session.is_right_to_left(),
+    };
+    let Some((items, scope_view, scope_tr, scope_flow)) = resolve_scope_view(
         session.text(),
         &scope_path,
         root_view,
         standard_sign_height,
         cadrat_height,
-    );
-    if start < areas.len() {
-        areas[start..end.min(areas.len())].to_vec()
-    } else {
-        Vec::new()
+        base_flow,
+    ) else {
+        return Vec::new();
+    };
+    if start >= items.len() {
+        return Vec::new();
     }
+    let entries = scope_items_areas_and_views(items, scope_view, scope_tr);
+    let last = end.min(items.len()).min(entries.len());
+    let mut result = Vec::new();
+    let mut current: Option<Area> = None;
+    for i in start..last {
+        let area = entries[i].0;
+        if is_non_highlight_item(&items[i], area) {
+            continue;
+        }
+        match current {
+            Some(acc) if same_row_or_column(acc, area, scope_flow.vertical) => {
+                current = Some(union_area(acc, area));
+            }
+            Some(acc) => {
+                result.push(acc);
+                current = Some(area);
+            }
+            None => current = Some(area),
+        }
+    }
+    if let Some(acc) = current {
+        result.push(acc);
+    }
+    result
 }
 
 /// Selection highlight boxes for the active session scope.
@@ -518,6 +683,94 @@ fn point_to_area_dist_sq(a: Area, x: f64, y: f64) -> f64 {
     dx * dx + dy * dy
 }
 
+fn is_alphabetic_rtl(t: &crate::model::AlphabeticText) -> bool {
+    let chars = alphabetic_chars_from_mdc(t.script.as_deref().unwrap_or("l"), &t.text, t.state);
+    let pieces: Vec<String> = chars
+        .iter()
+        .filter_map(|c| char::from_u32(c.code_point).map(|ch| ch.to_string()))
+        .collect();
+    is_run_right_to_left(&pieces)
+}
+
+fn column_gap(
+    items: &[TopItem],
+    areas: &[Area],
+    x: f64,
+    y: f64,
+    small_skip_px: f64,
+) -> Option<usize> {
+    let count = items.len().min(areas.len());
+    let mut start = 0usize;
+    while start < count {
+        let mut end = start;
+        let mut min_x = f64::INFINITY;
+        let mut max_x = f64::NEG_INFINITY;
+        let mut has_visible = false;
+        while end < count && !items[end].is_break() {
+            if !is_non_layout_item(&items[end], areas[end]) {
+                let b = areas[end];
+                min_x = min_x.min(b.x);
+                max_x = max_x.max(b.x + b.width + small_skip_px);
+                has_visible = true;
+            }
+            end += 1;
+        }
+        if has_visible && x >= min_x && x < max_x {
+            for j in start..end {
+                if !is_non_layout_item(&items[j], areas[j]) && areas[j].y > y {
+                    return Some(j);
+                }
+            }
+            return Some(end);
+        }
+        start = end + 1;
+    }
+    None
+}
+
+fn gap_nearest(items: &[TopItem], areas: &[Area], x: f64, y: f64, flow: TextFlow) -> usize {
+    let mut gap = 0usize;
+    for (i, a) in areas.iter().enumerate() {
+        if items.get(i).is_some_and(|it| is_non_layout_item(it, *a)) {
+            continue;
+        }
+        let cx = a.x + a.width / 2.0;
+        let cy = a.y + a.height / 2.0;
+        let before = if flow.vertical {
+            cy < y
+        } else if !flow.right_to_left {
+            cx < x
+        } else {
+            cx > x
+        };
+        if before {
+            gap = i + 1;
+        }
+    }
+    gap
+}
+
+fn gap_on_item(item: &TopItem, area: Area, i: usize, x: f64, y: f64, flow: TextFlow) -> usize {
+    let (horizontal, left_to_right) = match item {
+        TopItem::AlphabeticText(t) if t.script.as_deref() != Some("+") => {
+            (true, !is_alphabetic_rtl(t))
+        }
+        _ => (!flow.vertical, !flow.right_to_left),
+    };
+    if horizontal {
+        let first_half = x < area.x + area.width / 2.0;
+        if first_half == left_to_right {
+            i
+        } else {
+            i + 1
+        }
+    } else if y < area.y + area.height / 2.0 {
+        i
+    } else {
+        i + 1
+    }
+}
+
 fn position_at_in_scope(
     text: &HieroglyphicText,
     items: &[TopItem],
@@ -538,130 +791,244 @@ fn position_at_in_scope(
         p.push(0);
         return p;
     }
+    let nested = !scope_prefix.is_empty()
+        && !matches!(
+            view.model,
+            ViewModel::HieroglyphicText | ViewModel::ZoneContent(_)
+        );
+    let unit_px = tr.sx * view.x_scale * (standard_sign_height / 18.0);
+    let unit_py = tr.sy * view.y_scale * (standard_sign_height / 18.0);
+    let small_skip_px = 2.0 * unit_px;
+    let small_skip_py = 2.0 * unit_py;
+    let max_cadrat_width_px = 22.0 * unit_px;
+
     let entries = scope_items_areas_and_views(items, view, tr);
     let areas: Vec<Area> = entries.iter().map(|(a, _)| *a).collect();
-    let local = position_at(&areas, x, y, flow);
-    let candidate_idx = local.min(items.len().saturating_sub(1));
-    let closest_idx = {
-        let mut best = candidate_idx;
-        let mut best_d = f64::INFINITY;
-        for (i, a) in areas.iter().enumerate() {
-            let d = point_to_area_dist_sq(*a, x, y);
-            if d < best_d {
-                best_d = d;
-                best = i;
-            }
-        }
-        best
+    let in_column = if !nested && flow.vertical {
+        column_gap(items, &areas, x, y, small_skip_px)
+    } else {
+        None
     };
 
-    if let Some((area, Some((item_view, item_tr)))) = entries.get(closest_idx) {
-        if point_in_area(*area, x, y) {
-            match &items[closest_idx] {
-                TopItem::Zone(z) => {
-                    if let Some((zc_view, zc_tr)) =
-                        unwrap_to_cartouche_content_view(&items[closest_idx], item_view, *item_tr)
-                    {
-                        let inner_area = zc_tr.container_area(zc_view);
-                        let margin = (area.width.min(area.height) * 0.12).clamp(2.0, 6.0);
-                        let strictly_inside = x > area.x + margin
-                            && x < area.x + area.width - margin
-                            && y > area.y + margin
-                            && y < area.y + area.height - margin;
-                        if strictly_inside || point_in_area(inner_area, x, y) {
-                            let mut next_prefix = scope_prefix.to_vec();
-                            next_prefix.push(closest_idx);
-                            next_prefix.push(0);
-                            let z_flow = flow_for_view(zc_view, flow);
-                            return position_at_in_scope(
-                                text,
-                                &z.content.items,
-                                &next_prefix,
-                                zc_view,
-                                zc_tr,
-                                x,
-                                y,
-                                z_flow,
-                                root_view,
-                                standard_sign_height,
-                                cadrat_height,
-                                origin,
-                                inner_cursor,
-                            );
-                        }
-                    }
-                }
-                TopItem::Cartouche(c) => {
-                    if let Some((list_view, list_tr)) =
-                        unwrap_to_cartouche_content_view(&items[closest_idx], item_view, *item_tr)
-                    {
-                        let inner_area = list_tr.container_area(list_view);
-                        if point_in_area(inner_area, x, y) {
-                            let mut next_prefix = scope_prefix.to_vec();
-                            next_prefix.push(closest_idx);
-                            next_prefix.push(0);
-                            let c_flow = flow_for_view(list_view, flow);
-                            return position_at_in_scope(
-                                text,
-                                &c.text.top_items,
-                                &next_prefix,
-                                list_view,
-                                list_tr,
-                                x,
-                                y,
-                                c_flow,
-                                root_view,
-                                standard_sign_height,
-                                cadrat_height,
-                                origin,
-                                inner_cursor,
-                            );
-                        }
-                    }
-                }
-                item if inner_cursor
-                    && (matches!(item, TopItem::Cadrat(_)) || is_virtual_cadrat_item(item)) =>
-                {
-                    let mut item_prefix = scope_prefix.to_vec();
-                    item_prefix.push(closest_idx);
-                    let stops = collect_all_stops(text, CaretGranularity::Inner);
-                    let mut best_stop: Option<Vec<usize>> = None;
-                    let mut best_d = f64::INFINITY;
-                    for stop in stops {
-                        if stop.starts_with(&item_prefix)
-                            || (stop == item_prefix)
-                            || (stop.len() == scope_prefix.len() + 1
-                                && stop.starts_with(scope_prefix)
-                                && (stop[scope_prefix.len()] == closest_idx
-                                    || stop[scope_prefix.len()] == closest_idx + 1))
+    for i in 0..items.len() {
+        let a = areas[i];
+        let item = &items[i];
+        if !item.is_break()
+            && !is_non_layout_item(item, a)
+            && x >= a.x
+            && y >= a.y
+            && x < a.x + a.width + small_skip_px
+            && y < a.y + a.height + small_skip_py
+        {
+            if let Some((_, Some((item_view, item_tr)))) = entries.get(i) {
+                match item {
+                    TopItem::Zone(z) => {
+                        if let Some((zc_view, zc_tr)) =
+                            unwrap_to_cartouche_content_view(item, item_view, *item_tr)
                         {
-                            let c_area = caret_area_for_path_with_view(
-                                text,
-                                &stop,
-                                root_view,
-                                standard_sign_height,
-                                flow,
-                                cadrat_height,
-                                origin,
-                            );
-                            let d = point_to_area_dist_sq(c_area, x, y);
-                            if d < best_d {
-                                best_d = d;
-                                best_stop = Some(stop);
+                            let inner_area = zc_tr.container_area(zc_view);
+                            if point_in_area(inner_area, x, y) {
+                                let mut next_prefix = scope_prefix.to_vec();
+                                next_prefix.push(i);
+                                next_prefix.push(0);
+                                let z_flow = flow_for_view(zc_view, flow);
+                                return position_at_in_scope(
+                                    text,
+                                    &z.content.items,
+                                    &next_prefix,
+                                    zc_view,
+                                    zc_tr,
+                                    x,
+                                    y,
+                                    z_flow,
+                                    root_view,
+                                    standard_sign_height,
+                                    cadrat_height,
+                                    origin,
+                                    inner_cursor,
+                                );
                             }
                         }
                     }
-                    if let Some(stop) = best_stop {
-                        return stop;
+                    TopItem::Cartouche(c) => {
+                        if let Some((list_view, list_tr)) =
+                            unwrap_to_cartouche_content_view(item, item_view, *item_tr)
+                        {
+                            let inner_area = list_tr.container_area(list_view);
+                            if point_in_area(inner_area, x, y) {
+                                let mut next_prefix = scope_prefix.to_vec();
+                                next_prefix.push(i);
+                                next_prefix.push(0);
+                                let c_flow = flow_for_view(list_view, flow);
+                                return position_at_in_scope(
+                                    text,
+                                    &c.text.top_items,
+                                    &next_prefix,
+                                    list_view,
+                                    list_tr,
+                                    x,
+                                    y,
+                                    c_flow,
+                                    root_view,
+                                    standard_sign_height,
+                                    cadrat_height,
+                                    origin,
+                                    inner_cursor,
+                                );
+                            }
+                        }
                     }
+                    TopItem::Cadrat(c) if !inner_cursor => {
+                        if matches!(item_view.model, ViewModel::Cadrat { .. }) {
+                            for (r, hbox_view) in item_view.subviews.iter().enumerate() {
+                                let (_, hbox_tr) = item_tr.child_area_and_transform(item_view, r);
+                                for (e, el_view) in hbox_view.subviews.iter().enumerate() {
+                                    let el = if !c.h_boxes.is_empty() {
+                                        c.h_boxes.get(r).and_then(|hb| hb.elements.get(e))
+                                    } else if r == 0 {
+                                        c.children.get(e)
+                                    } else {
+                                        None
+                                    };
+                                    if let Some(TopItem::Cartouche(cart)) = el {
+                                        if matches!(el_view.model, ViewModel::Cartouche(_))
+                                            && !el_view.subviews.is_empty()
+                                        {
+                                            let (_, el_tr) =
+                                                hbox_tr.child_area_and_transform(hbox_view, e);
+                                            let (_, list_tr) =
+                                                el_tr.child_area_and_transform(el_view, 0);
+                                            let list_view = &el_view.subviews[0];
+                                            if point_in_area(list_tr.container_area(list_view), x, y)
+                                            {
+                                                let mut next_prefix = scope_prefix.to_vec();
+                                                next_prefix.extend_from_slice(&[i, r, e, 0]);
+                                                let c_flow = flow_for_view(list_view, flow);
+                                                return position_at_in_scope(
+                                                    text,
+                                                    &cart.text.top_items,
+                                                    &next_prefix,
+                                                    list_view,
+                                                    list_tr,
+                                                    x,
+                                                    y,
+                                                    c_flow,
+                                                    root_view,
+                                                    standard_sign_height,
+                                                    cadrat_height,
+                                                    origin,
+                                                    inner_cursor,
+                                                );
+                                            }
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                    }
+                    other
+                        if inner_cursor
+                            && (matches!(other, TopItem::Cadrat(_))
+                                || is_virtual_cadrat_item(other))
+                            && point_in_area(a, x, y) =>
+                    {
+                        let mut item_prefix = scope_prefix.to_vec();
+                        item_prefix.push(i);
+                        let stops = collect_all_stops(text, CaretGranularity::Inner);
+                        let mut best_stop: Option<Vec<usize>> = None;
+                        let mut best_d = f64::INFINITY;
+                        for stop in stops {
+                            if stop.starts_with(&item_prefix)
+                                || (stop == item_prefix)
+                                || (stop.len() == scope_prefix.len() + 1
+                                    && stop.starts_with(scope_prefix)
+                                    && (stop[scope_prefix.len()] == i
+                                        || stop[scope_prefix.len()] == i + 1))
+                            {
+                                let c_area = caret_area_for_path_with_view(
+                                    text,
+                                    &stop,
+                                    root_view,
+                                    standard_sign_height,
+                                    flow,
+                                    cadrat_height,
+                                    origin,
+                                );
+                                let d = point_to_area_dist_sq(c_area, x, y);
+                                if d < best_d {
+                                    best_d = d;
+                                    best_stop = Some(stop);
+                                }
+                            }
+                        }
+                        if let Some(stop) = best_stop {
+                            return stop;
+                        }
+                    }
+                    _ => {}
                 }
-                _ => {}
+            }
+            let mut out = scope_prefix.to_vec();
+            out.push(gap_on_item(item, a, i, x, y, flow));
+            return out;
+        } else if !nested && in_column.is_none() {
+            if item.is_break() {
+                if !flow.vertical
+                    && matches!(item, TopItem::LineBreak(_))
+                    && a.height > 0.0
+                    && y >= a.y
+                    && y < a.y + a.height + small_skip_py
+                    && ((!flow.right_to_left && x >= a.x) || (flow.right_to_left && x <= a.x))
+                {
+                    let mut out = scope_prefix.to_vec();
+                    out.push(i);
+                    return out;
+                }
+            } else if !is_non_layout_item(item, a) {
+                if !flow.vertical {
+                    if a.y > y {
+                        let pos = if i > 0 && items[i - 1].is_break() {
+                            i - 1
+                        } else {
+                            i
+                        };
+                        let mut out = scope_prefix.to_vec();
+                        out.push(pos);
+                        return out;
+                    }
+                    if y >= a.y
+                        && y < a.y + a.height + small_skip_py
+                        && ((!flow.right_to_left && x < a.x)
+                            || (flow.right_to_left && x >= a.x + a.width + small_skip_px))
+                    {
+                        let mut out = scope_prefix.to_vec();
+                        out.push(i);
+                        return out;
+                    }
+                } else if !flow.right_to_left {
+                    if a.x > x {
+                        let mut out = scope_prefix.to_vec();
+                        out.push(i);
+                        return out;
+                    }
+                } else if a.x + max_cadrat_width_px < x {
+                    let mut out = scope_prefix.to_vec();
+                    out.push(i);
+                    return out;
+                }
             }
         }
     }
 
+    let pos = if let Some(c) = in_column {
+        c
+    } else if nested {
+        gap_nearest(items, &areas, x, y, flow)
+    } else {
+        items.len()
+    };
     let mut out = scope_prefix.to_vec();
-    out.push(local);
+    out.push(pos);
     out
 }
 
@@ -787,6 +1154,591 @@ pub fn caret_area(
     }
 }
 
+fn caret_line_to_area(line: CaretLine, min_len: f64) -> Area {
+    if (line.x1 - line.x2).abs() <= 1e-6 {
+        let y = line.y1.min(line.y2);
+        let h = (line.y2 - line.y1).abs().max(min_len * 0.5);
+        Area {
+            x: line.x1 - CARET_THICKNESS / 2.0,
+            y,
+            width: CARET_THICKNESS,
+            height: h,
+        }
+    } else {
+        let x = line.x1.min(line.x2);
+        let w = (line.x2 - line.x1).abs().max(min_len * 0.5);
+        Area {
+            x,
+            y: line.y1 - CARET_THICKNESS / 2.0,
+            width: w,
+            height: CARET_THICKNESS,
+        }
+    }
+}
+
+fn in_gap(c: f64, min1: f64, max1: f64, min2: f64, max2: f64) -> bool {
+    let eps = 1e-6;
+    if max1 <= min2 + eps {
+        return c >= max1 - eps && c <= min2 + eps;
+    }
+    if max2 <= min1 + eps {
+        return c >= max2 - eps && c <= min1 + eps;
+    }
+    true
+}
+
+fn overlap(a1: f64, a2: f64, b1: f64, b2: f64) -> bool {
+    a1.min(a2).max(b1.min(b2)) < a1.max(a2).min(b1.max(b2))
+}
+
+fn is_vertical_line(l: CaretLine) -> bool {
+    (l.x1 - l.x2).abs() <= 1e-9
+}
+
+fn is_horizontal_line(l: CaretLine) -> bool {
+    (l.y1 - l.y2).abs() <= 1e-9
+}
+
+fn merged_line(end: CaretLine, start: CaretLine, end_bounds: Area, start_bounds: Area) -> Option<CaretLine> {
+    if is_vertical_line(end) && is_vertical_line(start) {
+        if !in_gap(
+            end.x1,
+            end_bounds.x,
+            end_bounds.x + end_bounds.width,
+            start_bounds.x,
+            start_bounds.x + start_bounds.width,
+        ) || !in_gap(
+            start.x1,
+            end_bounds.x,
+            end_bounds.x + end_bounds.width,
+            start_bounds.x,
+            start_bounds.x + start_bounds.width,
+        ) {
+            return None;
+        }
+        if !overlap(end.y1, end.y2, start.y1, start.y2) {
+            return None;
+        }
+        let x = (end.x1 + start.x1) / 2.0;
+        return Some(CaretLine {
+            x1: x,
+            y1: end.y1.min(start.y1),
+            x2: x,
+            y2: end.y2.max(start.y2),
+            wide: end.wide,
+        });
+    }
+    if is_horizontal_line(end) && is_horizontal_line(start) {
+        if !in_gap(
+            end.y1,
+            end_bounds.y,
+            end_bounds.y + end_bounds.height,
+            start_bounds.y,
+            start_bounds.y + start_bounds.height,
+        ) || !in_gap(
+            start.y1,
+            end_bounds.y,
+            end_bounds.y + end_bounds.height,
+            start_bounds.y,
+            start_bounds.y + start_bounds.height,
+        ) {
+            return None;
+        }
+        if !overlap(end.x1, end.x2, start.x1, start.x2) {
+            return None;
+        }
+        let y = (end.y1 + start.y1) / 2.0;
+        return Some(CaretLine {
+            x1: end.x1.min(start.x1),
+            y1: y,
+            x2: end.x2.max(start.x2),
+            y2: y,
+            wide: end.wide,
+        });
+    }
+    None
+}
+
+fn line_next_to_item(
+    item: &TopItem,
+    area: Area,
+    after: bool,
+    flow: TextFlow,
+    max_cadrat_height_px: f64,
+    max_cadrat_width_px: f64,
+) -> CaretLine {
+    let (horizontal_cursor, left_to_right, cursor_height) = match item {
+        TopItem::AlphabeticText(t) if t.script.as_deref() != Some("+") => {
+            (true, !is_alphabetic_rtl(t), area.height)
+        }
+        _ => (!flow.vertical, !flow.right_to_left, max_cadrat_height_px),
+    };
+    if horizontal_cursor {
+        let x = if after == left_to_right {
+            area.x + area.width
+        } else {
+            area.x
+        };
+        CaretLine {
+            x1: x,
+            y1: area.y,
+            x2: x,
+            y2: area.y + cursor_height,
+            wide: true,
+        }
+    } else {
+        let y = if after {
+            area.y + area.height
+        } else {
+            area.y
+        };
+        CaretLine {
+            x1: area.x,
+            y1: y,
+            x2: area.x + max_cadrat_width_px,
+            y2: y,
+            wide: true,
+        }
+    }
+}
+
+fn crossing_line(container: Area, vertical: bool, coordinate: f64, wide: bool) -> CaretLine {
+    if vertical {
+        CaretLine {
+            x1: coordinate,
+            y1: container.y,
+            x2: coordinate,
+            y2: container.y + container.height,
+            wide,
+        }
+    } else {
+        CaretLine {
+            x1: container.x,
+            y1: coordinate,
+            x2: container.x + container.width,
+            y2: coordinate,
+            wide,
+        }
+    }
+}
+
+fn edge_line_in(
+    container: Area,
+    children: &[Area],
+    gap: usize,
+    horizontal: bool,
+    left_to_right: bool,
+    wide: bool,
+) -> CaretLine {
+    let n = children.len();
+    if n == 0 {
+        let coord = if horizontal {
+            container.x + container.width / 2.0
+        } else {
+            container.y + container.height / 2.0
+        };
+        crossing_line(container, horizontal, coord, wide)
+    } else if gap == 0 {
+        let first = children[0];
+        let coord = if horizontal {
+            if left_to_right {
+                first.x
+            } else {
+                first.x + first.width
+            }
+        } else {
+            first.y
+        };
+        crossing_line(container, horizontal, coord, wide)
+    } else {
+        let last = children[n - 1];
+        let coord = if horizontal {
+            if left_to_right {
+                last.x + last.width
+            } else {
+                last.x
+            }
+        } else {
+            last.y + last.height
+        };
+        crossing_line(container, horizontal, coord, wide)
+    }
+}
+
+fn line_between_in(container: Area, before: Area, after: Area, wide: bool) -> CaretLine {
+    let before_max_x = before.x + before.width;
+    let after_max_x = after.x + after.width;
+    let before_max_y = before.y + before.height;
+    let after_max_y = after.y + after.height;
+    let apart_x = before_max_x <= after.x || after_max_x <= before.x;
+    let apart_y = before_max_y <= after.y || after_max_y <= before.y;
+    let vertical = if apart_x != apart_y {
+        apart_x
+    } else {
+        let bcx = before.x + before.width / 2.0;
+        let acx = after.x + after.width / 2.0;
+        let bcy = before.y + before.height / 2.0;
+        let acy = after.y + after.height / 2.0;
+        (bcx - acx).abs() > (bcy - acy).abs()
+    };
+    if vertical {
+        let x = if before_max_x <= after.x {
+            (before_max_x + after.x) / 2.0
+        } else {
+            (after_max_x + before.x) / 2.0
+        };
+        crossing_line(container, true, x, wide)
+    } else {
+        let y = if before_max_y <= after.y {
+            (before_max_y + after.y) / 2.0
+        } else {
+            (after_max_y + before.y) / 2.0
+        };
+        crossing_line(container, false, y, wide)
+    }
+}
+
+fn edge_line_or_between(
+    container: Area,
+    children: &[Area],
+    gap: usize,
+    horizontal: bool,
+    left_to_right: bool,
+    wide: bool,
+) -> Option<CaretLine> {
+    let n = children.len();
+    if gap > n {
+        return None;
+    }
+    if gap == 0 || gap == n {
+        Some(edge_line_in(
+            container,
+            children,
+            gap,
+            horizontal,
+            left_to_right,
+            wide,
+        ))
+    } else {
+        Some(line_between_in(
+            container,
+            children[gap - 1],
+            children[gap],
+            wide,
+        ))
+    }
+}
+
+fn end_edge_in(before: Area, left_to_right: bool) -> CaretLine {
+    let x = if left_to_right {
+        before.x + before.width
+    } else {
+        before.x
+    };
+    CaretLine {
+        x1: x,
+        y1: before.y,
+        x2: x,
+        y2: before.y + before.height,
+        wide: false,
+    }
+}
+
+/// Computes the cursor line segments (`CursorLocator` semantics) for `caret_path`.
+pub fn cursor_lines_for_path_with_view(
+    text: &HieroglyphicText,
+    caret_path: &[usize],
+    root_view: &MDCView,
+    standard_sign_height: f64,
+    flow: TextFlow,
+    cadrat_height: f64,
+    origin: f64,
+) -> Vec<CaretLine> {
+    let scope_prefix = crate::editor::session::active_scope_prefix(text, caret_path);
+    let Some((items, scope_view, scope_tr, scope_flow)) = resolve_scope_view(
+        text,
+        &scope_prefix,
+        root_view,
+        standard_sign_height,
+        cadrat_height,
+        flow,
+    ) else {
+        return Vec::new();
+    };
+
+    let entries = scope_items_areas_and_views(items, scope_view, scope_tr);
+    let areas: Vec<Area> = entries.iter().map(|(a, _)| *a).collect();
+    let tail = &caret_path[scope_prefix.len()..];
+    let unit_px = scope_tr.sx * scope_view.x_scale * (standard_sign_height / 18.0);
+    let unit_py = scope_tr.sy * scope_view.y_scale * (standard_sign_height / 18.0);
+    let max_cadrat_height_px = 18.0 * unit_py;
+    let max_cadrat_width_px = 22.0 * unit_px;
+
+    if tail.len() <= 1 {
+        let gap = tail.first().copied().unwrap_or(0);
+        if gap > items.len() {
+            return Vec::new();
+        }
+        let is_text =
+            scope_prefix.is_empty() || matches!(scope_view.model, ViewModel::ZoneContent(_));
+        if !is_text {
+            let box_area = scope_tr.container_area(scope_view);
+            let visible: Vec<Area> = items
+                .iter()
+                .zip(areas.iter())
+                .filter_map(|(it, a)| (!is_non_layout_item(it, *a)).then_some(*a))
+                .collect();
+            let vgap = items[..gap]
+                .iter()
+                .zip(areas[..gap].iter())
+                .filter(|(it, a)| !is_non_layout_item(it, **a))
+                .count();
+            return edge_line_or_between(
+                box_area,
+                &visible,
+                vgap,
+                !scope_flow.vertical,
+                !scope_flow.right_to_left,
+                false,
+            )
+            .into_iter()
+            .collect();
+        }
+
+        if items.is_empty() {
+            if scope_prefix.is_empty() {
+                return vec![if scope_flow.vertical {
+                    CaretLine {
+                        x1: origin,
+                        y1: origin,
+                        x2: origin + max_cadrat_width_px.max(cadrat_height),
+                        y2: origin,
+                        wide: true,
+                    }
+                } else {
+                    CaretLine {
+                        x1: origin,
+                        y1: origin,
+                        x2: origin,
+                        y2: origin + max_cadrat_height_px.max(cadrat_height),
+                        wide: true,
+                    }
+                }];
+            }
+            let box_area = scope_tr.container_area(scope_view);
+            return vec![if scope_flow.vertical {
+                CaretLine {
+                    x1: box_area.x,
+                    y1: box_area.y + box_area.height / 2.0,
+                    x2: box_area.x + box_area.width.max(cadrat_height * 0.5),
+                    y2: box_area.y + box_area.height / 2.0,
+                    wide: true,
+                }
+            } else {
+                CaretLine {
+                    x1: box_area.x + box_area.width / 2.0,
+                    y1: box_area.y,
+                    x2: box_area.x + box_area.width / 2.0,
+                    y2: box_area.y + box_area.height.max(cadrat_height * 0.7),
+                    wide: true,
+                }
+            }];
+        }
+
+        let before_is_break = gap > 0 && items[gap - 1].is_break();
+        let after_is_break = gap < items.len() && items[gap].is_break();
+
+        let before_idx = if before_is_break {
+            None
+        } else {
+            let mut k = gap;
+            let mut found = None;
+            while k > 0 {
+                k -= 1;
+                if items[k].is_break() {
+                    break;
+                }
+                if !is_non_layout_item(&items[k], areas[k]) {
+                    found = Some(k);
+                    break;
+                }
+            }
+            found
+        };
+
+        let after_idx = if after_is_break {
+            None
+        } else {
+            let mut k = gap;
+            let mut found = None;
+            while k < items.len() && !items[k].is_break() {
+                if !is_non_layout_item(&items[k], areas[k]) {
+                    found = Some(k);
+                    break;
+                }
+                k += 1;
+            }
+            found
+        };
+
+        match (before_idx, after_idx) {
+            (Some(b), Some(a)) => {
+                let end_line = line_next_to_item(
+                    &items[b],
+                    areas[b],
+                    true,
+                    scope_flow,
+                    max_cadrat_height_px,
+                    max_cadrat_width_px,
+                );
+                let start_line = line_next_to_item(
+                    &items[a],
+                    areas[a],
+                    false,
+                    scope_flow,
+                    max_cadrat_height_px,
+                    max_cadrat_width_px,
+                );
+                if let Some(m) = merged_line(end_line, start_line, areas[b], areas[a]) {
+                    vec![m]
+                } else {
+                    vec![end_line, start_line]
+                }
+            }
+            (Some(b), None) => vec![line_next_to_item(
+                &items[b],
+                areas[b],
+                true,
+                scope_flow,
+                max_cadrat_height_px,
+                max_cadrat_width_px,
+            )],
+            (None, Some(a)) => vec![line_next_to_item(
+                &items[a],
+                areas[a],
+                false,
+                scope_flow,
+                max_cadrat_height_px,
+                max_cadrat_width_px,
+            )],
+            (None, None) => {
+                if after_is_break && (areas[gap].width > 0.0 || areas[gap].height > 0.0) {
+                    vec![line_next_to_item(
+                        &items[gap],
+                        areas[gap],
+                        false,
+                        scope_flow,
+                        max_cadrat_height_px,
+                        max_cadrat_width_px,
+                    )]
+                } else {
+                    Vec::new()
+                }
+            }
+        }
+    } else {
+        let q_idx = tail[0];
+        let Some((q_area, Some((q_view, q_tr)))) = entries.get(q_idx) else {
+            return Vec::new();
+        };
+        if !matches!(q_view.model, ViewModel::Cadrat { .. }) {
+            return Vec::new();
+        }
+        let rest = &tail[1..];
+        let row_areas: Vec<Area> = (0..q_view.subviews.len())
+            .map(|i| q_tr.child_area_and_transform(q_view, i).0)
+            .collect();
+
+        if rest.len() == 1 {
+            return edge_line_or_between(
+                *q_area,
+                &row_areas,
+                rest[0],
+                false,
+                q_view.direction == TextDirection::LeftToRight,
+                false,
+            )
+            .into_iter()
+            .collect();
+        }
+
+        let r_idx = rest[0];
+        let Some(hbox_view) = q_view.subviews.get(r_idx) else {
+            return Vec::new();
+        };
+        let (hbox_area, hbox_tr) = q_tr.child_area_and_transform(q_view, r_idx);
+        let el_areas: Vec<Area> = (0..hbox_view.subviews.len())
+            .map(|i| hbox_tr.child_area_and_transform(hbox_view, i).0)
+            .collect();
+
+        if rest.len() == 2 {
+            return edge_line_or_between(
+                hbox_area,
+                &el_areas,
+                rest[1],
+                true,
+                hbox_view.direction == TextDirection::LeftToRight,
+                false,
+            )
+            .into_iter()
+            .collect();
+        }
+
+        if rest.len() == 3 {
+            let e_idx = rest[1];
+            let g_idx = rest[2];
+            let Some(el_view) = hbox_view.subviews.get(e_idx) else {
+                return Vec::new();
+            };
+            let (el_area, el_tr) = hbox_tr.child_area_and_transform(hbox_view, e_idx);
+            let child_areas: Vec<Area> = (0..el_view.subviews.len())
+                .map(|i| el_tr.child_area_and_transform(el_view, i).0)
+                .collect();
+            if g_idx == 0 || g_idx >= child_areas.len() {
+                return Vec::new();
+            }
+            return match el_view.model {
+                ViewModel::AbsoluteGroup(_) => vec![end_edge_in(
+                    child_areas[g_idx - 1],
+                    el_view.direction == TextDirection::LeftToRight,
+                )],
+                ViewModel::Ligature
+                | ViewModel::Overwrite
+                | ViewModel::ComplexLigature { .. } => {
+                    vec![line_between_in(
+                        el_area,
+                        child_areas[g_idx - 1],
+                        child_areas[g_idx],
+                        false,
+                    )]
+                }
+                _ => Vec::new(),
+            };
+        }
+        Vec::new()
+    }
+}
+
+/// Computes the cursor line segments (`CursorLocator` semantics) for `caret_path`.
+pub fn cursor_lines_for_path(
+    text: &HieroglyphicText,
+    caret_path: &[usize],
+    laid_out: &LaidOutText<'_>,
+    flow: TextFlow,
+    cadrat_height: f64,
+    origin: f64,
+) -> Vec<CaretLine> {
+    cursor_lines_for_path_with_view(
+        text,
+        caret_path,
+        &laid_out.view,
+        laid_out.style.geometry.standard_sign_height,
+        flow,
+        cadrat_height,
+        origin,
+    )
+}
+
 /// Computes the cursor rectangle for a hierarchical `caret_path` using a cached root `MDCView`.
 pub fn caret_area_for_path_with_view(
     text: &HieroglyphicText,
@@ -797,124 +1749,113 @@ pub fn caret_area_for_path_with_view(
     cadrat_height: f64,
     origin: f64,
 ) -> Area {
+    let lines = cursor_lines_for_path_with_view(
+        text,
+        caret_path,
+        root_view,
+        standard_sign_height,
+        flow,
+        cadrat_height,
+        origin,
+    );
+    if let Some(&line) = lines.last() {
+        let min_len = if line.wide { cadrat_height } else { 0.0 };
+        return caret_line_to_area(line, min_len);
+    }
+
+    // Trailing-break UI fallback so pressing Enter/Shift+Enter moves the visible caret
+    // onto the empty new line/column instead of disappearing.
     let scope_prefix = crate::editor::session::active_scope_prefix(text, caret_path);
-    let Some((items, scope_view, scope_tr, scope_flow)) = resolve_scope_view(
+    if let Some((items, scope_view, scope_tr, scope_flow)) = resolve_scope_view(
         text,
         &scope_prefix,
         root_view,
         standard_sign_height,
         cadrat_height,
         flow,
-    ) else {
-        let scale = cadrat_height / standard_sign_height;
-        let tr = ViewTransform {
-            ox: 0.0,
-            oy: 0.0,
-            sx: scale,
-            sy: scale,
-        };
-        let areas: Vec<Area> = scope_items_areas_and_views(&text.top_items, root_view, tr)
-            .into_iter()
-            .map(|(a, _)| a)
-            .collect();
-        let fallback_caret = caret_path.first().copied().unwrap_or(0);
-        return caret_area(&areas, fallback_caret, flow, cadrat_height, origin);
-    };
+    ) {
+        let tail = &caret_path[scope_prefix.len()..];
+        let entries = scope_items_areas_and_views(items, scope_view, scope_tr);
+        let areas: Vec<Area> = entries.iter().map(|(a, _)| *a).collect();
+        let unit_px = scope_tr.sx * scope_view.x_scale * (standard_sign_height / 18.0);
+        let unit_py = scope_tr.sy * scope_view.y_scale * (standard_sign_height / 18.0);
+        let line_skip_px = 6.0 * unit_py;
+        let column_skip_px = 10.0 * unit_px;
+        let max_cadrat_width_px = 22.0 * unit_px;
 
-    let entries = scope_items_areas_and_views(items, scope_view, scope_tr);
-    let areas: Vec<Area> = entries.iter().map(|(a, _)| *a).collect();
-    let tail = &caret_path[scope_prefix.len()..];
-
-    if tail.len() <= 1 {
-        let c = tail.first().copied().unwrap_or(0);
-        if items.is_empty() && !scope_prefix.is_empty() {
-            let box_area = scope_tr.container_area(scope_view);
-            let h = box_area.height.max(cadrat_height * 0.7);
-            return if scope_flow.vertical {
-                Area {
-                    x: box_area.x,
-                    y: box_area.y + box_area.height / 2.0,
-                    width: box_area.width.max(cadrat_height * 0.5),
-                    height: CARET_THICKNESS,
-                }
-            } else {
-                Area {
-                    x: box_area.x + box_area.width / 2.0 - CARET_THICKNESS / 2.0,
-                    y: box_area.y + (box_area.height - h) / 2.0,
-                    width: CARET_THICKNESS,
-                    height: h,
-                }
-            };
+        if tail.len() <= 1 {
+            let gap = tail.first().copied().unwrap_or(0);
+            if gap > 0 && gap <= items.len() && items[gap - 1].is_break() {
+                let scope_area = scope_tr.container_area(scope_view);
+                let ref_area = (0..gap)
+                    .rev()
+                    .find(|&k| !is_non_layout_item(&items[k], areas[k]))
+                    .map(|k| areas[k])
+                    .unwrap_or(Area {
+                        x: origin,
+                        y: origin,
+                        width: max_cadrat_width_px,
+                        height: cadrat_height,
+                    });
+                return if scope_flow.vertical {
+                    let y = if scope_prefix.is_empty() {
+                        origin
+                    } else {
+                        scope_area.y
+                    };
+                    let x = if scope_flow.right_to_left {
+                        (ref_area.x - column_skip_px - max_cadrat_width_px).max(0.0)
+                    } else {
+                        ref_area.x + max_cadrat_width_px + column_skip_px
+                    };
+                    Area {
+                        x,
+                        y: y - CARET_THICKNESS / 2.0,
+                        width: max_cadrat_width_px,
+                        height: CARET_THICKNESS,
+                    }
+                } else {
+                    let y = ref_area.y + ref_area.height.max(cadrat_height) + line_skip_px;
+                    let x = if scope_flow.right_to_left {
+                        let start_off = if scope_prefix.is_empty() { origin } else { 0.0 };
+                        (scope_area.x + scope_area.width - start_off).max(scope_area.x)
+                    } else if scope_prefix.is_empty() {
+                        origin
+                    } else {
+                        scope_area.x
+                    };
+                    Area {
+                        x: x - CARET_THICKNESS / 2.0,
+                        y,
+                        width: CARET_THICKNESS,
+                        height: cadrat_height,
+                    }
+                };
+            }
+            return caret_area(&areas, gap, scope_flow, cadrat_height, origin);
         }
-        return caret_area(&areas, c, scope_flow, cadrat_height, origin);
+        return caret_area(
+            &areas,
+            tail.first().copied().unwrap_or(0),
+            scope_flow,
+            cadrat_height,
+            origin,
+        );
     }
 
-    let q_idx = tail[0];
-    let Some((q_area, Some((q_view, q_tr)))) = entries.get(q_idx) else {
-        return caret_area(&areas, q_idx, scope_flow, cadrat_height, origin);
+    let scale = cadrat_height / standard_sign_height;
+    let tr = ViewTransform {
+        ox: 0.0,
+        oy: 0.0,
+        sx: scale,
+        sy: scale,
     };
-    let rest = &tail[1..];
-    if !matches!(q_view.model, ViewModel::Cadrat { .. }) {
-        return caret_area(&areas, q_idx, scope_flow, cadrat_height, origin);
-    }
-    let row_areas: Vec<Area> = (0..q_view.subviews.len())
-        .map(|i| q_tr.child_area_and_transform(q_view, i).0)
+    let areas: Vec<Area> = scope_items_areas_and_views(&text.top_items, root_view, tr)
+        .into_iter()
+        .map(|(a, _)| a)
         .collect();
-
-    if rest.len() == 1 {
-        let r = rest[0];
-        let thickness = CARET_THICKNESS;
-        let next_row = row_areas.get(r).copied();
-        let prev_row = r.checked_sub(1).and_then(|idx| row_areas.get(idx).copied());
-        return if let Some(nr) = next_row {
-            Area {
-                x: nr.x.min(q_area.x),
-                y: nr.y - thickness / 2.0,
-                width: q_area.width.max(nr.width).max(cadrat_height * 0.5),
-                height: thickness,
-            }
-        } else if let Some(pr) = prev_row {
-            Area {
-                x: pr.x.min(q_area.x),
-                y: pr.y + pr.height - thickness / 2.0,
-                width: q_area.width.max(pr.width).max(cadrat_height * 0.5),
-                height: thickness,
-            }
-        } else {
-            caret_area(&areas, q_idx, scope_flow, cadrat_height, origin)
-        };
-    }
-
-    let r_idx = rest[0];
-    let Some(hbox_view) = q_view.subviews.get(r_idx) else {
-        return caret_area(&areas, q_idx, scope_flow, cadrat_height, origin);
-    };
-    let (_, hbox_tr) = q_tr.child_area_and_transform(q_view, r_idx);
-    let el_areas: Vec<Area> = (0..hbox_view.subviews.len())
-        .map(|i| hbox_tr.child_area_and_transform(hbox_view, i).0)
-        .collect();
-    let hbox_flow = TextFlow {
-        vertical: false,
-        right_to_left: scope_flow.right_to_left,
-    };
-
-    if rest.len() == 2 {
-        return caret_area(&el_areas, rest[1], hbox_flow, cadrat_height * 0.7, q_area.x);
-    }
-
-    let e_idx = rest[1];
-    let Some(el_view) = hbox_view.subviews.get(e_idx) else {
-        return caret_area(&el_areas, e_idx, hbox_flow, cadrat_height * 0.7, q_area.x);
-    };
-    let (_, el_tr) = hbox_tr.child_area_and_transform(hbox_view, e_idx);
-    if matches!(el_view.model, ViewModel::Ligature) && rest.len() == 3 {
-        let glyph_areas: Vec<Area> = (0..el_view.subviews.len())
-            .map(|i| el_tr.child_area_and_transform(el_view, i).0)
-            .collect();
-        return caret_area(&glyph_areas, rest[2], hbox_flow, cadrat_height * 0.7, q_area.x);
-    }
-
-    caret_area(&el_areas, e_idx, hbox_flow, cadrat_height * 0.7, q_area.x)
+    let fallback_caret = caret_path.first().copied().unwrap_or(0);
+    caret_area(&areas, fallback_caret, flow, cadrat_height, origin)
 }
 
 /// Computes the cursor rectangle for a hierarchical `caret_path`.
@@ -1028,5 +1969,310 @@ mod hierarchical_geometry_tests {
             top_areas[0].x + top_areas[0].width / 2.0,
             top_areas[0].y + top_areas[0].height / 2.0,
         ));
+    }
+
+    #[test]
+    fn position_locator_parity_lines_wrap_columns_cartouches_and_subcadrats() {
+        let glyphs = default_glyph_provider();
+        let measurer = ApproximateTextMeasurer;
+        let cadrat_h = 36.0;
+        let origin = 12.0;
+
+        // 1. Line break: clicking past the end of line 1 goes BEFORE the break.
+        let mut s = EditorSession::new();
+        assert!(s.set_mdc("A1-N5-!-D21", false));
+        let laid = lay_out_model(s.text(), JSeshStyle::default(), glyphs, &measurer).unwrap();
+        let std_h = laid.style.geometry.standard_sign_height;
+        let areas = item_areas_for_scope_with_view(s.text(), &[], &laid.view, std_h, cadrat_h);
+        let flow = TextFlow::default();
+        assert_eq!(
+            position_at_for_text(
+                s.text(),
+                &laid,
+                areas[1].x + 1000.0,
+                areas[1].y + areas[1].height / 2.0,
+                flow,
+                cadrat_h,
+                origin,
+                false,
+            ),
+            vec![2]
+        );
+        // Clicking in the left margin of line 2 lands at index 3 (after '!').
+        assert_eq!(
+            position_at_for_text(
+                s.text(),
+                &laid,
+                1.0,
+                areas[3].y + areas[3].height / 2.0,
+                flow,
+                cadrat_h,
+                origin,
+                false,
+            ),
+            vec![3]
+        );
+
+        // 2. Soft-wrapped line: clicking past the end of row 1 lands after its last sign.
+        assert!(s.set_mdc("A1-A1", false));
+        let probe = lay_out_model(s.text(), JSeshStyle::default(), glyphs, &measurer).unwrap();
+        let mut wrap_style = JSeshStyle::default();
+        wrap_style.geometry.wrap_width = probe.view.width + 1.0;
+        assert!(s.set_mdc("A1-A1-A1-A1", false));
+        let wrapped = lay_out_model(s.text(), wrap_style, glyphs, &measurer).unwrap();
+        let w_areas = item_areas_for_scope_with_view(
+            s.text(),
+            &[],
+            &wrapped.view,
+            wrapped.style.geometry.standard_sign_height,
+            cadrat_h,
+        );
+        assert!(w_areas[2].y > w_areas[1].y);
+        assert_eq!(
+            position_at_for_text(
+                s.text(),
+                &wrapped,
+                w_areas[1].x + 1000.0,
+                w_areas[1].y + w_areas[1].height / 2.0,
+                flow,
+                cadrat_h,
+                origin,
+                false,
+            ),
+            vec![2]
+        );
+
+        // 3. Columns: clicking between items in a column resolves via column_gap,
+        // and clicking in the vertical gap between two columns resolves column boundary.
+        let mut col_style = JSeshStyle::default();
+        col_style.options.text_orientation = TextOrientation::Vertical;
+        assert!(s.set_mdc("A1-N5-!-D21", false));
+        let laid_col = lay_out_model(s.text(), col_style, glyphs, &measurer).unwrap();
+        let col_std = laid_col.style.geometry.standard_sign_height;
+        let col_areas = item_areas_for_scope_with_view(s.text(), &[], &laid_col.view, col_std, cadrat_h);
+        let col_flow = TextFlow {
+            vertical: true,
+            right_to_left: false,
+        };
+        assert_eq!(
+            position_at_for_text(
+                s.text(),
+                &laid_col,
+                col_areas[0].x + col_areas[0].width / 2.0,
+                col_areas[0].y + col_areas[0].height + 0.5,
+                col_flow,
+                cadrat_h,
+                origin,
+                false,
+            ),
+            vec![1]
+        );
+        // Column 1 end (after N5, before break)
+        assert_eq!(
+            position_at_for_text(
+                s.text(),
+                &laid_col,
+                col_areas[1].x + col_areas[1].width / 2.0,
+                col_areas[1].y + col_areas[1].height + 500.0,
+                col_flow,
+                cadrat_h,
+                origin,
+                false,
+            ),
+            vec![2]
+        );
+
+        // 4. Cartouche frame click stays at top-level; inner sub-cadrat is NOT entered when !inner_cursor.
+        assert!(s.set_mdc("<-A1-N5->-D21", false));
+        let laid_cart = lay_out_model(s.text(), JSeshStyle::default(), glyphs, &measurer).unwrap();
+        let c_areas = item_areas_for_scope_with_view(
+            s.text(),
+            &[],
+            &laid_cart.view,
+            laid_cart.style.geometry.standard_sign_height,
+            cadrat_h,
+        );
+        let frame_click = position_at_for_text(
+            s.text(),
+            &laid_cart,
+            c_areas[0].x + 0.5,
+            c_areas[0].y + c_areas[0].height / 2.0,
+            flow,
+            cadrat_h,
+            origin,
+            false,
+        );
+        assert_eq!(frame_click, vec![0]);
+
+        assert!(s.set_mdc("(A1-N5)-D21", false));
+        let laid_sub = lay_out_model(s.text(), JSeshStyle::default(), glyphs, &measurer).unwrap();
+        let sub_areas = item_areas_for_scope_with_view(
+            s.text(),
+            &[],
+            &laid_sub.view,
+            laid_sub.style.geometry.standard_sign_height,
+            cadrat_h,
+        );
+        let sub_click = position_at_for_text(
+            s.text(),
+            &laid_sub,
+            sub_areas[0].x + sub_areas[0].width * 0.25,
+            sub_areas[0].y + sub_areas[0].height / 2.0,
+            flow,
+            cadrat_h,
+            origin,
+            false,
+        );
+        assert_eq!(sub_click, vec![0]);
+
+        // 5. Horizontal AlphabeticText inside vertical columns clicks left/right, not top/bottom.
+        let mut alpha_col_style = JSeshStyle::default();
+        alpha_col_style.options.text_orientation = TextOrientation::Vertical;
+        assert!(s.set_mdc("A1-+lhello+s-B1", false));
+        let laid_ac = lay_out_model(s.text(), alpha_col_style, glyphs, &measurer).unwrap();
+        let ac_areas = item_areas_for_scope_with_view(
+            s.text(),
+            &[],
+            &laid_ac.view,
+            laid_ac.style.geometry.standard_sign_height,
+            cadrat_h,
+        );
+        assert_eq!(
+            position_at_for_text(
+                s.text(),
+                &laid_ac,
+                ac_areas[1].x + ac_areas[1].width * 0.1,
+                ac_areas[1].y + ac_areas[1].height * 0.9,
+                col_flow,
+                cadrat_h,
+                origin,
+                false,
+            ),
+            vec![1]
+        );
+        assert_eq!(
+            position_at_for_text(
+                s.text(),
+                &laid_ac,
+                ac_areas[1].x + ac_areas[1].width * 0.9,
+                ac_areas[1].y + ac_areas[1].height * 0.1,
+                col_flow,
+                cadrat_h,
+                origin,
+                false,
+            ),
+            vec![2]
+        );
+    }
+
+    #[test]
+    fn cursor_locator_parity_breaks_edges_inner_groups_and_bidi() {
+        let glyphs = default_glyph_provider();
+        let measurer = ApproximateTextMeasurer;
+        let cadrat_h = 36.0;
+        let origin = 10.0;
+        let flow = TextFlow::default();
+
+        // 1. After LineBreak: cursor is at start of next line, not after break.
+        let mut s = EditorSession::new();
+        assert!(s.set_mdc("A1-!-N5", false));
+        let laid = lay_out_model(s.text(), JSeshStyle::default(), glyphs, &measurer).unwrap();
+        let std_h = laid.style.geometry.standard_sign_height;
+        let areas = item_areas_for_scope_with_view(s.text(), &[], &laid.view, std_h, cadrat_h);
+        let lines = cursor_lines_for_path(s.text(), &[2], &laid, flow, cadrat_h, origin);
+        assert_eq!(lines.len(), 1);
+        assert!((lines[0].x1 - areas[2].x).abs() < 1e-6);
+        assert!((lines[0].y1 - areas[2].y).abs() < 1e-6);
+
+        // Trailing LineBreak: UI caret_area lands on the new empty line below line 1.
+        assert!(s.set_mdc("A1-!", false));
+        let laid_trail = lay_out_model(s.text(), JSeshStyle::default(), glyphs, &measurer).unwrap();
+        let trail_areas = item_areas_for_scope_with_view(
+            s.text(),
+            &[],
+            &laid_trail.view,
+            laid_trail.style.geometry.standard_sign_height,
+            cadrat_h,
+        );
+        let trail_caret = caret_area_for_path(s.text(), &[2], &laid_trail, flow, cadrat_h, origin);
+        assert!(trail_caret.y > trail_areas[0].y + trail_areas[0].height);
+        assert!((trail_caret.x - (origin - CARET_THICKNESS / 2.0)).abs() < 1e-6);
+
+        // 2. Edge cursors of a one-sign quadrat are 4 distinct edges.
+        assert!(s.set_mdc("A1-N5-D21", false));
+        let laid_q = lay_out_model(s.text(), JSeshStyle::default(), glyphs, &measurer).unwrap();
+        let top = cursor_lines_for_path(s.text(), &[1, 0], &laid_q, flow, cadrat_h, origin)[0];
+        let bottom = cursor_lines_for_path(s.text(), &[1, 1], &laid_q, flow, cadrat_h, origin)[0];
+        let left = cursor_lines_for_path(s.text(), &[1, 0, 0], &laid_q, flow, cadrat_h, origin)[0];
+        let right =
+            cursor_lines_for_path(s.text(), &[1, 0, 1], &laid_q, flow, cadrat_h, origin)[0];
+        assert!(!top.wide && !left.wide);
+        assert!((top.y1 - top.y2).abs() < 1e-6);
+        assert!((bottom.y1 - bottom.y2).abs() < 1e-6);
+        assert!((left.x1 - left.x2).abs() < 1e-6);
+        assert!((right.x1 - right.x2).abs() < 1e-6);
+        assert!(top.y1 < bottom.y1);
+        assert!(left.x1 < right.x1);
+
+        // 3. Ligature inner stop vs edge stops (edges of ligature have no cursor of their own).
+        assert!(s.set_mdc("A1-i&i-D21", false));
+        let laid_lig = lay_out_model(s.text(), JSeshStyle::default(), glyphs, &measurer).unwrap();
+        assert!(cursor_lines_for_path(s.text(), &[1, 0, 0, 0], &laid_lig, flow, cadrat_h, origin).is_empty());
+        assert!(cursor_lines_for_path(s.text(), &[1, 0, 0, 2], &laid_lig, flow, cadrat_h, origin).is_empty());
+        let lig_mid = cursor_lines_for_path(s.text(), &[1, 0, 0, 1], &laid_lig, flow, cadrat_h, origin);
+        assert_eq!(lig_mid.len(), 1);
+        assert!(!lig_mid[0].wide);
+
+        // 4. Bidi: Latin text inside RTL zone yields 2 non-merged lines (not in the middle of text).
+        assert!(s.set_mdc("%zone[dir=rl](A1-G17-+lle texte avance bien+s-B1-C1)", false));
+        let laid_bidi = lay_out_model(s.text(), JSeshStyle::default(), glyphs, &measurer).unwrap();
+        let z_areas = item_areas_for_scope_with_view(
+            s.text(),
+            &[0, 0],
+            &laid_bidi.view,
+            laid_bidi.style.geometry.standard_sign_height,
+            cadrat_h,
+        );
+        let bidi_lines =
+            cursor_lines_for_path(s.text(), &[0, 0, 2], &laid_bidi, flow, cadrat_h, origin);
+        assert_eq!(bidi_lines.len(), 2);
+        assert!((bidi_lines[0].x1 - z_areas[1].x).abs() < 1e-6);
+        assert!((bidi_lines[1].x1 - z_areas[2].x).abs() < 1e-6);
+        let bidi_caret = caret_area_for_path(s.text(), &[0, 0, 2], &laid_bidi, flow, cadrat_h, origin);
+        assert!(bidi_caret.x <= z_areas[2].x + CARET_THICKNESS);
+    }
+
+    #[test]
+    fn selection_locator_merges_same_row_and_covers_gaps() {
+        let glyphs = default_glyph_provider();
+        let measurer = ApproximateTextMeasurer;
+        let cadrat_h = 36.0;
+
+        let mut s = EditorSession::new();
+        assert!(s.set_mdc("<-A1-N5-D21->", false));
+        let laid = lay_out_model(s.text(), JSeshStyle::default(), glyphs, &measurer).unwrap();
+        let std_h = laid.style.geometry.standard_sign_height;
+
+        s.select_range_in_scope(&[0, 0], 0, 3);
+        let boxes = selection_boxes_for_view(&s, &laid.view, std_h, cadrat_h);
+        assert_eq!(boxes.len(), 1);
+
+        let c_areas = item_areas_for_scope_with_view(s.text(), &[0, 0], &laid.view, std_h, cadrat_h);
+        // Point in the small_skip gap between A1 and N5 is covered by the merged selection box.
+        let gap_x = (c_areas[0].x + c_areas[0].width + c_areas[1].x) / 2.0;
+        let gap_y = c_areas[0].y + c_areas[0].height / 2.0;
+        assert!(point_in_selection_for_view(&s, &laid.view, std_h, cadrat_h, gap_x, gap_y));
+
+        // Multiline selection produces one merged box per line, skipping breaks.
+        assert!(s.set_mdc("A1-N5-!-D21-G17", false));
+        let laid_ml = lay_out_model(s.text(), JSeshStyle::default(), glyphs, &measurer).unwrap();
+        s.select_range_in_scope(&[], 0, 5);
+        let ml_boxes = selection_boxes_for_view(
+            &s,
+            &laid_ml.view,
+            laid_ml.style.geometry.standard_sign_height,
+            cadrat_h,
+        );
+        assert_eq!(ml_boxes.len(), 2);
     }
 }

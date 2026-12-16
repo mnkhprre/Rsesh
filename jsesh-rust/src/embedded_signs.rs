@@ -10,7 +10,7 @@
 //! the highest number ever used. `svg` and `rendering` are base64-encoded,
 //! not compressed; `rendering` decodes to `EmbeddedSignRendering` JSON.
 //!
-//! Bounded scope: read/write the header; not yet wired into the sign database.
+//! Wired into sign lookup via `FileGlyphProvider` and `EmbeddedGlyphOverlay`.
 
 use std::collections::{HashMap, HashSet};
 

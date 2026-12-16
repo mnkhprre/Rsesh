@@ -925,6 +925,13 @@ impl EditorSession {
             self.retry = None;
             return (false, EditorChange { layout: flushed });
         }
+        if items.iter().any(TopItem::is_break)
+            && !scope_allows_breaks(&self.text, &self.effective_scope_selection().0)
+        {
+            self.clear_code();
+            self.retry = None;
+            return (false, EditorChange { layout: flushed });
+        }
         self.save_for_undo();
         if !self.is_in_scope_gap() && items.iter().all(is_cadrat_groupable) {
             if self.try_inner_insert_items(items) {
@@ -943,13 +950,22 @@ impl EditorSession {
     }
 
     pub fn insert_mdc(&mut self, mdc: &str) -> EditorChange {
-        if !self.code.is_empty() {
-            self.accept_separator(" ");
-        }
+        let flushed = if !self.code.is_empty() {
+            self.accept_separator(" ").layout
+        } else {
+            false
+        };
         let Some(items) = self.read(mdc) else {
             self.retry = None;
-            return EditorChange { layout: false };
+            return EditorChange { layout: flushed };
         };
+        if items.iter().any(TopItem::is_break)
+            && !scope_allows_breaks(&self.text, &self.effective_scope_selection().0)
+        {
+            self.clear_code();
+            self.retry = None;
+            return EditorChange { layout: flushed };
+        }
         self.save_for_undo();
         if !self.is_in_scope_gap() && items.iter().all(is_cadrat_groupable) {
             if self.try_inner_insert_items(&items) {
@@ -992,6 +1008,13 @@ impl EditorSession {
         if items.is_empty() {
             self.clear_code();
             self.error = None;
+            self.retry = None;
+            return EditorChange { layout: flushed };
+        }
+        if items.iter().any(TopItem::is_break)
+            && !scope_allows_breaks(&self.text, &self.effective_scope_selection().0)
+        {
+            self.clear_code();
             self.retry = None;
             return EditorChange { layout: flushed };
         }
@@ -1177,8 +1200,16 @@ impl EditorSession {
     }
 
     pub fn insert_new_line(&mut self) -> EditorChange {
-        if !self.code.is_empty() {
-            self.accept_separator(" ");
+        let flushed = if !self.code.is_empty() {
+            self.accept_separator(" ").layout
+        } else {
+            false
+        };
+        let target_scope = self.effective_scope_selection().0;
+        if !scope_allows_breaks(&self.text, &target_scope) {
+            self.clear_code();
+            self.retry = None;
+            return EditorChange { layout: flushed };
         }
         let alignment = self.alignment_for_new_break();
         self.save_for_undo();
@@ -1193,11 +1224,19 @@ impl EditorSession {
     }
 
     pub fn insert_page_break(&mut self) -> EditorChange {
+        let flushed = if !self.code.is_empty() {
+            self.accept_separator(" ").layout
+        } else {
+            false
+        };
+        let target_scope = self.effective_scope_selection().0;
+        if !scope_allows_breaks(&self.text, &target_scope) {
+            self.clear_code();
+            self.retry = None;
+            return EditorChange { layout: flushed };
+        }
         if !self.lines_scope_path().is_empty() {
             return self.insert_new_line();
-        }
-        if !self.code.is_empty() {
-            self.accept_separator(" ");
         }
         let alignment = self.alignment_for_new_break();
         self.save_for_undo();
@@ -3406,6 +3445,99 @@ fn innermost_zone_prefix(text: &HieroglyphicText, path: &[usize]) -> Option<Vec<
     deepest
 }
 
+fn scope_allows_breaks(text: &HieroglyphicText, scope_path: &[usize]) -> bool {
+    if scope_path.is_empty() {
+        return true;
+    }
+    let mut current: &[TopItem] = &text.top_items;
+    let mut idx = 0usize;
+    let mut last_is_zone = false;
+    while idx < scope_path.len() {
+        let item_idx = scope_path[idx];
+        let Some(item) = current.get(item_idx) else {
+            return false;
+        };
+        match item {
+            TopItem::Zone(z) if idx + 2 <= scope_path.len() && scope_path[idx + 1] == 0 => {
+                last_is_zone = true;
+                current = &z.content.items;
+                idx += 2;
+            }
+            TopItem::Cartouche(c) if idx + 2 <= scope_path.len() && scope_path[idx + 1] == 0 => {
+                last_is_zone = false;
+                current = &c.text.top_items;
+                idx += 2;
+            }
+            TopItem::SubCadrat(s) if idx + 2 <= scope_path.len() && scope_path[idx + 1] == 0 => {
+                last_is_zone = false;
+                current = &s.content;
+                idx += 2;
+            }
+            TopItem::Philology(p) if idx + 2 <= scope_path.len() && scope_path[idx + 1] == 0 => {
+                last_is_zone = false;
+                current = &p.content;
+                idx += 2;
+            }
+            TopItem::Insert(ins) if idx + 2 <= scope_path.len() && scope_path[idx + 1] <= 1 => {
+                last_is_zone = false;
+                current = if scope_path[idx + 1] == 0 {
+                    &ins.first_items
+                } else {
+                    &ins.second_items
+                };
+                idx += 2;
+            }
+            TopItem::Stack(st) if idx + 2 <= scope_path.len() && scope_path[idx + 1] <= 1 => {
+                last_is_zone = false;
+                current = if scope_path[idx + 1] == 0 {
+                    &st.first_items
+                } else {
+                    &st.second_items
+                };
+                idx += 2;
+            }
+            TopItem::Cadrat(c) if idx + 4 <= scope_path.len() => {
+                let r = scope_path[idx + 1];
+                let e = scope_path[idx + 2];
+                let slot = scope_path[idx + 3];
+                let Some(el) = (if !c.h_boxes.is_empty() {
+                    c.h_boxes.get(r).and_then(|hb| hb.elements.get(e))
+                } else if r == 0 {
+                    c.children.get(e)
+                } else {
+                    None
+                }) else {
+                    return false;
+                };
+                last_is_zone = false;
+                match el {
+                    TopItem::Cartouche(cart) if slot == 0 => current = &cart.text.top_items,
+                    TopItem::SubCadrat(sub) if slot == 0 => current = &sub.content,
+                    TopItem::Philology(p) if slot == 0 => current = &p.content,
+                    TopItem::Insert(ins) if slot <= 1 => {
+                        current = if slot == 0 {
+                            &ins.first_items
+                        } else {
+                            &ins.second_items
+                        };
+                    }
+                    TopItem::Stack(st) if slot <= 1 => {
+                        current = if slot == 0 {
+                            &st.first_items
+                        } else {
+                            &st.second_items
+                        };
+                    }
+                    _ => return false,
+                }
+                idx += 4;
+            }
+            _ => return false,
+        }
+    }
+    last_is_zone
+}
+
 fn in_cartouche_prefix(text: &HieroglyphicText, path: &[usize]) -> bool {
     let mut current: &[TopItem] = &text.top_items;
     let mut idx = 0usize;
@@ -3415,9 +3547,33 @@ fn in_cartouche_prefix(text: &HieroglyphicText, path: &[usize]) -> bool {
             break;
         };
         match item {
-            TopItem::Cartouche(c) if path.get(idx + 1) == Some(&0) => return true,
+            TopItem::Cartouche(_) if path.get(idx + 1) == Some(&0) => return true,
             TopItem::Zone(z) if path.get(idx + 1) == Some(&0) => {
                 current = &z.content.items;
+                idx += 2;
+            }
+            TopItem::SubCadrat(s) if path.get(idx + 1) == Some(&0) => {
+                current = &s.content;
+                idx += 2;
+            }
+            TopItem::Philology(p) if path.get(idx + 1) == Some(&0) => {
+                current = &p.content;
+                idx += 2;
+            }
+            TopItem::Insert(ins) if path.get(idx + 1).is_some_and(|&s| s <= 1) => {
+                current = if path[idx + 1] == 0 {
+                    &ins.first_items
+                } else {
+                    &ins.second_items
+                };
+                idx += 2;
+            }
+            TopItem::Stack(st) if path.get(idx + 1).is_some_and(|&s| s <= 1) => {
+                current = if path[idx + 1] == 0 {
+                    &st.first_items
+                } else {
+                    &st.second_items
+                };
                 idx += 2;
             }
             TopItem::Cadrat(c) if idx + 4 < path.len() => {
@@ -3426,15 +3582,34 @@ fn in_cartouche_prefix(text: &HieroglyphicText, path: &[usize]) -> bool {
                 let slot = path[idx + 3];
                 let Some(el) = (if !c.h_boxes.is_empty() {
                     c.h_boxes.get(r).and_then(|hb| hb.elements.get(e))
+                } else if r == 0 {
+                    c.children.get(e)
                 } else {
                     None
                 }) else {
                     break;
                 };
-                if matches!(el, TopItem::Cartouche(_)) && slot == 0 {
-                    return true;
+                match el {
+                    TopItem::Cartouche(_) if slot == 0 => return true,
+                    TopItem::SubCadrat(sub) if slot == 0 => current = &sub.content,
+                    TopItem::Philology(p) if slot == 0 => current = &p.content,
+                    TopItem::Insert(ins) if slot <= 1 => {
+                        current = if slot == 0 {
+                            &ins.first_items
+                        } else {
+                            &ins.second_items
+                        };
+                    }
+                    TopItem::Stack(st) if slot <= 1 => {
+                        current = if slot == 0 {
+                            &st.first_items
+                        } else {
+                            &st.second_items
+                        };
+                    }
+                    _ => break,
                 }
-                break;
+                idx += 4;
             }
             _ => break,
         }
@@ -3998,5 +4173,53 @@ mod hierarchical_tests {
         let (applied_inner, change_inner) = inner.insert_items(&one);
         assert!(applied_inner && change_inner.layout);
         assert_eq!(inner.state().mdc, "A1*N35:B1");
+    }
+
+    #[test]
+    fn breaks_are_refused_in_cartouche_and_allowed_in_zone_and_in_cartouche_recurses() {
+        let mut s = EditorSession::new();
+        assert!(s.set_mdc("<-A1-B1->", false));
+        s.move_caret_path(vec![0, 0, 1], false);
+        assert!(s.in_cartouche());
+
+        assert!(!s.insert_new_line().layout);
+        assert_eq!(s.state().mdc, "<-A1-B1->");
+        assert!(s.state().error.is_none());
+
+        assert!(!s.insert_page_break().layout);
+        assert_eq!(s.state().mdc, "<-A1-B1->");
+
+        assert!(!s.insert_mdc("!").layout);
+        assert_eq!(s.state().mdc, "<-A1-B1->");
+
+        assert!(!s.insert_plain_text("a\nb").layout);
+        assert_eq!(s.state().mdc, "<-A1-B1->");
+
+        let brk = vec![TopItem::LineBreak(LineBreak::default())];
+        assert!(!s.insert_items(&brk).0);
+        assert_eq!(s.state().mdc, "<-A1-B1->");
+        assert!(s.undo().is_none());
+
+        // Zone still accepts line breaks, and page break degrades to line break inside a zone.
+        assert!(s.set_mdc("%zone[layout=lines,dir=lr](A1-B1)", false));
+        s.move_caret_path(vec![0, 0, 1], false);
+        assert!(s.insert_new_line().layout);
+        assert_eq!(s.state().mdc, "%zone[layout=lines,dir=lr](A1-!\nB1)");
+        assert!(s.insert_page_break().layout);
+        assert_eq!(s.state().mdc, "%zone[layout=lines,dir=lr](A1-!\n!\nB1)");
+
+        // Nested cartouche inside cadrat and inside sub-cadrat reports in_cartouche() and refuses breaks.
+        assert!(s.set_mdc("A1:<-B1-C1->", false));
+        s.move_caret_path(vec![0, 1, 0, 0, 1], false);
+        assert!(s.in_cartouche());
+        assert!(!s.insert_new_line().layout);
+        assert_eq!(s.state().mdc, "A1:<-B1-C1->");
+
+        s.set_inner_cursor(true);
+        assert!(s.set_mdc("((A1-<-B1->))", false));
+        s.move_caret_path(vec![0, 0, 1, 0, 0], false);
+        assert!(s.in_cartouche());
+        assert!(!s.insert_new_line().layout);
+        assert_eq!(s.state().mdc, "((A1-<-B1->))");
     }
 }
