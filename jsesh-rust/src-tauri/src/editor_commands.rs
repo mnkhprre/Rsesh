@@ -143,6 +143,7 @@ pub(crate) struct EditorSnapshot {
     pub(crate) svg: Option<String>,
     pub(crate) areas: Vec<jsesh_rust::editor::Area>,
     pub(crate) caret_area: jsesh_rust::editor::Area,
+    pub(crate) caret_boxes: Vec<jsesh_rust::editor::Area>,
     pub(crate) selection_boxes: Vec<jsesh_rust::editor::Area>,
     pub(crate) is_right_to_left: bool,
     pub(crate) is_vertical: bool,
@@ -684,9 +685,9 @@ pub(crate) fn build_editor_snapshot(
         vertical: win_state.session.is_vertical(),
         right_to_left: win_state.session.is_right_to_left(),
     };
-    let (caret_area, selection_boxes) = match &win_state.cached_layout {
-        Some((view, std_h)) => (
-            jsesh_rust::editor::caret_area_for_path_with_view(
+    let (caret_area, caret_boxes, selection_boxes) = match &win_state.cached_layout {
+        Some((view, std_h)) => {
+            let caret_boxes = jsesh_rust::editor::caret_boxes_for_path_with_view(
                 win_state.session.text(),
                 &state.caret_path,
                 view,
@@ -694,14 +695,26 @@ pub(crate) fn build_editor_snapshot(
                 flow,
                 win_state.cadrat_height,
                 win_state.cached_origin,
-            ),
-            jsesh_rust::editor::selection_boxes_for_view(
+            );
+            let caret_area = caret_boxes.last().copied().unwrap_or_else(|| {
+                jsesh_rust::editor::caret_area_for_path_with_view(
+                    win_state.session.text(),
+                    &state.caret_path,
+                    view,
+                    *std_h,
+                    flow,
+                    win_state.cadrat_height,
+                    win_state.cached_origin,
+                )
+            });
+            let selection_boxes = jsesh_rust::editor::selection_boxes_for_view(
                 &win_state.session,
                 view,
                 *std_h,
                 win_state.cadrat_height,
-            ),
-        ),
+            );
+            (caret_area, caret_boxes, selection_boxes)
+        }
         None => {
             let caret_area = jsesh_rust::editor::caret_area(
                 &win_state.cached_areas,
@@ -712,7 +725,11 @@ pub(crate) fn build_editor_snapshot(
             );
             let end = state.selection_end.min(win_state.cached_areas.len());
             let start = state.selection_start.min(end);
-            (caret_area, win_state.cached_areas[start..end].to_vec())
+            (
+                caret_area,
+                vec![caret_area],
+                win_state.cached_areas[start..end].to_vec(),
+            )
         }
     };
 
@@ -722,6 +739,7 @@ pub(crate) fn build_editor_snapshot(
         svg,
         areas: win_state.cached_areas.clone(),
         caret_area,
+        caret_boxes,
         selection_boxes,
         is_right_to_left: flow.right_to_left,
         is_vertical: flow.vertical,

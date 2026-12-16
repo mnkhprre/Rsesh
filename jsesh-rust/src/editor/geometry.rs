@@ -6,6 +6,7 @@ use crate::editor::session::{
     collect_all_stops, is_virtual_cadrat_item, CaretGranularity, EditorSession,
 };
 use crate::model::{HieroglyphicText, TextDirection, TextOrientation, TopItem};
+use crate::render::style::JSeshStyle;
 use crate::render::text::{alphabetic_chars_from_mdc, is_run_right_to_left};
 use crate::render::view::{MDCView, Rect, ViewModel};
 use crate::render::LaidOutText;
@@ -20,7 +21,8 @@ pub struct Area {
 }
 
 /// A cursor line segment in CSS pixels (`CursorShape` in `CursorLocator`).
-#[derive(Debug, Clone, Copy, PartialEq)]
+#[derive(Debug, Clone, Copy, PartialEq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
 pub struct CaretLine {
     pub x1: f64,
     pub y1: f64,
@@ -324,10 +326,10 @@ fn resolve_scope_view<'a>(
                 flow = flow_for_view(view, flow);
             }
             TopItem::SubCadrat(s) => {
-                if *scope_path.get(idx)? != 0 {
+                if scope_path.get(idx..idx + 3) != Some(&[0, 0, 0]) {
                     return None;
                 }
-                idx += 1;
+                idx += 3;
                 let (el_view, el_tr) = unwrap_synthetic_element_view(item_view, *item_tr)?;
                 if !matches!(el_view.model, ViewModel::SubCadrat) || el_view.subviews.is_empty() {
                     return None;
@@ -339,10 +341,10 @@ fn resolve_scope_view<'a>(
                 flow = flow_for_view(view, flow);
             }
             TopItem::Philology(p) => {
-                if *scope_path.get(idx)? != 0 {
+                if scope_path.get(idx..idx + 3) != Some(&[0, 0, 0]) {
                     return None;
                 }
-                idx += 1;
+                idx += 3;
                 let (el_view, el_tr) = unwrap_synthetic_element_view(item_view, *item_tr)?;
                 if !matches!(el_view.model, ViewModel::Philology(_)) || el_view.subviews.is_empty()
                 {
@@ -355,11 +357,13 @@ fn resolve_scope_view<'a>(
                 flow = flow_for_view(view, flow);
             }
             TopItem::Insert(ins) => {
-                let slot = *scope_path.get(idx)?;
+                let Some(&[0, 0, slot]) = scope_path.get(idx..idx + 3) else {
+                    return None;
+                };
                 if slot >= 2 {
                     return None;
                 }
-                idx += 1;
+                idx += 3;
                 let (el_view, el_tr) = unwrap_synthetic_element_view(item_view, *item_tr)?;
                 let sub_view = el_view.subviews.get(slot)?;
                 let (_, sub_tr) = el_tr.child_area_and_transform(el_view, slot);
@@ -375,11 +379,13 @@ fn resolve_scope_view<'a>(
                 flow = flow_for_view(view, flow);
             }
             TopItem::Stack(st) => {
-                let slot = *scope_path.get(idx)?;
+                let Some(&[0, 0, slot]) = scope_path.get(idx..idx + 3) else {
+                    return None;
+                };
                 if slot >= 2 {
                     return None;
                 }
-                idx += 1;
+                idx += 3;
                 let (el_view, el_tr) = unwrap_synthetic_element_view(item_view, *item_tr)?;
                 let sub_view = el_view.subviews.get(slot)?;
                 let (_, sub_tr) = el_tr.child_area_and_transform(el_view, slot);
@@ -1878,6 +1884,138 @@ pub fn caret_area_for_path(
     )
 }
 
+/// Computes all cursor rectangles for `caret_path` (`CursorShape.lines()` in CSS pixels),
+/// preserving multiple boxes for bidi or soft-wrap boundaries.
+pub fn caret_boxes_for_path_with_view(
+    text: &HieroglyphicText,
+    caret_path: &[usize],
+    root_view: &MDCView,
+    standard_sign_height: f64,
+    flow: TextFlow,
+    cadrat_height: f64,
+    origin: f64,
+) -> Vec<Area> {
+    let lines = cursor_lines_for_path_with_view(
+        text,
+        caret_path,
+        root_view,
+        standard_sign_height,
+        flow,
+        cadrat_height,
+        origin,
+    );
+    if !lines.is_empty() {
+        return lines
+            .into_iter()
+            .map(|line| {
+                let min_len = if line.wide { cadrat_height } else { 0.0 };
+                caret_line_to_area(line, min_len)
+            })
+            .collect();
+    }
+    vec![caret_area_for_path_with_view(
+        text,
+        caret_path,
+        root_view,
+        standard_sign_height,
+        flow,
+        cadrat_height,
+        origin,
+    )]
+}
+
+/// Computes all cursor rectangles for `caret_path`.
+pub fn caret_boxes_for_path(
+    text: &HieroglyphicText,
+    caret_path: &[usize],
+    laid_out: &LaidOutText<'_>,
+    flow: TextFlow,
+    cadrat_height: f64,
+    origin: f64,
+) -> Vec<Area> {
+    caret_boxes_for_path_with_view(
+        text,
+        caret_path,
+        &laid_out.view,
+        laid_out.style.geometry.standard_sign_height,
+        flow,
+        cadrat_height,
+        origin,
+    )
+}
+
+/// Returns a rectangle around a top-level view gap (`TextGeometry.areaAround`),
+/// spanning the gap between subviews `index - 1` and `index` in CSS pixels.
+pub fn area_around_for_view(
+    root_view: &MDCView,
+    style: &JSeshStyle,
+    index: usize,
+    cadrat_height: f64,
+) -> Area {
+    let g = &style.geometry;
+    let scale = cadrat_height / g.standard_sign_height;
+    let n = root_view.subviews.len();
+    let mut result = Rect::new(0.0, 0.0, g.small_skip, g.max_cadrat_height);
+
+    if n != 0 {
+        let previous_rect = if index > 0 && index - 1 < n {
+            let prev = &root_view.subviews[index - 1];
+            Rect::new(prev.position.x + prev.width, prev.position.y, 1.0, prev.height)
+        } else {
+            Rect::new(0.0, 0.0, g.small_skip, g.max_cadrat_height)
+        };
+        let next_rect = if index < n {
+            let next = &root_view.subviews[index];
+            Rect::new(next.position.x, next.position.y, 1.0, next.height)
+        } else {
+            Rect::new(
+                0.0,
+                root_view.height - g.max_cadrat_height,
+                g.small_skip,
+                g.max_cadrat_height,
+            )
+        };
+        let previous_is_break = index == 0
+            || root_view
+                .subviews
+                .get(index - 1)
+                .is_none_or(|v| matches!(v.model, ViewModel::LineBreak(_) | ViewModel::PageBreak(_)));
+        let next_is_break = index >= n
+            || root_view
+                .subviews
+                .get(index)
+                .is_none_or(|v| matches!(v.model, ViewModel::LineBreak(_) | ViewModel::PageBreak(_)));
+        let wrapped = !previous_is_break
+            && !next_is_break
+            && style.options.text_orientation == TextOrientation::Horizontal
+            && next_rect.min_y() >= previous_rect.max_y();
+
+        result = if previous_is_break || wrapped {
+            next_rect
+        } else if next_is_break {
+            previous_rect
+        } else {
+            previous_rect.union(next_rect)
+        };
+    }
+
+    scaled_bounds(
+        root_view.layout_to_drawing(result),
+        root_view.x_scale,
+        root_view.y_scale,
+        scale,
+    )
+}
+
+/// Returns a rectangle around a top-level view gap (`TextGeometry.areaAround`).
+pub fn area_around_for_text(
+    laid_out: &LaidOutText<'_>,
+    index: usize,
+    cadrat_height: f64,
+) -> Area {
+    area_around_for_view(&laid_out.view, &laid_out.style, index, cadrat_height)
+}
+
 #[cfg(test)]
 mod hierarchical_geometry_tests {
     use super::*;
@@ -2240,6 +2378,14 @@ mod hierarchical_geometry_tests {
         assert!((bidi_lines[1].x1 - z_areas[2].x).abs() < 1e-6);
         let bidi_caret = caret_area_for_path(s.text(), &[0, 0, 2], &laid_bidi, flow, cadrat_h, origin);
         assert!(bidi_caret.x <= z_areas[2].x + CARET_THICKNESS);
+
+        // 5. Inner cursor inside standalone SubCadrat resolves to the inner SubCadrat scope.
+        assert!(s.set_mdc("(A1-N5)", false));
+        let laid_sub = lay_out_model(s.text(), JSeshStyle::default(), glyphs, &measurer).unwrap();
+        let sub_inner =
+            cursor_lines_for_path(s.text(), &[0, 0, 0, 0, 1], &laid_sub, flow, cadrat_h, origin);
+        assert_eq!(sub_inner.len(), 1);
+        assert!(!sub_inner[0].wide);
     }
 
     #[test]
@@ -2274,5 +2420,228 @@ mod hierarchical_geometry_tests {
             cadrat_h,
         );
         assert_eq!(ml_boxes.len(), 2);
+    }
+
+    #[test]
+    fn text_geometry_area_around_and_rtl_cartouche_vertical_parity() {
+        let glyphs = default_glyph_provider();
+        let measurer = ApproximateTextMeasurer;
+        let cadrat_h = 36.0;
+        let origin = 10.0;
+
+        // 1. area_around spans the gap between two signs.
+        let mut s = EditorSession::new();
+        assert!(s.set_mdc("A1-N5", false));
+        let laid = lay_out_model(s.text(), JSeshStyle::default(), glyphs, &measurer).unwrap();
+        let std_h = laid.style.geometry.standard_sign_height;
+        let scale = cadrat_h / std_h;
+        let areas = item_areas_for_scope_with_view(s.text(), &[], &laid.view, std_h, cadrat_h);
+        let around = area_around_for_text(&laid, 1, cadrat_h);
+        assert!((around.x - (areas[0].x + areas[0].width)).abs() < 1e-6);
+        assert!((around.x + around.width - (areas[1].x + 1.0 * scale)).abs() < 1e-6);
+
+        // 2. area_around before a break ignores the break and uses the preceding sign.
+        assert!(s.set_mdc("A1-!-N5", false));
+        let laid_brk = lay_out_model(s.text(), JSeshStyle::default(), glyphs, &measurer).unwrap();
+        let brk_areas = item_areas_for_scope_with_view(
+            s.text(),
+            &[],
+            &laid_brk.view,
+            laid_brk.style.geometry.standard_sign_height,
+            cadrat_h,
+        );
+        let around_brk = area_around_for_text(&laid_brk, 1, cadrat_h);
+        assert!((around_brk.x - (brk_areas[0].x + brk_areas[0].width)).abs() < 1e-6);
+        assert!((around_brk.y - brk_areas[0].y).abs() < 1e-6);
+        assert!((around_brk.height - brk_areas[0].height).abs() < 1e-6);
+
+        // 3. area_around at a soft-wrap boundary lands on the start of the next row.
+        assert!(s.set_mdc("A1-A1", false));
+        let probe = lay_out_model(s.text(), JSeshStyle::default(), glyphs, &measurer).unwrap();
+        let mut wrap_style = JSeshStyle::default();
+        wrap_style.geometry.wrap_width = probe.view.width + 1.0;
+        assert!(s.set_mdc("A1-A1-A1-A1", false));
+        let wrapped = lay_out_model(s.text(), wrap_style, glyphs, &measurer).unwrap();
+        let w_areas = item_areas_for_scope_with_view(
+            s.text(),
+            &[],
+            &wrapped.view,
+            wrapped.style.geometry.standard_sign_height,
+            cadrat_h,
+        );
+        let around_wrap = area_around_for_text(&wrapped, 2, cadrat_h);
+        assert!((around_wrap.x - w_areas[2].x).abs() < 1e-6);
+        assert!((around_wrap.y - w_areas[2].y).abs() < 1e-6);
+
+        // 4. Right-to-left clicks and RTL cartouche clicks are mirrored.
+        let mut rtl_style = JSeshStyle::default();
+        rtl_style.options.text_direction = TextDirection::RightToLeft;
+        let rtl_flow = TextFlow {
+            vertical: false,
+            right_to_left: true,
+        };
+        assert!(s.set_mdc("A1-N5-D21", false));
+        let laid_rtl = lay_out_model(s.text(), rtl_style.clone(), glyphs, &measurer).unwrap();
+        let rtl_areas = item_areas_for_scope_with_view(
+            s.text(),
+            &[],
+            &laid_rtl.view,
+            laid_rtl.style.geometry.standard_sign_height,
+            cadrat_h,
+        );
+        assert!(rtl_areas[0].x > rtl_areas[1].x);
+        assert_eq!(
+            position_at_for_text(
+                s.text(),
+                &laid_rtl,
+                rtl_areas[1].x + rtl_areas[1].width * 0.25,
+                rtl_areas[1].y + rtl_areas[1].height * 0.5,
+                rtl_flow,
+                cadrat_h,
+                origin,
+                false,
+            ),
+            vec![2]
+        );
+        assert_eq!(
+            position_at_for_text(
+                s.text(),
+                &laid_rtl,
+                rtl_areas[1].x + rtl_areas[1].width * 0.75,
+                rtl_areas[1].y + rtl_areas[1].height * 0.5,
+                rtl_flow,
+                cadrat_h,
+                origin,
+                false,
+            ),
+            vec![1]
+        );
+
+        assert!(s.set_mdc("<-A1-N5->-D21", false));
+        let laid_rtl_cart = lay_out_model(s.text(), rtl_style.clone(), glyphs, &measurer).unwrap();
+        let rc_areas = item_areas_for_scope_with_view(
+            s.text(),
+            &[0, 0],
+            &laid_rtl_cart.view,
+            laid_rtl_cart.style.geometry.standard_sign_height,
+            cadrat_h,
+        );
+        assert!(rc_areas[0].x > rc_areas[1].x);
+        assert_eq!(
+            position_at_for_text(
+                s.text(),
+                &laid_rtl_cart,
+                rc_areas[0].x + rc_areas[0].width * 0.25,
+                rc_areas[0].y + rc_areas[0].height * 0.5,
+                rtl_flow,
+                cadrat_h,
+                origin,
+                false,
+            ),
+            vec![0, 0, 1]
+        );
+        assert_eq!(
+            position_at_for_text(
+                s.text(),
+                &laid_rtl_cart,
+                rc_areas[0].x + rc_areas[0].width * 0.75,
+                rc_areas[0].y + rc_areas[0].height * 0.5,
+                rtl_flow,
+                cadrat_h,
+                origin,
+                false,
+            ),
+            vec![0, 0, 0]
+        );
+
+        // 5. Vertical cartouche clicks depend on the vertical half.
+        let mut vert_style = JSeshStyle::default();
+        vert_style.options.text_orientation = TextOrientation::Vertical;
+        let vert_flow = TextFlow {
+            vertical: true,
+            right_to_left: false,
+        };
+        let laid_vert_cart = lay_out_model(s.text(), vert_style, glyphs, &measurer).unwrap();
+        let vc_areas = item_areas_for_scope_with_view(
+            s.text(),
+            &[0, 0],
+            &laid_vert_cart.view,
+            laid_vert_cart.style.geometry.standard_sign_height,
+            cadrat_h,
+        );
+        assert_eq!(
+            position_at_for_text(
+                s.text(),
+                &laid_vert_cart,
+                vc_areas[0].x + vc_areas[0].width * 0.5,
+                vc_areas[0].y + vc_areas[0].height * 0.25,
+                vert_flow,
+                cadrat_h,
+                origin,
+                false,
+            ),
+            vec![0, 0, 0]
+        );
+        assert_eq!(
+            position_at_for_text(
+                s.text(),
+                &laid_vert_cart,
+                vc_areas[0].x + vc_areas[0].width * 0.5,
+                vc_areas[0].y + vc_areas[0].height * 0.75,
+                vert_flow,
+                cadrat_h,
+                origin,
+                false,
+            ),
+            vec![0, 0, 1]
+        );
+
+        // 6. RTL quadrat edge cursors have start on the right and end on the left.
+        assert!(s.set_mdc("A1-N5*N5*N5-D21", false));
+        let laid_rtl_q = lay_out_model(s.text(), rtl_style, glyphs, &measurer).unwrap();
+        let q_start = cursor_lines_for_path(s.text(), &[1, 0, 0], &laid_rtl_q, rtl_flow, cadrat_h, origin)[0];
+        let q_end = cursor_lines_for_path(s.text(), &[1, 0, 3], &laid_rtl_q, rtl_flow, cadrat_h, origin)[0];
+        assert!(q_start.x1 > q_end.x1);
+
+        // 7. AbsoluteGroup & ComplexLigature inner cursor geometry + caret_boxes bidi check.
+        assert!(s.set_mdc("A1-n**x{{967,79,100}}**N5{{0,0,100}}-D21", false));
+        let laid_abs = lay_out_model(s.text(), JSeshStyle::default(), glyphs, &measurer).unwrap();
+        let abs1 = cursor_lines_for_path(
+            s.text(),
+            &[1, 0, 0, 1],
+            &laid_abs,
+            TextFlow::default(),
+            cadrat_h,
+            origin,
+        );
+        let abs2 = cursor_lines_for_path(
+            s.text(),
+            &[1, 0, 0, 2],
+            &laid_abs,
+            TextFlow::default(),
+            cadrat_h,
+            origin,
+        );
+        assert_eq!(abs1.len(), 1);
+        assert!(!abs1[0].wide);
+        assert!((abs1[0].x1 - abs1[0].x2).abs() < 1e-6);
+        assert_eq!(abs2.len(), 1);
+        assert!((abs2[0].x1 - abs1[0].x1).abs() > 1e-3);
+
+        assert!(s.set_mdc("t^^^A1&&&n", false));
+        let laid_cl = lay_out_model(s.text(), JSeshStyle::default(), glyphs, &measurer).unwrap();
+        assert_eq!(
+            cursor_lines_for_path(s.text(), &[0, 0, 0, 1], &laid_cl, TextFlow::default(), cadrat_h, origin).len(),
+            1
+        );
+        assert_eq!(
+            cursor_lines_for_path(s.text(), &[0, 0, 0, 2], &laid_cl, TextFlow::default(), cadrat_h, origin).len(),
+            1
+        );
+
+        assert!(s.set_mdc("%zone[dir=rl](A1-G17-+lle texte avance bien+s-B1-C1)", false));
+        let laid_bidi = lay_out_model(s.text(), JSeshStyle::default(), glyphs, &measurer).unwrap();
+        let boxes = caret_boxes_for_path(s.text(), &[0, 0, 2], &laid_bidi, TextFlow::default(), cadrat_h, origin);
+        assert_eq!(boxes.len(), 2);
     }
 }

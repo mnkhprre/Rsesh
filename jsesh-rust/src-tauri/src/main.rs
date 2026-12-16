@@ -466,6 +466,7 @@ mod tests {
         assert!(empty_snap.svg.as_deref().unwrap_or("").starts_with("<svg"));
         assert!(empty_snap.areas.is_empty());
         assert!(empty_snap.caret_area.height > 0.0);
+        assert_eq!(empty_snap.caret_boxes, vec![empty_snap.caret_area]);
 
         // Possibility provider matches glossary first, and sign DB for codes
         for ch in "myphrase ".chars() {

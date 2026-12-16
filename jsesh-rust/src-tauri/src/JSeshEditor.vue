@@ -25,13 +25,15 @@
         }"
       ></div>
       <div
-        ref="caretRef"
+        v-for="(box, idx) in caretBoxes"
+        :key="`caret-${idx}`"
+        :ref="(el) => setCaretRef(el, idx)"
         class="caret"
         :style="{
-          left: caretBox.x + 'px',
-          top: caretBox.y + 'px',
-          width: caretBox.width + 'px',
-          height: caretBox.height + 'px',
+          left: box.x + 'px',
+          top: box.y + 'px',
+          width: box.width + 'px',
+          height: box.height + 'px',
         }"
       ></div>
     </div>
@@ -94,6 +96,12 @@ const caretRef = ref(null)
 
 const svgHtml = ref('')
 const caretBox = ref({ x: 6, y: 6, width: 2, height: props.cadratHeight || 45 })
+const caretBoxes = ref([caretBox.value])
+const setCaretRef = (el, idx) => {
+  if (idx === caretBoxes.value.length - 1) {
+    caretRef.value = el
+  }
+}
 const selectionBoxes = ref([])
 const isRightToLeft = ref(false)
 const isVertical = ref(false)
@@ -179,6 +187,10 @@ const applySnapshot = (snapshot, { silent = false } = {}) => {
   if (snapshot.caretArea) {
     caretBox.value = snapshot.caretArea
   }
+  caretBoxes.value =
+    Array.isArray(snapshot.caretBoxes) && snapshot.caretBoxes.length > 0
+      ? snapshot.caretBoxes
+      : [caretBox.value]
   selectionBoxes.value = Array.isArray(snapshot.selectionBoxes) ? snapshot.selectionBoxes : []
   if (!silent) {
     emit('jsesh-change', state.value)

@@ -576,29 +576,41 @@ impl EditorSession {
                     current = &c.text.top_items;
                     idx += 2;
                 }
-                TopItem::SubCadrat(s) if path.get(idx + 1) == Some(&0) => {
+                TopItem::SubCadrat(s)
+                    if idx + 4 < path.len() && path.get(idx + 1..idx + 4) == Some(&[0, 0, 0]) =>
+                {
                     current = &s.content;
-                    idx += 2;
+                    idx += 4;
                 }
-                TopItem::Philology(p) if path.get(idx + 1) == Some(&0) => {
+                TopItem::Philology(p)
+                    if idx + 4 < path.len() && path.get(idx + 1..idx + 4) == Some(&[0, 0, 0]) =>
+                {
                     current = &p.content;
-                    idx += 2;
+                    idx += 4;
                 }
-                TopItem::Insert(ins) if path.get(idx + 1).is_some_and(|&s| s <= 1) => {
-                    current = if path[idx + 1] == 0 {
+                TopItem::Insert(ins)
+                    if idx + 4 < path.len()
+                        && path.get(idx + 1..idx + 3) == Some(&[0, 0])
+                        && path[idx + 3] <= 1 =>
+                {
+                    current = if path[idx + 3] == 0 {
                         &ins.first_items
                     } else {
                         &ins.second_items
                     };
-                    idx += 2;
+                    idx += 4;
                 }
-                TopItem::Stack(st) if path.get(idx + 1).is_some_and(|&s| s <= 1) => {
-                    current = if path[idx + 1] == 0 {
+                TopItem::Stack(st)
+                    if idx + 4 < path.len()
+                        && path.get(idx + 1..idx + 3) == Some(&[0, 0])
+                        && path[idx + 3] <= 1 =>
+                {
+                    current = if path[idx + 3] == 0 {
                         &st.first_items
                     } else {
                         &st.second_items
                     };
-                    idx += 2;
+                    idx += 4;
                 }
                 TopItem::Cadrat(cad) if idx + 4 < path.len() => {
                     let r = path[idx + 1];
@@ -2754,22 +2766,24 @@ pub fn resolve_scope_items<'a>(text: &'a HieroglyphicText, scope_path: &[usize])
                 current = &c.text.top_items;
             }
             TopItem::SubCadrat(s) => {
-                if *scope_path.get(idx)? != 0 {
+                if scope_path.get(idx..idx + 3) != Some(&[0, 0, 0]) {
                     return None;
                 }
-                idx += 1;
+                idx += 3;
                 current = &s.content;
             }
             TopItem::Philology(p) => {
-                if *scope_path.get(idx)? != 0 {
+                if scope_path.get(idx..idx + 3) != Some(&[0, 0, 0]) {
                     return None;
                 }
-                idx += 1;
+                idx += 3;
                 current = &p.content;
             }
             TopItem::Insert(ins) => {
-                let slot = *scope_path.get(idx)?;
-                idx += 1;
+                let Some(&[0, 0, slot]) = scope_path.get(idx..idx + 3) else {
+                    return None;
+                };
+                idx += 3;
                 current = if slot == 0 {
                     &ins.first_items
                 } else if slot == 1 {
@@ -2779,8 +2793,10 @@ pub fn resolve_scope_items<'a>(text: &'a HieroglyphicText, scope_path: &[usize])
                 };
             }
             TopItem::Stack(st) => {
-                let slot = *scope_path.get(idx)?;
-                idx += 1;
+                let Some(&[0, 0, slot]) = scope_path.get(idx..idx + 3) else {
+                    return None;
+                };
+                idx += 3;
                 current = if slot == 0 {
                     &st.first_items
                 } else if slot == 1 {
@@ -2847,22 +2863,24 @@ pub fn resolve_scope_items_mut<'a>(
                 current = &mut c.text.top_items;
             }
             TopItem::SubCadrat(s) => {
-                if *scope_path.get(idx)? != 0 {
+                if scope_path.get(idx..idx + 3) != Some(&[0, 0, 0]) {
                     return None;
                 }
-                idx += 1;
+                idx += 3;
                 current = &mut s.content;
             }
             TopItem::Philology(p) => {
-                if *scope_path.get(idx)? != 0 {
+                if scope_path.get(idx..idx + 3) != Some(&[0, 0, 0]) {
                     return None;
                 }
-                idx += 1;
+                idx += 3;
                 current = &mut p.content;
             }
             TopItem::Insert(ins) => {
-                let slot = *scope_path.get(idx)?;
-                idx += 1;
+                let Some(&[0, 0, slot]) = scope_path.get(idx..idx + 3) else {
+                    return None;
+                };
+                idx += 3;
                 current = if slot == 0 {
                     &mut ins.first_items
                 } else if slot == 1 {
@@ -2872,8 +2890,10 @@ pub fn resolve_scope_items_mut<'a>(
                 };
             }
             TopItem::Stack(st) => {
-                let slot = *scope_path.get(idx)?;
-                idx += 1;
+                let Some(&[0, 0, slot]) = scope_path.get(idx..idx + 3) else {
+                    return None;
+                };
+                idx += 3;
                 current = if slot == 0 {
                     &mut st.first_items
                 } else if slot == 1 {
@@ -2959,39 +2979,51 @@ fn scope_chain(text: &HieroglyphicText, path: &[usize]) -> Vec<Vec<usize>> {
                 current = &c.text.top_items;
                 idx += 2;
             }
-            TopItem::SubCadrat(s) if path.get(idx + 1) == Some(&0) && idx + 2 < path.len() => {
-                prefix.extend_from_slice(&[item_idx, 0]);
+            TopItem::SubCadrat(s)
+                if idx + 4 < path.len() && path.get(idx + 1..idx + 4) == Some(&[0, 0, 0]) =>
+            {
+                prefix.extend_from_slice(&[item_idx, 0, 0, 0]);
                 chain.push(prefix.clone());
                 current = &s.content;
-                idx += 2;
+                idx += 4;
             }
-            TopItem::Philology(p) if path.get(idx + 1) == Some(&0) && idx + 2 < path.len() => {
-                prefix.extend_from_slice(&[item_idx, 0]);
+            TopItem::Philology(p)
+                if idx + 4 < path.len() && path.get(idx + 1..idx + 4) == Some(&[0, 0, 0]) =>
+            {
+                prefix.extend_from_slice(&[item_idx, 0, 0, 0]);
                 chain.push(prefix.clone());
                 current = &p.content;
-                idx += 2;
+                idx += 4;
             }
-            TopItem::Insert(ins) if idx + 2 < path.len() && path[idx + 1] <= 1 => {
-                let slot = path[idx + 1];
-                prefix.extend_from_slice(&[item_idx, slot]);
+            TopItem::Insert(ins)
+                if idx + 4 < path.len()
+                    && path.get(idx + 1..idx + 3) == Some(&[0, 0])
+                    && path[idx + 3] <= 1 =>
+            {
+                let slot = path[idx + 3];
+                prefix.extend_from_slice(&[item_idx, 0, 0, slot]);
                 chain.push(prefix.clone());
                 current = if slot == 0 {
                     &ins.first_items
                 } else {
                     &ins.second_items
                 };
-                idx += 2;
+                idx += 4;
             }
-            TopItem::Stack(st) if idx + 2 < path.len() && path[idx + 1] <= 1 => {
-                let slot = path[idx + 1];
-                prefix.extend_from_slice(&[item_idx, slot]);
+            TopItem::Stack(st)
+                if idx + 4 < path.len()
+                    && path.get(idx + 1..idx + 3) == Some(&[0, 0])
+                    && path[idx + 3] <= 1 =>
+            {
+                let slot = path[idx + 3];
+                prefix.extend_from_slice(&[item_idx, 0, 0, slot]);
                 chain.push(prefix.clone());
                 current = if slot == 0 {
                     &st.first_items
                 } else {
                     &st.second_items
                 };
-                idx += 2;
+                idx += 4;
             }
             TopItem::Cadrat(c) if idx + 4 < path.len() => {
                 let r = path[idx + 1];
@@ -3072,49 +3104,47 @@ pub fn active_scope_prefix(text: &HieroglyphicText, path: &[usize]) -> Vec<usize
                 current = &c.text.top_items;
                 idx += 2;
             }
-            TopItem::SubCadrat(s) if path.get(idx + 1) == Some(&0) && idx + 2 < path.len() => {
-                best.push(item_idx);
-                best.push(0);
+            TopItem::SubCadrat(s)
+                if idx + 4 < path.len() && path.get(idx + 1..idx + 4) == Some(&[0, 0, 0]) =>
+            {
+                best.extend_from_slice(&[item_idx, 0, 0, 0]);
                 current = &s.content;
-                idx += 2;
+                idx += 4;
             }
-            TopItem::Philology(p) if path.get(idx + 1) == Some(&0) && idx + 2 < path.len() => {
-                best.push(item_idx);
-                best.push(0);
+            TopItem::Philology(p)
+                if idx + 4 < path.len() && path.get(idx + 1..idx + 4) == Some(&[0, 0, 0]) =>
+            {
+                best.extend_from_slice(&[item_idx, 0, 0, 0]);
                 current = &p.content;
-                idx += 2;
+                idx += 4;
             }
-            TopItem::Insert(ins) if idx + 2 < path.len() => {
-                let slot = path[idx + 1];
-                if slot == 0 {
-                    best.push(item_idx);
-                    best.push(0);
-                    current = &ins.first_items;
-                    idx += 2;
-                } else if slot == 1 {
-                    best.push(item_idx);
-                    best.push(1);
-                    current = &ins.second_items;
-                    idx += 2;
+            TopItem::Insert(ins)
+                if idx + 4 < path.len()
+                    && path.get(idx + 1..idx + 3) == Some(&[0, 0])
+                    && path[idx + 3] <= 1 =>
+            {
+                let slot = path[idx + 3];
+                best.extend_from_slice(&[item_idx, 0, 0, slot]);
+                current = if slot == 0 {
+                    &ins.first_items
                 } else {
-                    break;
-                }
+                    &ins.second_items
+                };
+                idx += 4;
             }
-            TopItem::Stack(st) if idx + 2 < path.len() => {
-                let slot = path[idx + 1];
-                if slot == 0 {
-                    best.push(item_idx);
-                    best.push(0);
-                    current = &st.first_items;
-                    idx += 2;
-                } else if slot == 1 {
-                    best.push(item_idx);
-                    best.push(1);
-                    current = &st.second_items;
-                    idx += 2;
+            TopItem::Stack(st)
+                if idx + 4 < path.len()
+                    && path.get(idx + 1..idx + 3) == Some(&[0, 0])
+                    && path[idx + 3] <= 1 =>
+            {
+                let slot = path[idx + 3];
+                best.extend_from_slice(&[item_idx, 0, 0, slot]);
+                current = if slot == 0 {
+                    &st.first_items
                 } else {
-                    break;
-                }
+                    &st.second_items
+                };
+                idx += 4;
             }
             TopItem::Cadrat(c) if idx + 4 < path.len() => {
                 let r = path[idx + 1];
@@ -3329,39 +3359,47 @@ fn nearest_zone_scope(text: &HieroglyphicText, path: &[usize]) -> Vec<usize> {
                 current = &c.text.top_items;
                 idx += 2;
             }
-            TopItem::SubCadrat(s) if path.get(idx + 1) == Some(&0) => {
-                prefix.extend_from_slice(&[item_idx, 0]);
+            TopItem::SubCadrat(s)
+                if idx + 4 < path.len() && path.get(idx + 1..idx + 4) == Some(&[0, 0, 0]) =>
+            {
+                prefix.extend_from_slice(&[item_idx, 0, 0, 0]);
                 current = &s.content;
-                idx += 2;
+                idx += 4;
             }
-            TopItem::Philology(p) if path.get(idx + 1) == Some(&0) => {
-                prefix.extend_from_slice(&[item_idx, 0]);
+            TopItem::Philology(p)
+                if idx + 4 < path.len() && path.get(idx + 1..idx + 4) == Some(&[0, 0, 0]) =>
+            {
+                prefix.extend_from_slice(&[item_idx, 0, 0, 0]);
                 current = &p.content;
-                idx += 2;
+                idx += 4;
             }
-            TopItem::Insert(ins) if idx + 2 < path.len() => {
-                let slot = path[idx + 1];
-                prefix.extend_from_slice(&[item_idx, slot]);
+            TopItem::Insert(ins)
+                if idx + 4 < path.len()
+                    && path.get(idx + 1..idx + 3) == Some(&[0, 0])
+                    && path[idx + 3] <= 1 =>
+            {
+                let slot = path[idx + 3];
+                prefix.extend_from_slice(&[item_idx, 0, 0, slot]);
                 current = if slot == 0 {
                     &ins.first_items
-                } else if slot == 1 {
-                    &ins.second_items
                 } else {
-                    break;
+                    &ins.second_items
                 };
-                idx += 2;
+                idx += 4;
             }
-            TopItem::Stack(st) if idx + 2 < path.len() => {
-                let slot = path[idx + 1];
-                prefix.extend_from_slice(&[item_idx, slot]);
+            TopItem::Stack(st)
+                if idx + 4 < path.len()
+                    && path.get(idx + 1..idx + 3) == Some(&[0, 0])
+                    && path[idx + 3] <= 1 =>
+            {
+                let slot = path[idx + 3];
+                prefix.extend_from_slice(&[item_idx, 0, 0, slot]);
                 current = if slot == 0 {
                     &st.first_items
-                } else if slot == 1 {
-                    &st.second_items
                 } else {
-                    break;
+                    &st.second_items
                 };
-                idx += 2;
+                idx += 4;
             }
             TopItem::Cadrat(c) if idx + 4 < path.len() => {
                 let r = path[idx + 1];
@@ -3468,33 +3506,47 @@ fn scope_allows_breaks(text: &HieroglyphicText, scope_path: &[usize]) -> bool {
                 current = &c.text.top_items;
                 idx += 2;
             }
-            TopItem::SubCadrat(s) if idx + 2 <= scope_path.len() && scope_path[idx + 1] == 0 => {
+            TopItem::SubCadrat(s)
+                if idx + 4 <= scope_path.len()
+                    && scope_path.get(idx + 1..idx + 4) == Some(&[0, 0, 0]) =>
+            {
                 last_is_zone = false;
                 current = &s.content;
-                idx += 2;
+                idx += 4;
             }
-            TopItem::Philology(p) if idx + 2 <= scope_path.len() && scope_path[idx + 1] == 0 => {
+            TopItem::Philology(p)
+                if idx + 4 <= scope_path.len()
+                    && scope_path.get(idx + 1..idx + 4) == Some(&[0, 0, 0]) =>
+            {
                 last_is_zone = false;
                 current = &p.content;
-                idx += 2;
+                idx += 4;
             }
-            TopItem::Insert(ins) if idx + 2 <= scope_path.len() && scope_path[idx + 1] <= 1 => {
+            TopItem::Insert(ins)
+                if idx + 4 <= scope_path.len()
+                    && scope_path.get(idx + 1..idx + 3) == Some(&[0, 0])
+                    && scope_path[idx + 3] <= 1 =>
+            {
                 last_is_zone = false;
-                current = if scope_path[idx + 1] == 0 {
+                current = if scope_path[idx + 3] == 0 {
                     &ins.first_items
                 } else {
                     &ins.second_items
                 };
-                idx += 2;
+                idx += 4;
             }
-            TopItem::Stack(st) if idx + 2 <= scope_path.len() && scope_path[idx + 1] <= 1 => {
+            TopItem::Stack(st)
+                if idx + 4 <= scope_path.len()
+                    && scope_path.get(idx + 1..idx + 3) == Some(&[0, 0])
+                    && scope_path[idx + 3] <= 1 =>
+            {
                 last_is_zone = false;
-                current = if scope_path[idx + 1] == 0 {
+                current = if scope_path[idx + 3] == 0 {
                     &st.first_items
                 } else {
                     &st.second_items
                 };
-                idx += 2;
+                idx += 4;
             }
             TopItem::Cadrat(c) if idx + 4 <= scope_path.len() => {
                 let r = scope_path[idx + 1];
@@ -3552,29 +3604,41 @@ fn in_cartouche_prefix(text: &HieroglyphicText, path: &[usize]) -> bool {
                 current = &z.content.items;
                 idx += 2;
             }
-            TopItem::SubCadrat(s) if path.get(idx + 1) == Some(&0) => {
+            TopItem::SubCadrat(s)
+                if idx + 4 < path.len() && path.get(idx + 1..idx + 4) == Some(&[0, 0, 0]) =>
+            {
                 current = &s.content;
-                idx += 2;
+                idx += 4;
             }
-            TopItem::Philology(p) if path.get(idx + 1) == Some(&0) => {
+            TopItem::Philology(p)
+                if idx + 4 < path.len() && path.get(idx + 1..idx + 4) == Some(&[0, 0, 0]) =>
+            {
                 current = &p.content;
-                idx += 2;
+                idx += 4;
             }
-            TopItem::Insert(ins) if path.get(idx + 1).is_some_and(|&s| s <= 1) => {
-                current = if path[idx + 1] == 0 {
+            TopItem::Insert(ins)
+                if idx + 4 < path.len()
+                    && path.get(idx + 1..idx + 3) == Some(&[0, 0])
+                    && path[idx + 3] <= 1 =>
+            {
+                current = if path[idx + 3] == 0 {
                     &ins.first_items
                 } else {
                     &ins.second_items
                 };
-                idx += 2;
+                idx += 4;
             }
-            TopItem::Stack(st) if path.get(idx + 1).is_some_and(|&s| s <= 1) => {
-                current = if path[idx + 1] == 0 {
+            TopItem::Stack(st)
+                if idx + 4 < path.len()
+                    && path.get(idx + 1..idx + 3) == Some(&[0, 0])
+                    && path[idx + 3] <= 1 =>
+            {
+                current = if path[idx + 3] == 0 {
                     &st.first_items
                 } else {
                     &st.second_items
                 };
-                idx += 2;
+                idx += 4;
             }
             TopItem::Cadrat(c) if idx + 4 < path.len() => {
                 let r = path[idx + 1];
@@ -3715,6 +3779,35 @@ fn collect_inner_element_stops(
                 let mut gp = el_path.to_vec();
                 gp.push(g);
                 out.push(gp);
+            }
+        }
+        TopItem::AbsoluteGroup(g) if granularity == CaretGranularity::Inner => {
+            for idx in 1..g.hieroglyphs.len() {
+                let mut gp = el_path.to_vec();
+                gp.push(idx);
+                out.push(gp);
+            }
+        }
+        TopItem::ComplexLigature(cl) if granularity == CaretGranularity::Inner => {
+            let mut slot_idx = 0usize;
+            if let Some(before) = &cl.before_group {
+                let mut bp = el_path.to_vec();
+                bp.push(slot_idx);
+                collect_inner_element_stops(before, &bp, granularity, out);
+                slot_idx += 1;
+                let mut gap = el_path.to_vec();
+                gap.push(slot_idx);
+                out.push(gap);
+            }
+            // Central hieroglyph is at `slot_idx`.
+            slot_idx += 1;
+            if let Some(after) = &cl.after_group {
+                let mut gap = el_path.to_vec();
+                gap.push(slot_idx);
+                out.push(gap);
+                let mut ap = el_path.to_vec();
+                ap.push(slot_idx);
+                collect_inner_element_stops(after, &ap, granularity, out);
             }
         }
         TopItem::SubCadrat(s) if granularity == CaretGranularity::Inner => {
@@ -4216,10 +4309,37 @@ mod hierarchical_tests {
         assert_eq!(s.state().mdc, "A1:<-B1-C1->");
 
         s.set_inner_cursor(true);
-        assert!(s.set_mdc("((A1-<-B1->))", false));
-        s.move_caret_path(vec![0, 0, 1, 0, 0], false);
+        assert!(s.set_mdc("(A1-<-B1->)", false));
+        s.move_caret_path(vec![0, 0, 0, 0, 1], false);
+        assert!(!s.in_cartouche());
+        assert!(!s.insert_new_line().layout);
+        assert_eq!(s.state().mdc, "(A1-<-B1->)");
+
+        s.move_caret_path(vec![0, 0, 0, 0, 1, 0, 0], false);
         assert!(s.in_cartouche());
         assert!(!s.insert_new_line().layout);
-        assert_eq!(s.state().mdc, "((A1-<-B1->))");
+        assert_eq!(s.state().mdc, "(A1-<-B1->)");
+    }
+
+    #[test]
+    fn inner_stops_include_absolute_groups_and_complex_ligatures() {
+        let mut s = EditorSession::new();
+        assert!(s.set_mdc("n**x{{967,79,100}}**N5{{0,0,100}}-A1", false));
+        let stops = collect_all_stops(s.text(), CaretGranularity::Inner);
+        assert!(stops.contains(&vec![0, 0, 0, 1]));
+        assert!(stops.contains(&vec![0, 0, 0, 2]));
+        assert!(!stops.contains(&vec![0, 0, 0, 0]));
+        assert!(!stops.contains(&vec![0, 0, 0, 3]));
+
+        assert!(s.set_mdc("t^^^A1&&&n", false));
+        let cl_both = collect_all_stops(s.text(), CaretGranularity::Inner);
+        assert!(cl_both.contains(&vec![0, 0, 0, 1]));
+        assert!(cl_both.contains(&vec![0, 0, 0, 2]));
+        assert!(!cl_both.contains(&vec![0, 0, 0, 3]));
+
+        assert!(s.set_mdc("t&&&A1", false));
+        let cl_after = collect_all_stops(s.text(), CaretGranularity::Inner);
+        assert!(cl_after.contains(&vec![0, 0, 0, 1]));
+        assert!(!cl_after.contains(&vec![0, 0, 0, 2]));
     }
 }

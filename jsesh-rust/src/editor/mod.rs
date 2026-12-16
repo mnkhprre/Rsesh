@@ -10,10 +10,13 @@ pub use arrows::{
     ArrowCommand, ArrowContext, ArrowDirection, ArrowKeyPolicy, ArrowOrientation,
 };
 pub use geometry::{
-    caret_area, caret_area_for_path, caret_area_for_path_with_view, item_areas,
-    item_areas_for_scope, item_areas_for_scope_with_view, item_areas_for_text, point_in_areas,
+    area_around_for_text, area_around_for_view, caret_area, caret_area_for_path,
+    caret_area_for_path_with_view, caret_boxes_for_path, caret_boxes_for_path_with_view,
+    cursor_lines_for_path, cursor_lines_for_path_with_view, item_areas, item_areas_for_scope,
+    item_areas_for_scope_with_view, item_areas_for_text, point_in_areas,
     point_in_selection_for_view, position_at, position_at_for_text, position_at_for_view,
-    selection_boxes_for_session, selection_boxes_for_view, Area, TextFlow, CARET_THICKNESS,
+    selection_boxes_for_session, selection_boxes_for_view, Area, CaretLine, TextFlow,
+    CARET_THICKNESS,
 };
 pub use mutations::{
     apply_reverse_sign, apply_rotation_angle, apply_shading_mask, apply_sign_shading_mask,
