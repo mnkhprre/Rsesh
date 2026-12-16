@@ -12,6 +12,13 @@ pub struct LineAlignmentMenuItems {
     pub justify: CheckMenuItem<Wry>,
 }
 
+pub struct DocumentFormatMenuItems {
+    pub horizontal: CheckMenuItem<Wry>,
+    pub vertical: CheckMenuItem<Wry>,
+    pub ltr: CheckMenuItem<Wry>,
+    pub rtl: CheckMenuItem<Wry>,
+}
+
 pub struct AppMenuState {
     pub open_recent: Mutex<Option<Submenu<Wry>>>,
     pub recent_paths: Mutex<Vec<String>>,
@@ -19,6 +26,7 @@ pub struct AppMenuState {
     pub line_alignment_items: Mutex<Option<LineAlignmentMenuItems>>,
     pub justify_item: Mutex<Option<CheckMenuItem<Wry>>>,
     pub fill_tab_cell_item: Mutex<Option<CheckMenuItem<Wry>>>,
+    pub document_format_items: Mutex<Option<DocumentFormatMenuItems>>,
 }
 
 impl Default for AppMenuState {
@@ -30,8 +38,27 @@ impl Default for AppMenuState {
             line_alignment_items: Mutex::new(None),
             justify_item: Mutex::new(None),
             fill_tab_cell_item: Mutex::new(None),
+            document_format_items: Mutex::new(None),
         }
     }
+}
+
+pub fn sync_document_format_menu(
+    app: &tauri::AppHandle,
+    is_vertical: bool,
+    is_right_to_left: bool,
+) {
+    let Some(state) = app.try_state::<AppMenuState>() else {
+        return;
+    };
+    if let Ok(guard) = state.document_format_items.lock() {
+        if let Some(items) = guard.as_ref() {
+            let _ = items.horizontal.set_checked(!is_vertical);
+            let _ = items.vertical.set_checked(is_vertical);
+            let _ = items.ltr.set_checked(!is_right_to_left);
+            let _ = items.rtl.set_checked(is_right_to_left);
+        }
+    };
 }
 
 pub fn sync_inner_cursor_menu(app: &tauri::AppHandle, checked: bool) {
@@ -553,7 +580,39 @@ pub fn build_app_menu(app: &tauri::AppHandle) -> tauri::Result<Menu<Wry>> {
         }
     }
 
+    let orient_horizontal = CheckMenuItemBuilder::with_id("format.orientation.horizontal", "Text in Lines")
+        .checked(true)
+        .build(app)?;
+    let orient_vertical = CheckMenuItemBuilder::with_id("format.orientation.vertical", "Text in Columns")
+        .checked(false)
+        .build(app)?;
+    let dir_ltr = CheckMenuItemBuilder::with_id("format.direction.ltr", "Left-to-Right Text")
+        .checked(true)
+        .build(app)?;
+    let dir_rtl = CheckMenuItemBuilder::with_id("format.direction.rtl", "Right-to-Left Text")
+        .checked(false)
+        .build(app)?;
+    if let Some(menu_state) = app.try_state::<AppMenuState>() {
+        if let Ok(mut guard) = menu_state.document_format_items.lock() {
+            *guard = Some(DocumentFormatMenuItems {
+                horizontal: orient_horizontal.clone(),
+                vertical: orient_vertical.clone(),
+                ltr: dir_ltr.clone(),
+                rtl: dir_rtl.clone(),
+            });
+        }
+    }
+    let document_format_menu = SubmenuBuilder::new(app, "Document Format")
+        .item(&orient_horizontal)
+        .item(&orient_vertical)
+        .separator()
+        .item(&dir_ltr)
+        .item(&dir_rtl)
+        .build()?;
+
     let format_menu = SubmenuBuilder::new(app, "Format")
+        .item(&document_format_menu)
+        .separator()
         .item(&MenuItemBuilder::with_id("format.reverse_sign", "Reverse Sign").build(app)?)
         .item(&justify_item)
         .item(&line_alignment_menu)
@@ -567,6 +626,7 @@ pub fn build_app_menu(app: &tauri::AppHandle) -> tauri::Result<Menu<Wry>> {
         .item(&MenuItemBuilder::with_id("format.shade", "Shade").build(app)?)
         .item(&MenuItemBuilder::with_id("format.unshade", "Unshade").build(app)?)
         .item(&MenuItemBuilder::with_id("format.shading", "Shading…").build(app)?)
+        .item(&MenuItemBuilder::with_id("format.sign_shading", "Sign Shading…").build(app)?)
         .separator()
         .item(&philology_menu)
         .item(&word_menu)

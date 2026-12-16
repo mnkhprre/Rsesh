@@ -16,8 +16,8 @@ pub use geometry::{
     selection_boxes_for_view, Area, TextFlow, CARET_THICKNESS,
 };
 pub use mutations::{
-    apply_reverse_sign, apply_rotation_angle, apply_shading_mask, apply_sign_size,
-    cancel_choice_of_insertion, cartouche_fill_at_caret, center_target_group,
+    apply_reverse_sign, apply_rotation_angle, apply_shading_mask, apply_sign_shading_mask,
+    apply_sign_size, cancel_choice_of_insertion, cartouche_fill_at_caret, center_target_group,
     change_insertion_enlargement_with_glyphs, current_zone_params, edit_current_zone_params,
     edit_target_group_mdc, explode_target_group, find_in_document, find_in_document_with_options,
     group_as_insertion, group_as_insertion_with_glyphs, has_insertion_before_caret,

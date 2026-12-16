@@ -30,7 +30,7 @@
   <div v-if="shadingModal.visible" class="about-backdrop" @click.self="$emit('close', 'shading')">
     <section class="preferences-dialog compact-modal" role="dialog" aria-modal="true" aria-labelledby="shading-modal-title" @keydown.esc.stop="$emit('close', 'shading')">
       <button class="about-close" aria-label="Close Shading" @click="$emit('close', 'shading')">×</button>
-      <h2 id="shading-modal-title">Sign Shading</h2>
+      <h2 id="shading-modal-title">{{ shadingModal.mode === 'sign' ? 'Sign Shading' : 'Quadrat Shading' }}</h2>
       <div class="modal-grid-4">
         <button
           v-for="choice in shadingChoices"
@@ -46,7 +46,7 @@
             <rect x="1" y="13" width="10" height="10" :fill="(choice.mask & 4) ? 'currentColor' : 'none'" stroke="currentColor" stroke-width="1" />
             <rect x="13" y="13" width="10" height="10" :fill="(choice.mask & 8) ? 'currentColor' : 'none'" stroke="currentColor" stroke-width="1" />
           </svg>
-          <span>{{ choice.digits ? '#' + choice.digits : 'Clear' }}</span>
+          <span>{{ choice.digits ? (shadingModal.mode === 'sign' ? '\\shading' + choice.digits : '#' + choice.digits) : 'Clear' }}</span>
         </button>
       </div>
       <div class="preferences-actions">

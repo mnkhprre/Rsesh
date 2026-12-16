@@ -18,6 +18,8 @@
       :is-dirty="isDirty"
       :wysiwyg-state="wysiwygState"
       :justified="isJustified"
+      :is-vertical="!!wysiwygEditor?.isVertical"
+      :is-right-to-left="!!wysiwygEditor?.isRightToLeft"
       :copy-size="copySize"
       :show-toolbar="showToolbar"
       :show-palette="showPalette"
@@ -564,7 +566,7 @@ const setCopySize = (size) => {
 }
 
 const rotationModal = ref({ visible: false, angle: 90 })
-const shadingModal = ref({ visible: false })
+const shadingModal = ref({ visible: false, mode: 'quadrat' })
 const editGroupModal = ref({
   visible: false,
   mdc: '',
@@ -1065,6 +1067,7 @@ const insertMdcIntoEditor = async (mdc, statusLabel) => {
 }
 
 const applyShadingMask = (mask) => runEditorMutation('applyShadingMask', mask)
+const applySignShadingMask = (mask) => runEditorMutation('applySignShadingMask', mask)
 
 const applyRotationAngle = (angle) => {
   const normalized = ((Math.round(Number(angle)) % 360) + 360) % 360
@@ -1150,12 +1153,16 @@ const submitRotationModal = async (angle) => {
   closeModal('rotation')
 }
 
-const openShadingModal = () => {
-  shadingModal.value = { visible: true }
+const openShadingModal = (mode = 'quadrat') => {
+  shadingModal.value = { visible: true, mode }
 }
 
 const submitShadingModal = async (mask) => {
-  await applyShadingMask(mask)
+  if (shadingModal.value.mode === 'sign') {
+    await applySignShadingMask(mask)
+  } else {
+    await applyShadingMask(mask)
+  }
   closeModal('shading')
 }
 
@@ -2187,6 +2194,55 @@ const saveDefaultDocumentSettings = (prefs) => {
   }
 }
 
+const setDocumentFormatQuick = async ({ layout, dir }, statusLabel) => {
+  try {
+    let prefs
+    if (isTauri()) {
+      prefs = await invoke('parse_document_settings_command', { mdc: fullDocumentMdc() })
+    } else {
+      prefs = JSON.parse(JSON.stringify(defaultDocumentSettings.value))
+      prefs.settings.layout = wysiwygEditor.value?.isVertical ? 'Vertical' : 'Horizontal'
+      prefs.settings.dir = wysiwygEditor.value?.isRightToLeft ? 'RightToLeft' : 'LeftToRight'
+    }
+    if (layout) prefs.settings.layout = layout
+    if (dir) prefs.settings.dir = dir
+
+    let updatedFull
+    if (isTauri()) {
+      updatedFull = await invoke('apply_document_settings_command', {
+        mdc: fullDocumentMdc(),
+        preferencesJson: JSON.stringify(prefs),
+      })
+    } else {
+      const dirLine = prefs.settings.dir === 'RightToLeft' ? 'rl' : 'lr'
+      const layoutLine = prefs.settings.layout === 'Vertical' ? 'columns' : 'lines'
+      const keptLines = (documentHeader.value || '')
+        .split('\n')
+        .filter(l => l && !l.startsWith('++JSesh_Info') && !l.startsWith('++JSesh_layout') && !l.startsWith('++JSesh_dir'))
+      const headerLines = [
+        '++JSesh_Info 2.0 +s',
+        `++JSesh_layout ${layoutLine} +s`,
+        `++JSesh_dir ${dirLine} +s`,
+        ...keptLines,
+      ]
+      updatedFull = headerLines.join('\n') + '\n' + (wysiwygState.value.mdc || '')
+    }
+    const { header } = await splitJSeshHeader(updatedFull)
+    documentHeader.value = header
+    mdcInput.value = updatedFull
+    isDirty.value = true
+    await wysiwygEditor.value?.setOptions({
+      header,
+      textDirection: prefs.settings.dir === 'RightToLeft' ? 'RIGHT_TO_LEFT' : 'LEFT_TO_RIGHT',
+      textOrientation: prefs.settings.layout === 'Vertical' ? 'VERTICAL' : 'HORIZONTAL',
+    })
+    wysiwygEditor.value?.focus()
+    parseResult.value = statusLabel
+  } catch (error) {
+    parseResult.value = 'Unable to update document format: ' + (error?.message || error)
+  }
+}
+
 const openDocumentResources = async () => {
   try {
     if (isTauri()) {
@@ -2688,6 +2744,10 @@ const executeCommand = async (id) => {
     case 'insert.short_text': openShortTextModal(); break
 
     // Format
+    case 'format.orientation.horizontal': await setDocumentFormatQuick({ layout: 'Horizontal' }, 'Orientation: Text in Lines'); break
+    case 'format.orientation.vertical': await setDocumentFormatQuick({ layout: 'Vertical' }, 'Orientation: Text in Columns'); break
+    case 'format.direction.ltr': await setDocumentFormatQuick({ dir: 'LeftToRight' }, 'Direction: Left-to-Right'); break
+    case 'format.direction.rtl': await setDocumentFormatQuick({ dir: 'RightToLeft' }, 'Direction: Right-to-Left'); break
     case 'format.reverse_sign': applyReverseSign(); break
     case 'format.justify':
       await editor?.toggleJustified()
@@ -2705,7 +2765,8 @@ const executeCommand = async (id) => {
     case 'format.paint_black': paintSelectionColor(false); break
     case 'format.shade': applyShadingMask(15); break
     case 'format.unshade': applyShadingMask(0); break
-    case 'format.shading': openShadingModal(); break
+    case 'format.shading': openShadingModal('quadrat'); break
+    case 'format.sign_shading': openShadingModal('sign'); break
     case 'format.philology.markers': await openPhilologyModal(); break
     case 'format.word.inside': setWordEnding('NONE'); break
     case 'format.word.end': setWordEnding('WORD_END'); break

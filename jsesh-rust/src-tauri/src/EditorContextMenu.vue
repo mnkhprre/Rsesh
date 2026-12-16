@@ -22,6 +22,7 @@
         </div>
       </div>
       <button @click="$emit('run-command', 'format.shading')">Shading…</button>
+      <button @click="$emit('run-command', 'format.sign_shading')">Sign Shading…</button>
       <button @click="$emit('run-command', 'format.paint_red')">Paint in Red</button>
       <button @click="$emit('run-command', 'format.paint_black')">Paint in Black</button>
       <hr />

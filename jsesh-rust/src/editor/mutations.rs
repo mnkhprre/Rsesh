@@ -371,6 +371,73 @@ pub fn apply_shading_mask(session: &mut EditorSession, mask: u8) -> MutationOutc
     })
 }
 
+fn sign_shading_digits(mask: u8) -> String {
+    let mut digits = String::new();
+    for (bit, ch) in [(1u8, '1'), (2u8, '2'), (4u8, '3'), (8u8, '4')] {
+        if (mask & bit) != 0 {
+            digits.push(ch);
+        }
+    }
+    digits
+}
+
+fn set_hieroglyph_shading(h: &mut Hieroglyph, mask: u8) {
+    h.modifiers.retain(|m| m.name != "shading");
+    let digits = sign_shading_digits(mask);
+    if !digits.is_empty() {
+        h.modifiers.push(Modifier {
+            name: "shading".to_string(),
+            value: Some(digits),
+        });
+    }
+}
+
+/// Applies sign-level quadrant shading (`\shading1234`) or clears it (`mask == 0`).
+/// Matches `JMDCEditorWorkflow.doShadeSign` / `applySignLevelModifications`:
+/// shades all signs in an active selection, or only the last sign of the target item before the caret.
+pub fn apply_sign_shading_mask(session: &mut EditorSession, mask: u8) -> MutationOutcome {
+    let masked = mask & 0b1111;
+    let digits = sign_shading_digits(masked);
+    let label = if digits.is_empty() {
+        "Sign shading cleared".to_string()
+    } else {
+        format!("Applied sign shading \\shading{digits}")
+    };
+    let (_, sel_start, sel_end) = session.effective_scope_selection();
+    let has_selection = sel_end > sel_start;
+    mutate_target_items(session, &label, |items| {
+        if has_selection {
+            let mut any = false;
+            for item in items.iter_mut() {
+                visit_hieroglyphs_mut(item, &mut |h| {
+                    set_hieroglyph_shading(h, masked);
+                    any = true;
+                });
+            }
+            if !any {
+                return Err("No hieroglyph in target range".to_string());
+            }
+            Ok(())
+        } else {
+            for item in items.iter_mut().rev() {
+                let mut total = 0usize;
+                visit_hieroglyphs_mut(item, &mut |_| total += 1);
+                if total > 0 {
+                    let mut idx = 0usize;
+                    visit_hieroglyphs_mut(item, &mut |h| {
+                        idx += 1;
+                        if idx == total {
+                            set_hieroglyph_shading(h, masked);
+                        }
+                    });
+                    return Ok(());
+                }
+            }
+            Err("No hieroglyph in target range".to_string())
+        }
+    })
+}
+
 pub fn apply_rotation_angle(session: &mut EditorSession, angle: i32) -> MutationOutcome {
     let normalized = angle.rem_euclid(360);
     mutate_target_items(session, &format!("Rotated {normalized}°"), |items| {

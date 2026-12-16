@@ -454,6 +454,11 @@ fn sync_editor_menus(app: &tauri::AppHandle, win_state: &EditorWindowState) {
     menu::sync_line_alignment_menu(app, win_state.session.get_line_alignment_at_caret());
     menu::sync_justify_menu(app, win_state.justified);
     menu::sync_fill_tab_cell_menu(app, win_state.session.cartouche_fill_at_caret());
+    menu::sync_document_format_menu(
+        app,
+        win_state.session.is_vertical(),
+        win_state.session.is_right_to_left(),
+    );
 }
 
 pub(crate) fn build_editor_snapshot(
@@ -1175,6 +1180,10 @@ pub(crate) fn editor_mutate(
             "applyShadingMask" => {
                 let mask = arg.as_ref().and_then(|v| v.as_u64()).unwrap_or(0) as u8;
                 jsesh_rust::editor::apply_shading_mask(s, mask)
+            }
+            "applySignShadingMask" => {
+                let mask = arg.as_ref().and_then(|v| v.as_u64()).unwrap_or(0) as u8;
+                jsesh_rust::editor::apply_sign_shading_mask(s, mask)
             }
             "shadeZone" => {
                 let shade = arg.as_ref().and_then(|v| v.as_bool()).unwrap_or(true);

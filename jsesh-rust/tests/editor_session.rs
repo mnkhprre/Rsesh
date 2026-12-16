@@ -3,7 +3,8 @@ use std::path::Path;
 use std::sync::Arc;
 
 use jsesh_rust::editor::{
-    apply_reverse_sign, apply_rotation_angle, apply_shading_mask, apply_sign_size, caret_area,
+    apply_reverse_sign, apply_rotation_angle, apply_shading_mask, apply_sign_shading_mask,
+    apply_sign_size, caret_area,
     cartouche_fill_at_caret, center_target_group, explode_target_group, find_in_document,
     item_areas_for_text, legacy_ligature, number_sign_ids, paint_selection_color, position_at,
     selected_mdc, set_cartouche_fill_at_caret, stack_target_group, strip_sign_ids,
@@ -581,6 +582,33 @@ fn document_mutations_handle_unwrapped_signs_scaling_ids_and_find() {
     let (found, _msg) = find_in_document(&mut grp, "t", None, false);
     assert!(found.found);
     assert_eq!(found.item_index, Some(1));
+}
+
+#[test]
+fn sign_shading_mask_modifies_last_sign_or_selection() {
+    let mut single = EditorSession::new();
+    single.set_mdc("A1", false);
+    assert!(apply_sign_shading_mask(&mut single, 0b1111).applied);
+    assert_eq!(single.state().mdc, "A1\\shading1234");
+    assert!(apply_sign_shading_mask(&mut single, 0b0011).applied);
+    assert_eq!(single.state().mdc, "A1\\shading12");
+    assert!(apply_sign_shading_mask(&mut single, 0).applied);
+    assert_eq!(single.state().mdc, "A1");
+
+    // Without selection on a multi-sign cadrat, only the last sign is shaded (Java doShadeSign).
+    let mut cadrat = EditorSession::new();
+    cadrat.set_mdc("p:t", false);
+    assert!(apply_sign_shading_mask(&mut cadrat, 0b0101).applied);
+    assert_eq!(cadrat.state().mdc, "p:t\\shading13");
+
+    // With selection, every sign in the selection receives the shading modifier.
+    let mut selected = EditorSession::new();
+    selected.set_mdc("p-t", false);
+    selected.handle_key(&key("Home"));
+    selected.handle_key(&shift_key("ArrowRight"));
+    selected.handle_key(&shift_key("ArrowRight"));
+    assert!(apply_sign_shading_mask(&mut selected, 0b1100).applied);
+    assert_eq!(selected.state().mdc, "p\\shading34-t\\shading34");
 }
 
 #[test]

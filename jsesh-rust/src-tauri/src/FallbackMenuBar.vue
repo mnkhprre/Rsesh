@@ -233,6 +233,16 @@
     <div class="menu-group">
       <span class="menu-item">Format</span>
       <div class="menu-dropdown">
+        <div class="menu-submenu">
+          <button>Document Format ▸</button>
+          <div class="menu-submenu-items">
+            <button @click="$emit('execute-command', 'format.orientation.horizontal')">{{ !isVertical ? '✓ ' : '' }}Text in Lines</button>
+            <button @click="$emit('execute-command', 'format.orientation.vertical')">{{ isVertical ? '✓ ' : '' }}Text in Columns</button>
+            <hr />
+            <button @click="$emit('execute-command', 'format.direction.ltr')">{{ !isRightToLeft ? '✓ ' : '' }}Left-to-Right Text</button>
+            <button @click="$emit('execute-command', 'format.direction.rtl')">{{ isRightToLeft ? '✓ ' : '' }}Right-to-Left Text</button>
+          </div>
+        </div>
         <button @click="$emit('execute-command', 'format.reverse_sign')">Reverse Sign</button>
         <button @click="$emit('execute-command', 'format.justify')">{{ justified ? '✓ ' : '' }}Justify</button>
         <div class="menu-submenu">
@@ -258,6 +268,7 @@
         <button @click="$emit('execute-command', 'format.shade')">Shade</button>
         <button @click="$emit('execute-command', 'format.unshade')">Unshade</button>
         <button @click="$emit('execute-command', 'format.shading')">Shading…</button>
+        <button @click="$emit('execute-command', 'format.sign_shading')">Sign Shading…</button>
         <button @click="$emit('execute-command', 'format.philology.markers')">Philology Markers &amp; Arrows…</button>
         <button @click="$emit('execute-command', 'format.word.end')">Word End (_)</button>
         <button @click="$emit('execute-command', 'format.word.sentence')">Sentence End (__)</button>
@@ -334,6 +345,8 @@ defineProps({
   isDirty: { type: Boolean, default: false },
   wysiwygState: { type: Object, required: true },
   justified: { type: Boolean, default: false },
+  isVertical: { type: Boolean, default: false },
+  isRightToLeft: { type: Boolean, default: false },
   copySize: { type: String, default: 'wysiwyg' },
   showToolbar: { type: Boolean, default: true },
   showPalette: { type: Boolean, default: false },

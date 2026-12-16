@@ -142,6 +142,10 @@ export const COMMAND_CATALOG = [
   { id: 'insert.short_text', label: 'Short Text…', menuPath: 'Insert ▸ Short Text…', shortcut: '', oldPaths: ['Insert ▸ Short Text'], keywords: ['latin', 'transliteration', 'script'] },
 
   // Format
+  { id: 'format.orientation.horizontal', label: 'Document Format: Text in Lines', menuPath: 'Format ▸ Document Format ▸ Text in Lines', shortcut: '', oldPaths: ['File ▸ Format ▸ Text in Lines / in Columns'], keywords: ['horizontal', 'lines', 'orientation'] },
+  { id: 'format.orientation.vertical', label: 'Document Format: Text in Columns', menuPath: 'Format ▸ Document Format ▸ Text in Columns', shortcut: '', oldPaths: ['File ▸ Format ▸ Text in Lines / in Columns'], keywords: ['vertical', 'columns', 'orientation'] },
+  { id: 'format.direction.ltr', label: 'Document Format: Left-to-Right Text', menuPath: 'Format ▸ Document Format ▸ Left-to-Right Text', shortcut: '', oldPaths: ['File ▸ Format ▸ Left-to-Right / Right-to-Left'], keywords: ['ltr', 'direction', 'left-to-right'] },
+  { id: 'format.direction.rtl', label: 'Document Format: Right-to-Left Text', menuPath: 'Format ▸ Document Format ▸ Right-to-Left Text', shortcut: '', oldPaths: ['File ▸ Format ▸ Left-to-Right / Right-to-Left'], keywords: ['rtl', 'direction', 'right-to-left'] },
   { id: 'format.reverse_sign', label: 'Reverse Sign', menuPath: 'Format ▸ Reverse Sign', shortcut: '', oldPaths: ['Sign ▸ Reverse Sign'], keywords: ['flip', 'mirror'] },
   { id: 'format.justify', label: 'Justify', menuPath: 'Format ▸ Justify', shortcut: '', oldPaths: [], keywords: ['justify', 'alignment', 'view', 'export'] },
   { id: 'format.line_alignment.start', label: 'Line Alignment: Start', menuPath: 'Format ▸ Line Alignment ▸ Start', shortcut: '', oldPaths: [], keywords: ['line', 'alignment', 'left'] },
@@ -166,7 +170,8 @@ export const COMMAND_CATALOG = [
   { id: 'format.paint_black', label: 'Paint in Black', menuPath: 'Format ▸ Paint in Black', shortcut: 'Mod+Shift+R', oldPaths: ['Text ▸ Paint Selection in Black'], keywords: ['color'] },
   { id: 'format.shade', label: 'Shade', menuPath: 'Format ▸ Shade', shortcut: '', oldPaths: ['Text ▸ Shade Selection'], keywords: ['gray', 'hatch'] },
   { id: 'format.unshade', label: 'Unshade', menuPath: 'Format ▸ Unshade', shortcut: '', oldPaths: ['Text ▸ Unshade Selection'], keywords: ['clear shading'] },
-  { id: 'format.shading', label: 'Shading…', menuPath: 'Format ▸ Shading…', shortcut: '', oldPaths: ['Text ▸ Shading', 'Sign ▸ Shading'], keywords: ['quarters', '#1234', 'hatch'] },
+  { id: 'format.shading', label: 'Shading…', menuPath: 'Format ▸ Shading…', shortcut: '', oldPaths: ['Text ▸ Shading'], keywords: ['quarters', '#1234', 'hatch'] },
+  { id: 'format.sign_shading', label: 'Sign Shading…', menuPath: 'Format ▸ Sign Shading…', shortcut: '', oldPaths: ['Sign ▸ Shading'], keywords: ['sign', 'quarters', '\\shading', 'hatch'] },
   { id: 'format.philology.erased', label: 'Philology: Erased Signs ([[…]])', menuPath: 'Format ▸ Philology ▸ Erased Signs', shortcut: '', oldPaths: ['Text ▸ Philological Markup'], keywords: ['brackets', 'restoration'] },
   { id: 'format.philology.superfluous', label: 'Philology: Editor Superfluous ([{…}])', menuPath: 'Format ▸ Philology ▸ Editor Superfluous', shortcut: '', oldPaths: ['Text ▸ Philological Markup'], keywords: ['brackets'] },
   { id: 'format.philology.readable', label: 'Philology: Previously Readable (["…"])', menuPath: 'Format ▸ Philology ▸ Previously Readable', shortcut: '', oldPaths: ['Text ▸ Philological Markup'], keywords: ['brackets'] },

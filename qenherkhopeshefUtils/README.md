@@ -16,23 +16,7 @@ Generic data structures. Currently:
 
 ## `org.qenherkhopeshef.guiFramework`
 
-A first attempt at a generic GUI framework, which we abandonned in favor of Werner Randelshofer's `jhotdraw`. It allows one to define menus through text files. The sub-folders contain other GUI-related utilities, which might be useful without the framework.
-
-### `org.qenherkhopeshef.guiFramework.busy`
-
-Defines a `BusyAdvanceGlassPane` which can be used to block an UI while a long-running task is performed.
-
-### `org.qenherkhopeshef.guiFramework.demo`
-
-A basic demo of the GUI framework.
-
-### `org.qenherkhopeshef.guiFramework.splash`
-
-A splash screen implementation (not very useful since Java has a standard one). Used by JSesh at startup.
-
-### `org.qenherkhopeshef.guiFramework.swingworker`
-
-Simplified versions of `SwingWorker`.
+Small remaining action/defaults helpers (`AppDefaults`, `BundledAction`, `BundledActionFiller`, `PropertyHolder`) plus `busy.BusyInterface`.
 
 ## `org.qenherkhopeshef.json`
 
