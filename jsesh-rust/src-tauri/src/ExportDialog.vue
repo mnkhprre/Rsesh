@@ -7,11 +7,11 @@
       aria-labelledby="merged-export-title"
       @keydown.esc.stop="!exporting && $emit('close')"
     >
-      <button class="about-close" aria-label="Close Export" @click="!exporting && $emit('close')">×</button>
-      <h2 id="merged-export-title">Export…</h2>
+      <button class="about-close" :aria-label="t('generic.cancel.text', 'Close')" @click="!exporting && $emit('close')">×</button>
+      <h2 id="merged-export-title">{{ t('export.chooser.title', 'Export') }}</h2>
 
       <div class="export-layout">
-        <div class="export-formats" role="listbox" aria-label="Export format">
+        <div class="export-formats" role="listbox" :aria-label="t('export.chooser.prompt', 'Choose the format:')">
           <button
             v-for="fmt in formats"
             :key="fmt.id"
@@ -104,37 +104,37 @@
             <template v-if="draft.format === 'svg'">
               <label class="preferences-check">
                 <input v-model="draft.svgIncludeMdc" type="checkbox" />
-                Include MdC in SVG metadata
+                {{ t('SVGExporter.options.includeMdC', 'Include MdC in SVG metadata') }}
               </label>
               <fieldset class="svg-annotations-group">
-                <legend>Sign &amp; zone annotations (<code>data-jsesh-*</code>)</legend>
+                <legend>{{ t('SVGExporter.options.annotations', 'Sign annotations') }} (<code>data-jsesh-*</code>)</legend>
                 <label class="preferences-check">
                   <input v-model="draft.svgAnnotateCode" type="checkbox" />
-                  Sign code (<code>code</code>)
+                  {{ t('SVGExporter.options.code', 'Sign code (data-jsesh-code)') }}
                 </label>
                 <label class="preferences-check">
                   <input v-model="draft.svgAnnotateSid" type="checkbox" />
-                  Sign identifier (<code>sid</code>)
+                  {{ t('SVGExporter.options.sid', 'Sign id (data-jsesh-sid)') }}
                 </label>
                 <label class="preferences-check">
                   <input v-model="draft.svgAnnotateEnding" type="checkbox" />
-                  Word / sentence ending (<code>ending</code>)
+                  {{ t('SVGExporter.options.ending', 'Word and sentence ends (data-jsesh-ending)') }}
                 </label>
                 <label class="preferences-check">
                   <input v-model="draft.svgAnnotateGrammar" type="checkbox" />
-                  Grammar flag (<code>grammar</code>)
+                  {{ t('SVGExporter.options.grammar', 'Grammatical signs (data-jsesh-grammar)') }}
                 </label>
                 <label class="preferences-check">
                   <input v-model="draft.svgAnnotateZone" type="checkbox" />
-                  Zone options (<code>zone</code>)
+                  {{ t('SVGExporter.options.zone', 'Zones, as groups (data-jsesh-zone)') }}
                 </label>
                 <label>
-                  Other modifiers
+                  {{ t('SVGExporter.options.modifiers', 'Exported modifiers') }}
                   <input
                     v-model="draft.svgAnnotateModifiers"
                     type="text"
                     placeholder="e.g. det, phon, ?=doubtful"
-                    title="Comma-separated MdC sign modifiers to export as data-jsesh-* attributes (use name=attribute when a modifier is not a valid attribute name)"
+                    :title="t('SVGExporter.options.modifiers.toolTip', 'Comma-separated MdC sign modifiers to export as data-jsesh-* attributes')"
                     @input="localError = ''"
                   />
                 </label>
@@ -178,7 +178,7 @@
 
       <p v-if="displayedError" class="preferences-error" role="alert">{{ displayedError }}</p>
       <div class="preferences-actions">
-        <button class="tb" :disabled="exporting" @click="$emit('close')">Cancel</button>
+        <button class="tb" :disabled="exporting" @click="$emit('close')">{{ t('generic.cancel.text', 'Cancel') }}</button>
         <button
           v-if="draft.format === 'unicode'"
           class="tb"
@@ -186,7 +186,7 @@
           @click="copyUnicode"
         >Copy Unicode</button>
         <button class="tb primary" :disabled="exporting" @click="runExport">
-          {{ exporting ? 'Exporting…' : 'Export…' }}
+          {{ exporting ? 'Exporting…' : t('file.exportDialog.text', 'Export…') }}
         </button>
       </div>
     </section>
@@ -195,6 +195,7 @@
 
 <script setup>
 import { computed, reactive, ref } from 'vue'
+import { t } from './i18n.js'
 
 const props = defineProps({
   initialOptions: { type: Object, required: true },
@@ -205,16 +206,16 @@ const props = defineProps({
 
 const emit = defineEmits(['close', 'export', 'copy-unicode'])
 
-const formats = [
-  { id: 'pdf', label: 'PDF Document', ext: '.pdf' },
-  { id: 'rtf', label: 'Rich Text (RTF)', ext: '.rtf' },
-  { id: 'svg', label: 'SVG Vector', ext: '.svg' },
-  { id: 'eps', label: 'EPS Vector', ext: '.eps' },
-  { id: 'html', label: 'HTML Document', ext: '.html' },
+const formats = computed(() => [
+  { id: 'pdf', label: t('export.format.PDF.text', 'PDF'), ext: '.pdf' },
+  { id: 'rtf', label: t('export.format.RTF.text', 'RTF'), ext: '.rtf' },
+  { id: 'svg', label: t('export.format.SVG.text', 'SVG'), ext: '.svg' },
+  { id: 'eps', label: t('export.format.EPS.text', 'EPS'), ext: '.eps' },
+  { id: 'html', label: t('export.format.HTML.text', 'HTML'), ext: '.html' },
   { id: 'png', label: 'PNG Image', ext: '.png' },
   { id: 'jpg', label: 'JPEG Image', ext: '.jpg' },
   { id: 'unicode', label: 'Unicode Text', ext: '.txt' },
-]
+])
 
 const draft = reactive({
   format: props.initialOptions.format || 'pdf',

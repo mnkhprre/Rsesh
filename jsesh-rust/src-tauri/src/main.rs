@@ -216,6 +216,8 @@ fn main() {
             state::get_startup_file_command,
             state::sync_recent_files_command,
             editor_commands::sync_ui_menus_command,
+            state::get_ui_labels_command,
+            state::set_ui_locale_command,
             state::exit_application_command
         ])
         .run(tauri::generate_context!())
@@ -2112,5 +2114,26 @@ mod tests {
         assert!(!provider("s").contains(&"N37".to_string()));
         assert_eq!(provider("Ax")[0], "G25-Aa1");
         assert_eq!(provider("ax")[0], "D36-Aa1");
+    }
+
+    #[test]
+    fn ui_labels_payload_resolves_locale_and_falls_back_to_english() {
+        let fr = build_ui_labels_payload(Some("fr-CA"), Some("en-US"));
+        assert_eq!(fr.resolved_locale, "fr");
+        assert_eq!(
+            fr.labels.get("chrome.menu.file").map(String::as_str),
+            Some("Fichier")
+        );
+        assert_eq!(
+            fr.labels.get("file.documentSettings.text").map(String::as_str),
+            Some("Réglages du document…")
+        );
+
+        let fallback = build_ui_labels_payload(Some(""), Some("de-DE"));
+        assert_eq!(fallback.resolved_locale, "en");
+        assert_eq!(
+            fallback.labels.get("chrome.menu.file").map(String::as_str),
+            Some("File")
+        );
     }
 }

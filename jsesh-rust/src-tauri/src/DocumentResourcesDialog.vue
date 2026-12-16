@@ -7,8 +7,8 @@
       aria-labelledby="doc-resources-title"
       @keydown.esc.stop="$emit('close')"
     >
-      <button class="about-close" aria-label="Close Document Resources" @click="$emit('close')">×</button>
-      <h2 id="doc-resources-title">Document Resources…</h2>
+      <button class="about-close" :aria-label="t('embeddedSigns.button.close', 'Close')" @click="$emit('close')">×</button>
+      <h2 id="doc-resources-title">{{ t('documentResources.title', 'Document Resources') }}</h2>
 
       <div class="preferences-tabs" role="tablist">
         <button
@@ -16,40 +16,40 @@
           :aria-selected="activeTab === 'signs'"
           :class="{ active: activeTab === 'signs' }"
           @click="activeTab = 'signs'"
-        >Embedded Signs ({{ embeddedSigns.signs.length }})</button>
+        >{{ t('documentResources.tab.signs', 'Text-Specific Signs') }} ({{ embeddedSigns.signs.length }})</button>
         <button
           role="tab"
           :aria-selected="activeTab === 'ids'"
           :class="{ active: activeTab === 'ids' }"
           @click="activeTab = 'ids'"
-        >Sign IDs</button>
+        >{{ t('documentResources.tab.signIds', 'Sign Ids') }}</button>
       </div>
 
       <div v-if="activeTab === 'signs'" class="preferences-content">
         <div class="resources-toolbar">
           <button type="button" class="tb primary" @click="toggleAddPanel">
-            {{ showAddPanel ? 'Hide Add Form' : 'Add from SVG…' }}
+            {{ showAddPanel ? t('generic.cancel.text', 'Hide Add Form') : t('embeddedSigns.button.add', 'Add from SVG…') }}
           </button>
           <button
             type="button"
             class="tb"
             :disabled="embeddedSigns.signs.length === 0"
             @click="$emit('export-all')"
-          >Export All…</button>
+          >{{ t('embeddedSigns.button.export', 'Export as SVG…') }}</button>
         </div>
 
         <div v-if="showAddPanel" class="add-sign-panel">
           <div class="preferences-grid">
-            <label>Variant of (optional Gardiner code)
+            <label>{{ t('embeddedSigns.variantOf.label', 'Variant of (Gardiner code, optional):') }}
               <input v-model="addVariantOf" type="text" placeholder="e.g. A1" />
             </label>
-            <label>Description (optional)
+            <label>{{ t('embeddedSigns.description.label', 'Description:') }}
               <input v-model="addDescription" type="text" placeholder="Sign description" />
             </label>
           </div>
           <div class="row-actions">
-            <button type="button" class="tb primary" @click="triggerAddFromSvg">Choose SVG File &amp; Add…</button>
-            <button type="button" class="tb" @click="showAddPanel = false">Cancel</button>
+            <button type="button" class="tb primary" @click="triggerAddFromSvg">{{ t('embeddedSigns.chooseSvg.title', 'Choose SVG File & Add…') }}</button>
+            <button type="button" class="tb" @click="showAddPanel = false">{{ t('generic.cancel.text', 'Cancel') }}</button>
           </div>
         </div>
 
@@ -57,7 +57,7 @@
           Text-specific signs stored inside this document’s <code>++JSesh_embedded_sign_*</code> header (max ID: {{ embeddedSigns.max_id }}).
         </p>
         <div v-if="embeddedSigns.signs.length === 0" class="preferences-note">
-          This document contains no embedded signs.
+          {{ t('embeddedSigns.export.none', 'This document has no text-specific signs.') }}
         </div>
         <div v-else class="embedded-sign-list">
           <div v-for="sign in embeddedSigns.signs" :key="sign.code" class="embedded-sign-row">
@@ -74,23 +74,23 @@
               </div>
               <div class="sign-meta-col">
                 <strong>{{ sign.code }}</strong>
-                <span v-if="sign.variant_of" class="muted"> (variant of {{ sign.variant_of }})</span>
+                <span v-if="sign.variant_of" class="muted"> ({{ t('embeddedSigns.variantOf.short', 'variant of {0}', sign.variant_of) }})</span>
                 <div v-if="sign.description" class="muted">{{ sign.description }}</div>
                 <div v-if="editingCode === sign.code" class="edit-sign-inline">
                   <input v-model="editVariantOf" type="text" placeholder="Variant of (e.g. A1)" />
                   <input v-model="editDescription" type="text" placeholder="Description" />
                   <div class="row-actions">
-                    <button type="button" class="tb primary" @click="saveEdit(sign.code)">Save</button>
-                    <button type="button" class="tb" @click="editingCode = ''">Cancel</button>
+                    <button type="button" class="tb primary" @click="saveEdit(sign.code)">{{ t('generic.apply.text', 'Save') }}</button>
+                    <button type="button" class="tb" @click="editingCode = ''">{{ t('generic.cancel.text', 'Cancel') }}</button>
                   </div>
                 </div>
               </div>
             </div>
             <div class="row-actions">
-              <button type="button" class="tb" @click="$emit('insert-sign', sign.code)">Insert</button>
-              <button type="button" class="tb" @click="startEdit(sign)">Edit</button>
-              <button type="button" class="tb" @click="exportEmbeddedSvg(sign)">Export SVG</button>
-              <button type="button" class="tb" @click="$emit('remove-embedded-sign', sign.code)">Remove</button>
+              <button type="button" class="tb" @click="$emit('insert-sign', sign.code)">{{ t('embeddedSigns.button.insert', 'Insert') }}</button>
+              <button type="button" class="tb" @click="startEdit(sign)">{{ t('embeddedSigns.button.edit', 'Edit') }}</button>
+              <button type="button" class="tb" @click="exportEmbeddedSvg(sign)">{{ t('embeddedSigns.button.export', 'Export SVG') }}</button>
+              <button type="button" class="tb" @click="$emit('remove-embedded-sign', sign.code)">{{ t('embeddedSigns.button.remove', 'Remove') }}</button>
             </div>
           </div>
         </div>
@@ -101,13 +101,13 @@
           Sign IDs (<code>\sidN</code>) uniquely identify hieroglyph occurrences in the document for external references.
         </p>
         <div class="defaults-actions">
-          <button type="button" class="tb primary" @click="$emit('number-sign-ids')">Number Signs</button>
-          <button type="button" class="tb" @click="$emit('strip-sign-ids')">Remove Sign IDs</button>
+          <button type="button" class="tb primary" @click="$emit('number-sign-ids')">{{ t('text.numberSigns.text', 'Number Signs') }}</button>
+          <button type="button" class="tb" @click="$emit('strip-sign-ids')">{{ t('text.removeSignIds.text', 'Remove Sign IDs') }}</button>
         </div>
       </div>
 
       <div class="preferences-actions">
-        <button class="tb" @click="$emit('close')">Close</button>
+        <button class="tb" @click="$emit('close')">{{ t('embeddedSigns.button.close', 'Close') }}</button>
       </div>
     </section>
   </div>
@@ -115,6 +115,7 @@
 
 <script setup>
 import { ref } from 'vue'
+import { t } from './i18n.js'
 
 defineProps({
   embeddedSigns: {

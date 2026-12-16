@@ -7,11 +7,11 @@
       aria-labelledby="library-dialog-title"
       @keydown.esc.stop="$emit('close')"
     >
-      <button class="about-close" aria-label="Close dialog" @click="$emit('close')">×</button>
+      <button class="about-close" :aria-label="t('menuChanges.close', 'Close')" @click="$emit('close')">×</button>
       <h2 id="library-dialog-title">{{ title }}</h2>
 
       <template v-if="mode === 'templates'">
-        <p class="preferences-note">Choose a document layout template to start a new document.</p>
+        <p class="preferences-note">{{ t('file.newFromTemplate.toolTipText', 'Choose a document layout template to start a new document.') }}</p>
         <div class="library-list">
           <button
             v-for="tpl in templates"
@@ -32,7 +32,7 @@
           v-model="filterQuery"
           type="text"
           class="finder-input"
-          placeholder="Filter JSesh texts (e.g. Sinuhe, Westcar, Amarna)…"
+          :placeholder="t('file.textLibrary.search', 'Search:')"
         />
         <div class="library-list">
           <button
@@ -53,7 +53,7 @@
         <div class="folder-search-controls">
           <div class="preferences-path">
             <input v-model="folderPath" type="text" placeholder="Folder to search (.gly, .hie, .mdc, .txt)" />
-            <button type="button" class="tb" @click="$emit('browse-folder')">Browse…</button>
+            <button type="button" class="tb" @click="$emit('browse-folder')">{{ t('generic.browse.text', 'Browse') }}…</button>
           </div>
           <div class="preferences-path">
             <input
@@ -66,8 +66,8 @@
               <option value="auto">Smart (Auto)</option>
               <option value="quadrat">Exact Quadrat</option>
               <option value="signs">Sign Sequence</option>
-              <option value="wildcard-exact">Wildcard (Exact)</option>
-              <option value="wildcard-variants">Wildcard + Variants</option>
+              <option value="wildcard-exact">{{ t('jsesh.search.variant_level.exact_search', 'Wildcard (Exact)') }}</option>
+              <option value="wildcard-variants">{{ t('jsesh.search.variant_level.full_variants', 'Wildcard + Variants') }}</option>
               <option value="plain-text">Plain Text</option>
               <option value="raw-mdc">Raw MdC</option>
             </select>
@@ -76,7 +76,7 @@
               class="tb primary"
               :disabled="searching"
               @click="$emit('search-folder', { folder: folderPath, query: mdcQuery, mode: searchMode })"
-            >{{ searching ? 'Searching…' : 'Search' }}</button>
+            >{{ searching ? 'Searching…' : t('generic.search.text', 'Search') }}</button>
           </div>
         </div>
         <div class="library-list">
@@ -98,12 +98,15 @@
 
       <template v-else-if="mode === 'menu-guide'">
         <p class="preferences-note">
-          JSesh menus were reorganized into 8 shallow menus (File · Edit · View · Insert · Format · Group · Window · Help). You can also press <code>Ctrl/Cmd+Shift+K</code> for <strong>Find Command…</strong>.
+          {{ t('menuChanges.intro', 'The menus of JSesh have been reorganised, so that they are shorter. All the commands are still there, and no keyboard shortcut has changed. This table lists the former menu entries, and where they are now.') }}
+        </p>
+        <p class="preferences-note">
+          {{ t('menuChanges.findCommand', 'Edit ▸ Find Command… (Ctrl/Cmd+Shift+K) also knows the former menus.', 'Ctrl/Cmd+Shift+K') }}
         </p>
         <div class="library-list">
           <table class="guide-table">
             <thead>
-              <tr><th>Previous location</th><th>New location</th></tr>
+              <tr><th>{{ t('menuChanges.before', 'Before') }}</th><th>{{ t('menuChanges.now', 'Now') }}</th></tr>
             </thead>
             <tbody>
               <tr v-for="[oldPath, newPath] in guideRows" :key="oldPath">
@@ -116,7 +119,7 @@
       </template>
 
       <div class="preferences-actions">
-        <button class="tb" @click="$emit('close')">Close</button>
+        <button class="tb" @click="$emit('close')">{{ t('menuChanges.close', 'Close') }}</button>
       </div>
     </section>
   </div>
@@ -125,6 +128,7 @@
 <script setup>
 import { computed, ref, watch } from 'vue'
 import { OLD_TO_NEW_MENU_GUIDE } from './commands.js'
+import { t } from './i18n.js'
 
 const props = defineProps({
   mode: { type: String, required: true },
@@ -148,10 +152,10 @@ watch(() => props.initialFolder, (value) => {
 })
 
 const title = computed(() => {
-  if (props.mode === 'templates') return 'New from Template…'
-  if (props.mode === 'corpus') return 'JSesh Corpus (jsesh-texts)'
-  if (props.mode === 'folder-search') return 'Find in Folder…'
-  return 'Where Did My Menu Go?'
+  if (props.mode === 'templates') return t('file.newFromTemplate.title', 'New from Template')
+  if (props.mode === 'corpus') return t('file.textLibrary.title', 'JSesh Text Library')
+  if (props.mode === 'folder-search') return t('edit.findInFolder.text', 'Find in Folder…')
+  return t('menuChanges.title', 'Where Did My Menu Go?')
 })
 
 const filteredCorpus = computed(() => {

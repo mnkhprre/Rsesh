@@ -7,9 +7,9 @@
       aria-labelledby="preferences-title"
       @keydown.esc="$emit('close')"
     >
-      <button class="about-close" aria-label="Close preferences" @click="$emit('close')">×</button>
-      <h2 id="preferences-title">Application Preferences</h2>
-      <div class="preferences-tabs" role="tablist" aria-label="Preference categories">
+      <button class="about-close" :aria-label="t('generic.cancel.text', 'Close')" @click="$emit('close')">×</button>
+      <h2 id="preferences-title">{{ t('appPreferencesDialog.text', 'Preferences') }}</h2>
+      <div class="preferences-tabs" role="tablist" :aria-label="t('appPreferencesDialog.text', 'Preferences')">
         <button
           v-for="tab in preferenceTabs"
           :key="tab.id"
@@ -21,16 +21,16 @@
       </div>
 
       <div v-if="preferencesTab === 'export'" class="preferences-content">
-        <h3>Export</h3>
+        <h3>{{ t('applicationPreferences.exportPreferences.label', 'Export Preferences') }}</h3>
         <p class="preferences-note">Defaults used by File ▸ Export… (PDF, RTF, SVG, PNG, JPEG, Unicode).</p>
-        <label>RTF picture grouping
+        <label>{{ t('exportPrefs.exportMode', 'Quadrats grouping') }}
           <select v-model="preferencesDraft.export.granularity">
             <option value="large-picture">One large picture</option>
             <option value="grouped-cadrats">Grouped quadrats</option>
             <option value="picture-per-cadrat">One picture per quadrat</option>
           </select>
         </label>
-        <label>RTF graphic format
+        <label>{{ t('exportPrefs.graphicFormat', 'Graphic Format') }}
           <select v-model="preferencesDraft.export.graphicFormat" disabled>
             <option value="DEFAULT">Platform default</option>
             <option value="MACPICT">Mac PICT</option>
@@ -39,80 +39,80 @@
           </select>
         </label>
         <p class="preferences-note">RTF export currently embeds PNG images only.</p>
-        <label class="preferences-check"><input v-model="preferencesDraft.export.respectTextLayout" type="checkbox" /> Respect text layout (small/large copy and file)</label>
+        <label class="preferences-check"><input v-model="preferencesDraft.export.respectTextLayout" type="checkbox" /> {{ t('exportPrefs.respectTextLayout', 'Respect text layout (small/large copy and file)') }}</label>
         <p class="preferences-note">When enabled, right-to-left and vertical documents export as a single picture in RTF.</p>
         <div class="preferences-grid">
-          <label>Small quadrat height (pt)<input v-model.number="preferencesDraft.export.quadratHeightSmall" type="number" min="1" step="1" /></label>
-          <label>Large quadrat height (pt)<input v-model.number="preferencesDraft.export.quadratHeightLarge" type="number" min="1" step="1" /></label>
-          <label>File export height (pt)<input v-model.number="preferencesDraft.export.quadratHeightFile" type="number" min="1" step="1" /></label>
-          <label>WYSIWYG height (pt)<input v-model.number="preferencesDraft.export.quadratHeightWysiwyg" type="number" min="1" step="1" /></label>
+          <label>{{ t('exportPrefs.quadratHeightSmall', 'Small quadrat height (pt)') }}<input v-model.number="preferencesDraft.export.quadratHeightSmall" type="number" min="1" step="1" /></label>
+          <label>{{ t('exportPrefs.quadratHeightLarge', 'Large quadrat height (pt)') }}<input v-model.number="preferencesDraft.export.quadratHeightLarge" type="number" min="1" step="1" /></label>
+          <label>{{ t('exportPrefs.quadratHeightFile', 'File export height (pt)') }}<input v-model.number="preferencesDraft.export.quadratHeightFile" type="number" min="1" step="1" /></label>
+          <label>{{ t('exportPrefs.quadratHeightWysiwyg', 'WYSIWYG height (pt)') }}<input v-model.number="preferencesDraft.export.quadratHeightWysiwyg" type="number" min="1" step="1" /></label>
         </div>
-        <label>Quick PDF export folder
+        <label>{{ t('file.selectQuickPDFExportFolder.text', 'Quick PDF export folder') }}
           <div class="preferences-path">
             <input v-model="preferencesDraft.export.quickPdfFolder" type="text" placeholder="Ask on first Quick PDF Export" />
-            <button type="button" class="tb" @click="browseQuickPdfFolder">Browse...</button>
+            <button type="button" class="tb" @click="browseQuickPdfFolder">{{ t('generic.browse.text', 'Browse') }}…</button>
           </div>
         </label>
       </div>
 
       <div v-else-if="preferencesTab === 'clipboard'" class="preferences-content">
-        <h3>Clipboard formats</h3>
+        <h3>{{ t('applicationPreferences.clipboardFormat.label', 'Clipboard format') }}</h3>
         <p class="preferences-note">Choose default plain-text format for Copy and Export.</p>
-        <label class="preferences-check"><input v-model="preferencesDraft.clipboard.rtf" type="checkbox" /> RTF</label>
-        <label class="preferences-check"><input v-model="preferencesDraft.clipboard.pdf" type="checkbox" /> PDF</label>
+        <label class="preferences-check"><input v-model="preferencesDraft.clipboard.rtf" type="checkbox" /> {{ t('clipboardFormat.rtf.text', 'RTF') }}</label>
+        <label class="preferences-check"><input v-model="preferencesDraft.clipboard.pdf" type="checkbox" /> {{ t('clipboardFormat.pdf.text', 'PDF') }}</label>
         <label class="preferences-check"><input v-model="preferencesDraft.clipboard.emf" type="checkbox" disabled /> EMF <span class="preferences-note">(not supported yet)</span></label>
-        <label class="preferences-check"><input v-model="preferencesDraft.clipboard.image" type="checkbox" /> Bitmap image</label>
-        <label class="preferences-check"><input v-model="preferencesDraft.clipboard.text" type="checkbox" /> Plain text</label>
+        <label class="preferences-check"><input v-model="preferencesDraft.clipboard.image" type="checkbox" /> {{ t('clipboardFormat.bitmap.text', 'Bitmap image') }}</label>
+        <label class="preferences-check"><input v-model="preferencesDraft.clipboard.text" type="checkbox" /> {{ t('clipboardFormat.plaintext.label', 'Plain text') }}</label>
         <fieldset :disabled="!preferencesDraft.clipboard.text">
-          <legend>Plain-text format</legend>
-          <label class="preferences-check"><input v-model="preferencesDraft.clipboard.textFormat" type="radio" value="mdc" /> MdC</label>
-          <label class="preferences-check"><input v-model="preferencesDraft.clipboard.textFormat" type="radio" value="unicode" /> Unicode</label>
-          <label class="preferences-check"><input v-model="preferencesDraft.clipboard.textFormat" type="radio" value="unicode17" /> Unicode 17 format controls</label>
-          <label class="preferences-check"><input v-model="preferencesDraft.clipboard.unicodeApproximations" type="checkbox" :disabled="preferencesDraft.clipboard.textFormat === 'mdc'" /> Approximate Unicode equivalents</label>
+          <legend>{{ t('clipboardFormat.plaintext.label', 'Plain-text format') }}</legend>
+          <label class="preferences-check"><input v-model="preferencesDraft.clipboard.textFormat" type="radio" value="mdc" /> {{ t('clipboardFormat.plaintext.text', 'MdC') }}</label>
+          <label class="preferences-check"><input v-model="preferencesDraft.clipboard.textFormat" type="radio" value="unicode" /> {{ t('clipboardFormat.plaintext.unicode', 'Unicode') }}</label>
+          <label class="preferences-check"><input v-model="preferencesDraft.clipboard.textFormat" type="radio" value="unicode17" /> {{ t('clipboardFormat.plaintext.unicode17', 'Unicode 17 format controls') }}</label>
+          <label class="preferences-check"><input v-model="preferencesDraft.clipboard.unicodeApproximations" type="checkbox" :disabled="preferencesDraft.clipboard.textFormat === 'mdc'" /> {{ t('clipboardFormat.plaintext.unicodeApproximations', 'Approximate Unicode equivalents') }}</label>
         </fieldset>
       </div>
 
       <div v-else-if="preferencesTab === 'fonts'" class="preferences-content">
-        <h3>Fonts</h3>
-        <label>Hieroglyph font folder
+        <h3>{{ t('applicationPreferences.fontPreferences.label', 'Font Preferences') }}</h3>
+        <label>{{ t('fontPreferences.hiero.label.text', 'Hieroglyph font folder') }}
           <div class="preferences-path">
             <input v-model="preferencesDraft.fonts.glyphFolder" type="text" placeholder="Use the bundled glyphs" />
-            <button class="tb" @click="browseGlyphFolder">Browse...</button>
+            <button class="tb" @click="browseGlyphFolder">{{ t('fontPreferences.browseHiero.text', 'Browse') }}…</button>
           </div>
         </label>
-        <label>Alphabetic font<input v-model="preferencesDraft.fonts.baseFont" type="text" /></label>
+        <label>{{ t('fontPreferences.font.label.text', 'Alphabetic font') }}<input v-model="preferencesDraft.fonts.baseFont" type="text" /></label>
         <label>Alphabetic font size (pt)<input v-model.number="preferencesDraft.fonts.baseFontSize" type="number" min="1" step="1" /></label>
-        <label>Transliteration font<input v-model="preferencesDraft.fonts.transliterationFont" type="text" /></label>
+        <label>{{ t('fontPreferences.transliterationFont.label.text', 'Transliteration font') }}<input v-model="preferencesDraft.fonts.transliterationFont" type="text" /></label>
         <label>Transliteration font size (pt)<input v-model.number="preferencesDraft.fonts.transliterationFontSize" type="number" min="1" step="1" /></label>
-        <label class="preferences-check"><input v-model="preferencesDraft.fonts.useUnicode" type="checkbox" /> Use Unicode transliteration</label>
-        <label class="preferences-check"><input v-model="preferencesDraft.fonts.useEmbeddedFont" type="checkbox" /> Use embedded JSesh MdC font</label>
+        <label class="preferences-check"><input v-model="preferencesDraft.fonts.useUnicode" type="checkbox" /> {{ t('fontPreferences.useUnicodeRadioButton.text', 'Use Unicode transliteration') }}</label>
+        <label class="preferences-check"><input v-model="preferencesDraft.fonts.useEmbeddedFont" type="checkbox" /> {{ t('fontPreferences.useDefaultJSeshFontCB.text', 'Use embedded JSesh MdC font') }}</label>
         <label>Egyptological yod
           <select v-model="preferencesDraft.fonts.yodChoice">
-            <option value="U0313">U+0313</option>
-            <option value="U0486">U+0486</option>
-            <option value="UA7BD">U+A7BD</option>
-            <option value="PLAIN_J">Plain J</option>
+            <option value="U0313">{{ t('fontPreferences.yodUsesU0313.text', 'U+0313') }}</option>
+            <option value="U0486">{{ t('fontPreferences.yodUsesU0486.text', 'U+0486') }}</option>
+            <option value="UA7BD">{{ t('fontPreferences.yodUsesUA7BD.text', 'U+A7BD') }}</option>
+            <option value="PLAIN_J">{{ t('fontPreferences.yodUsesJ.text', 'Plain J') }}</option>
           </select>
         </label>
       </div>
 
       <div v-else class="preferences-content">
-        <h3>Other</h3>
-        <label>Interface scale
+        <h3>{{ t('applicationPreferences.others.label', 'Interface') }}</h3>
+        <label>{{ t('otherPrefs.uiScale.label', 'Interface scale') }}
           <select v-model.number="preferencesDraft.other.uiScale">
-            <option :value="0">Automatic</option>
+            <option :value="0">{{ t('otherPrefs.uiScale.automatic', 'Automatic') }}</option>
             <option v-for="scale in uiScaleOptions" :key="scale" :value="scale">{{ Math.round(scale * 100) }}%</option>
           </select>
         </label>
-        <label>Theme
+        <label>{{ t('otherPrefs.theme.label', 'Theme') }}
           <select v-model="preferencesDraft.other.theme">
-            <option value="LIGHT">Light</option>
-            <option value="DARK">Dark</option>
+            <option value="LIGHT">{{ t('otherPrefs.theme.LIGHT', 'Light') }}</option>
+            <option value="DARK">{{ t('otherPrefs.theme.DARK', 'Dark') }}</option>
           </select>
         </label>
-        <label>Interface language
+        <label>{{ t('otherPrefs.locale.label', 'Interface language') }}
           <select v-model="preferencesDraft.other.locale">
-            <option value="">System default</option>
+            <option value="">{{ t('otherPrefs.locale.systemDefault', 'System default') }}</option>
             <option value="en">English</option>
             <option value="fr">Français</option>
             <option value="it">Italiano</option>
@@ -123,40 +123,41 @@
             <option value="sv">Svenska</option>
           </select>
         </label>
-        <p class="preferences-note">Updates document language metadata; interface labels remain in English.</p>
-        <label>Arrow-key policy
+        <p class="preferences-note">Applies immediately using bundled JSesh translations; German (de) and untranslated strings fall back to English.</p>
+        <label>{{ t('otherPrefs.arrowKeys.policy.label', 'Arrow-key policy') }}
           <select v-model="preferencesDraft.other.arrowKeyPolicy">
-            <option value="VISUAL">Visual direction</option>
-            <option value="LOGICAL_FIXED">Logical direction (fixed)</option>
-            <option value="LOGICAL_SWITCHABLE">Logical direction (switchable)</option>
+            <option value="VISUAL">{{ t('otherPrefs.arrowKeys.policy.VISUAL', 'Visual direction') }}</option>
+            <option value="LOGICAL_FIXED">{{ t('otherPrefs.arrowKeys.policy.LOGICAL_FIXED', 'Logical direction (fixed)') }}</option>
+            <option value="LOGICAL_SWITCHABLE">{{ t('otherPrefs.arrowKeys.policy.LOGICAL_SWITCHABLE', 'Logical direction (switchable)') }}</option>
           </select>
         </label>
         <label>Initial logical direction
           <select v-model="preferencesDraft.other.arrowKeyDirection">
-            <option value="LEFT_TO_RIGHT">Left to right</option>
-            <option value="RIGHT_TO_LEFT">Right to left</option>
+            <option value="LEFT_TO_RIGHT">{{ t('zone.direction.LEFT_TO_RIGHT', 'Left to right') }}</option>
+            <option value="RIGHT_TO_LEFT">{{ t('zone.direction.RIGHT_TO_LEFT', 'Right to left') }}</option>
           </select>
         </label>
         <label>Initial logical orientation
           <select v-model="preferencesDraft.other.arrowKeyOrientation">
-            <option value="HORIZONTAL">Lines</option>
-            <option value="VERTICAL">Columns</option>
+            <option value="HORIZONTAL">{{ t('zone.orientation.HORIZONTAL', 'Lines') }}</option>
+            <option value="VERTICAL">{{ t('zone.orientation.VERTICAL', 'Columns') }}</option>
           </select>
         </label>
       </div>
 
       <p v-if="preferencesError" class="preferences-error" role="alert">{{ preferencesError }}</p>
       <div class="preferences-actions">
-        <button class="tb" @click="$emit('close')">Cancel</button>
-        <button class="tb primary" @click="savePreferences">Save</button>
+        <button class="tb" @click="$emit('close')">{{ t('generic.cancel.text', 'Cancel') }}</button>
+        <button class="tb primary" @click="savePreferences">{{ t('generic.apply.text', 'Save') }}</button>
       </div>
     </section>
   </div>
 </template>
 
 <script setup>
-import { ref } from 'vue'
+import { computed, ref } from 'vue'
 import { uiScaleOptions } from './application-preferences.js'
+import { t } from './i18n.js'
 
 const props = defineProps({
   initialPreferences: { type: Object, required: true },
@@ -165,12 +166,12 @@ const props = defineProps({
 
 const emit = defineEmits(['close', 'save'])
 
-const preferenceTabs = [
-  { id: 'export', label: 'Export' },
-  { id: 'clipboard', label: 'Clipboard' },
-  { id: 'fonts', label: 'Fonts' },
-  { id: 'other', label: 'Other' },
-]
+const preferenceTabs = computed(() => [
+  { id: 'export', label: t('applicationPreferences.exportPreferences.label', 'Export Preferences') },
+  { id: 'clipboard', label: t('applicationPreferences.clipboardFormat.label', 'Clipboard format') },
+  { id: 'fonts', label: t('applicationPreferences.fontPreferences.label', 'Font Preferences') },
+  { id: 'other', label: t('applicationPreferences.others.label', 'Interface') },
+])
 
 const preferencesDraft = ref(JSON.parse(JSON.stringify(props.initialPreferences)))
 const preferencesTab = ref('export')

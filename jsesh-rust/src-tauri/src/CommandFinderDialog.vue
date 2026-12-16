@@ -7,14 +7,14 @@
       aria-labelledby="cmd-finder-title"
       @keydown.esc.stop="$emit('close')"
     >
-      <button class="about-close" aria-label="Close Find Command" @click="$emit('close')">×</button>
-      <h2 id="cmd-finder-title">Find Command…</h2>
+      <button class="about-close" :aria-label="t('menuChanges.close', 'Close')" @click="$emit('close')">×</button>
+      <h2 id="cmd-finder-title">{{ t('findCommand.title', 'Find Command') }}</h2>
       <input
         ref="queryInput"
         v-model="query"
         type="text"
         class="finder-input"
-        placeholder="Type command, old menu path (e.g. Text Cartouches), or keyword…"
+        :placeholder="t('findCommand.prompt', 'Type a few words of the command, of its menu, or of its former menu:')"
         @keydown.down.prevent="moveSelection(1)"
         @keydown.up.prevent="moveSelection(-1)"
         @keydown.enter.prevent="runSelected"
@@ -35,7 +35,7 @@
           </span>
           <kbd v-if="cmd.shortcut" class="finder-shortcut">{{ cmd.shortcut }}</kbd>
         </button>
-        <p v-if="filtered.length === 0" class="preferences-note">No matching command found.</p>
+        <p v-if="filtered.length === 0" class="preferences-note">{{ t('findCommand.nothing', 'No command found.') }}</p>
       </div>
     </section>
   </div>
@@ -44,6 +44,7 @@
 <script setup>
 import { computed, nextTick, onMounted, ref, watch } from 'vue'
 import { filterCommands } from './commands.js'
+import { t } from './i18n.js'
 
 const emit = defineEmits(['close', 'execute'])
 

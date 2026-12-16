@@ -367,6 +367,72 @@ pub(crate) fn open_external_url_command(url: String) -> Result<(), String> {
     Ok(())
 }
 
+#[derive(Debug, Clone, serde::Serialize)]
+#[serde(rename_all = "camelCase")]
+pub(crate) struct UiLabelsPayload {
+    pub(crate) requested_locale: String,
+    pub(crate) resolved_locale: String,
+    pub(crate) labels: std::collections::BTreeMap<String, String>,
+}
+
+pub(crate) fn build_ui_labels_payload(
+    locale: Option<&str>,
+    system_locale: Option<&str>,
+) -> UiLabelsPayload {
+    let effective = menu::resolve_effective_locale(locale, system_locale);
+    let bundle = jsesh_rust::LabelsBundle::for_locale(&effective);
+    UiLabelsPayload {
+        requested_locale: bundle.requested_locale().to_string(),
+        resolved_locale: bundle.resolved_locale().to_string(),
+        labels: bundle.into_entries(),
+    }
+}
+
+#[tauri::command]
+pub(crate) fn get_ui_labels_command(
+    locale: Option<String>,
+    system_locale: Option<String>,
+) -> UiLabelsPayload {
+    build_ui_labels_payload(locale.as_deref(), system_locale.as_deref())
+}
+
+#[tauri::command]
+pub(crate) fn set_ui_locale_command(
+    app: tauri::AppHandle,
+    editor_mgr: tauri::State<EditorManagerState>,
+    locale: Option<String>,
+    system_locale: Option<String>,
+) -> Result<UiLabelsPayload, String> {
+    use tauri::Emitter;
+
+    let effective = menu::resolve_effective_locale(locale.as_deref(), system_locale.as_deref());
+    let bundle = menu::rebuild_app_menu_for_locale(&app, &effective)?;
+
+    let windows = app.webview_windows();
+    let target_label = windows
+        .values()
+        .find(|w| w.is_focused().unwrap_or(false))
+        .or_else(|| windows.get("main"))
+        .or_else(|| windows.values().next())
+        .map(|w| w.label().to_string());
+
+    if let Some(label) = target_label {
+        if let Ok(guard) = editor_mgr.0.lock() {
+            if let Some(win_state) = guard.get(&label) {
+                crate::editor_commands::sync_editor_menus(&app, win_state);
+            }
+        }
+    }
+
+    let payload = UiLabelsPayload {
+        requested_locale: bundle.requested_locale().to_string(),
+        resolved_locale: bundle.resolved_locale().to_string(),
+        labels: bundle.into_entries(),
+    };
+    let _ = app.emit("ui-locale-changed", &payload);
+    Ok(payload)
+}
+
 #[tauri::command]
 pub(crate) fn exit_application_command(app: tauri::AppHandle) {
     app.exit(0);

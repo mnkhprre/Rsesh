@@ -170,6 +170,49 @@ body {
 .tb-zoom-step { width: 25px; padding: 4px 0; text-align: center; }
 .zoom-label { min-width: 48px; padding: 4px 6px; text-align: center; font-variant-numeric: tabular-nums; }
 
+/* First-start Menu Reorganization Banner */
+.menu-reorg-banner {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  padding: 5px 10px;
+  background: #eff6ff;
+  border-bottom: 1px solid #bfdbfe;
+  color: #1e3a8a;
+  font-size: 12px;
+}
+.menu-reorg-text {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.menu-reorg-actions {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  flex-shrink: 0;
+}
+.banner-close {
+  width: 22px;
+  height: 22px;
+  border: 1px solid transparent;
+  border-radius: 4px;
+  background: transparent;
+  color: #3b5998;
+  cursor: pointer;
+  font-size: 15px;
+  line-height: 1;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+}
+.banner-close:hover {
+  background: #dbeafe;
+  color: #1e3a8a;
+}
+
 /* Line / Column Alignment Dropdown */
 .tb-align-control {
   display: inline-flex;
@@ -1039,6 +1082,13 @@ body {
   border-color: #4c82d6;
   color: #e8f1ff;
 }
+.theme-dark .menu-reorg-banner {
+  background: #1f2b3d;
+  border-color: #334a6e;
+  color: #dbeafe;
+}
+.theme-dark .banner-close { color: #93c5fd; }
+.theme-dark .banner-close:hover { background: #2c3e5a; color: #eff6ff; }
 .theme-dark .tb-sep { background: #43454a; }
 .theme-dark .menu-dropdown button:hover:not(:disabled),
 .theme-dark .family-btn.active,

@@ -74,6 +74,7 @@ pub struct DocumentFormatMenuItems {
 }
 
 pub struct AppMenuState {
+    pub current_locale: Mutex<String>,
     pub open_recent: Mutex<Option<Submenu<Wry>>>,
     pub recent_paths: Mutex<Vec<String>>,
     pub undo_redo_items: Mutex<Option<UndoRedoMenuItems>>,
@@ -95,6 +96,7 @@ pub struct AppMenuState {
 impl Default for AppMenuState {
     fn default() -> Self {
         Self {
+            current_locale: Mutex::new(String::new()),
             open_recent: Mutex::new(None),
             recent_paths: Mutex::new(Vec::new()),
             undo_redo_items: Mutex::new(None),
@@ -113,6 +115,33 @@ impl Default for AppMenuState {
             document_format_items: Mutex::new(None),
         }
     }
+}
+
+pub fn resolve_effective_locale(requested: Option<&str>, system_locale: Option<&str>) -> String {
+    if let Some(loc) = requested.map(str::trim).filter(|s| !s.is_empty()) {
+        return loc.to_string();
+    }
+    if let Some(sys) = system_locale.map(str::trim).filter(|s| !s.is_empty()) {
+        return sys.to_string();
+    }
+    for var in ["LC_ALL", "LC_MESSAGES", "LANG"] {
+        if let Ok(val) = std::env::var(var) {
+            let trimmed = val.trim();
+            if !trimmed.is_empty() && trimmed != "C" && trimmed != "POSIX" {
+                return trimmed.to_string();
+            }
+        }
+    }
+    "en".to_string()
+}
+
+fn current_menu_labels(app: &tauri::AppHandle) -> jsesh_rust::LabelsBundle {
+    let locale = app
+        .try_state::<AppMenuState>()
+        .and_then(|s| s.current_locale.lock().ok().map(|g| g.clone()))
+        .unwrap_or_default();
+    let effective = resolve_effective_locale(Some(&locale), None);
+    jsesh_rust::LabelsBundle::for_locale(&effective)
 }
 
 pub fn resolve_copy_size_flags(copy_size: &str) -> (bool, bool, bool) {
@@ -420,11 +449,15 @@ pub fn sync_recent_files_menu(app: &tauri::AppHandle, paths: Vec<String>) -> Res
         }
     }
 
+    let labels = current_menu_labels(app);
     if limited.is_empty() {
-        let empty_item = MenuItemBuilder::with_id("file.open_recent_empty", "No Recent Files")
-            .enabled(false)
-            .build(app)
-            .map_err(|e| e.to_string())?;
+        let empty_item = MenuItemBuilder::with_id(
+            "file.open_recent_empty",
+            labels.get_or("chrome.file.noRecentFiles", "No Recent Files"),
+        )
+        .enabled(false)
+        .build(app)
+        .map_err(|e| e.to_string())?;
         submenu.append(&empty_item).map_err(|e| e.to_string())?;
     } else {
         for (idx, path) in limited.iter().enumerate() {
@@ -437,9 +470,12 @@ pub fn sync_recent_files_menu(app: &tauri::AppHandle, paths: Vec<String>) -> Res
             submenu.append(&item).map_err(|e| e.to_string())?;
         }
         let sep = PredefinedMenuItem::separator(app).map_err(|e| e.to_string())?;
-        let clear = MenuItemBuilder::with_id("file.clear_recent", "Clear Recent Files")
-            .build(app)
-            .map_err(|e| e.to_string())?;
+        let clear = MenuItemBuilder::with_id(
+            "file.clear_recent",
+            labels.get_or("chrome.file.clearRecentFiles", "Clear Recent Files"),
+        )
+        .build(app)
+        .map_err(|e| e.to_string())?;
         submenu.append(&sep).map_err(|e| e.to_string())?;
         submenu.append(&clear).map_err(|e| e.to_string())?;
     }
@@ -454,12 +490,60 @@ pub fn resolve_recent_file_path(app: &tauri::AppHandle, id: &str) -> Option<Stri
     guard.get(idx).cloned()
 }
 
+fn menu_lbl<'a>(bundle: &'a jsesh_rust::LabelsBundle, key: &str, fallback: &'a str) -> &'a str {
+    bundle.get_or(key, fallback)
+}
+
+fn menu_lbl_no_colon(bundle: &jsesh_rust::LabelsBundle, key: &str, fallback: &str) -> String {
+    bundle
+        .get_or(key, fallback)
+        .trim_end_matches([':', ' '])
+        .to_string()
+}
+
 pub fn build_app_menu(app: &tauri::AppHandle) -> tauri::Result<Menu<Wry>> {
-    let open_recent = SubmenuBuilder::new(app, "Open Recent")
+    let bundle = current_menu_labels(app);
+    build_app_menu_for_locale(app, &bundle)
+}
+
+pub fn rebuild_app_menu_for_locale(
+    app: &tauri::AppHandle,
+    locale: &str,
+) -> Result<jsesh_rust::LabelsBundle, String> {
+    let bundle = jsesh_rust::LabelsBundle::for_locale(locale);
+    let recent_paths = if let Some(state) = app.try_state::<AppMenuState>() {
+        if let Ok(mut guard) = state.current_locale.lock() {
+            *guard = bundle.resolved_locale().to_string();
+        }
+        state
+            .recent_paths
+            .lock()
+            .ok()
+            .map(|g| g.clone())
+            .unwrap_or_default()
+    } else {
+        Vec::new()
+    };
+    let menu = build_app_menu_for_locale(app, &bundle).map_err(|e| e.to_string())?;
+    app.set_menu(menu).map_err(|e| e.to_string())?;
+    sync_recent_files_menu(app, recent_paths)?;
+    Ok(bundle)
+}
+
+pub fn build_app_menu_for_locale(
+    app: &tauri::AppHandle,
+    bundle: &jsesh_rust::LabelsBundle,
+) -> tauri::Result<Menu<Wry>> {
+    let t = |key: &str, fallback: &'static str| menu_lbl(bundle, key, fallback);
+
+    let open_recent = SubmenuBuilder::new(app, t("chrome.file.openRecent", "Open Recent"))
         .item(
-            &MenuItemBuilder::with_id("file.open_recent_empty", "No Recent Files")
-                .enabled(false)
-                .build(app)?,
+            &MenuItemBuilder::with_id(
+                "file.open_recent_empty",
+                t("chrome.file.noRecentFiles", "No Recent Files"),
+            )
+            .enabled(false)
+            .build(app)?,
         )
         .build()?;
     if let Some(menu_state) = app.try_state::<AppMenuState>() {
@@ -468,44 +552,53 @@ pub fn build_app_menu(app: &tauri::AppHandle) -> tauri::Result<Menu<Wry>> {
         }
     }
 
-    let text_library_menu = SubmenuBuilder::new(app, "Text Library")
-        .item(&MenuItemBuilder::with_id("file.browse_corpus", "Browse Corpus…").build(app)?)
-        .item(&MenuItemBuilder::with_id("file.export_text_library", "Export Text Library…").build(app)?)
+    let text_library_menu = SubmenuBuilder::new(app, t("file.textLibraryMenu.text", "Text Library"))
+        .item(&MenuItemBuilder::with_id("file.browse_corpus", t("file.textLibrary.text", "Browse Corpus…")).build(app)?)
+        .item(&MenuItemBuilder::with_id("file.export_text_library", t("file.exportTextLibrary.text", "Export Text Library…")).build(app)?)
         .build()?;
 
-    let file_menu = SubmenuBuilder::new(app, "File")
-        .item(&MenuItemBuilder::with_id("file.new", "New").accelerator("CmdOrCtrl+N").build(app)?)
-        .item(&MenuItemBuilder::with_id("file.new_from_template", "New from Template…").build(app)?)
-        .item(&MenuItemBuilder::with_id("file.open", "Open…").accelerator("CmdOrCtrl+O").build(app)?)
+    let file_menu = SubmenuBuilder::new(app, t("chrome.menu.file", "File"))
+        .item(&MenuItemBuilder::with_id("file.new", t("chrome.file.new", "New")).accelerator("CmdOrCtrl+N").build(app)?)
+        .item(&MenuItemBuilder::with_id("file.new_from_template", t("file.newFromTemplate.text", "New from Template…")).build(app)?)
+        .item(&MenuItemBuilder::with_id("file.open", t("chrome.file.open", "Open…")).accelerator("CmdOrCtrl+O").build(app)?)
         .item(&open_recent)
-        .item(&MenuItemBuilder::with_id("file.import_pdf_rtf", "Import PDF / RTF…").build(app)?)
+        .item(&MenuItemBuilder::with_id("file.import_pdf_rtf", t("chrome.file.importPdfRtf", "Import PDF / RTF…")).build(app)?)
         .separator()
-        .item(&MenuItemBuilder::with_id("file.close", "Close").accelerator("CmdOrCtrl+W").build(app)?)
-        .item(&MenuItemBuilder::with_id("file.save", "Save").accelerator("CmdOrCtrl+S").build(app)?)
-        .item(&MenuItemBuilder::with_id("file.save_as", "Save As…").accelerator("CmdOrCtrl+Shift+S").build(app)?)
+        .item(&MenuItemBuilder::with_id("file.close", t("chrome.file.close", "Close")).accelerator("CmdOrCtrl+W").build(app)?)
+        .item(&MenuItemBuilder::with_id("file.save", t("chrome.file.save", "Save")).accelerator("CmdOrCtrl+S").build(app)?)
+        .item(&MenuItemBuilder::with_id("file.save_as", t("chrome.file.saveAs", "Save As…")).accelerator("CmdOrCtrl+Shift+S").build(app)?)
         .separator()
-        .item(&MenuItemBuilder::with_id("file.export", "Export…").accelerator("CmdOrCtrl+Shift+B").build(app)?)
-        .item(&MenuItemBuilder::with_id("file.export_again", "Export Again").accelerator("CmdOrCtrl+Shift+F1").build(app)?)
-        .item(&MenuItemBuilder::with_id("file.quick_pdf_export", "Quick PDF Export").build(app)?)
+        .item(&MenuItemBuilder::with_id("file.export", t("file.exportDialog.text", "Export…")).accelerator("CmdOrCtrl+Shift+B").build(app)?)
+        .item(&MenuItemBuilder::with_id("file.export_again", t("file.exportAgain.text", "Export Again")).accelerator("CmdOrCtrl+Shift+F1").build(app)?)
+        .item(&MenuItemBuilder::with_id("file.quick_pdf_export", t("file.quickPDFExport.text", "Quick PDF Export")).build(app)?)
         .separator()
-        .item(&MenuItemBuilder::with_id("file.document_settings", "Document Settings…").build(app)?)
-        .item(&MenuItemBuilder::with_id("file.document_resources", "Document Resources…").build(app)?)
-        .item(&MenuItemBuilder::with_id("file.import_custom_sign", "Import Custom Sign…").build(app)?)
+        .item(&MenuItemBuilder::with_id("file.document_settings", t("file.documentSettings.text", "Document Settings…")).build(app)?)
+        .item(&MenuItemBuilder::with_id("file.document_resources", t("file.documentResources.text", "Document Resources…")).build(app)?)
+        .item(&MenuItemBuilder::with_id("file.import_custom_sign", t("file.importNewSign.text", "Import Custom Sign…")).build(app)?)
         .separator()
         .item(&text_library_menu)
         .separator()
-        .item(&MenuItemBuilder::with_id("file.exit", "Exit").accelerator("CmdOrCtrl+Q").build(app)?)
+        .item(&MenuItemBuilder::with_id("file.exit", t("chrome.file.exit", "Exit")).accelerator("CmdOrCtrl+Q").build(app)?)
         .build()?;
 
-    let copy_size_small = CheckMenuItemBuilder::with_id("edit.copy_size.small", "Size: Small (18 px)")
-        .checked(false)
-        .build(app)?;
-    let copy_size_large = CheckMenuItemBuilder::with_id("edit.copy_size.large", "Size: Large (45 px)")
-        .checked(false)
-        .build(app)?;
-    let copy_size_wysiwyg = CheckMenuItemBuilder::with_id("edit.copy_size.wysiwyg", "Size: WYSIWYG")
-        .checked(true)
-        .build(app)?;
+    let copy_size_small = CheckMenuItemBuilder::with_id(
+        "edit.copy_size.small",
+        t("edit.selectConfiguration_SMALL.text", "Size: Small (18 px)"),
+    )
+    .checked(false)
+    .build(app)?;
+    let copy_size_large = CheckMenuItemBuilder::with_id(
+        "edit.copy_size.large",
+        t("edit.selectConfiguration_LARGE.text", "Size: Large (45 px)"),
+    )
+    .checked(false)
+    .build(app)?;
+    let copy_size_wysiwyg = CheckMenuItemBuilder::with_id(
+        "edit.copy_size.wysiwyg",
+        t("edit.selectConfiguration_WYSIWYG.text", "Size: WYSIWYG"),
+    )
+    .checked(true)
+    .build(app)?;
     if let Some(menu_state) = app.try_state::<AppMenuState>() {
         if let Ok(mut guard) = menu_state.copy_size_items.lock() {
             *guard = Some(CopySizeMenuItems {
@@ -516,31 +609,31 @@ pub fn build_app_menu(app: &tauri::AppHandle) -> tauri::Result<Menu<Wry>> {
         }
     }
 
-    let copy_as_menu = SubmenuBuilder::new(app, "Copy as")
-        .item(&MenuItemBuilder::with_id("edit.copy_as.pdf", "PDF").build(app)?)
-        .item(&MenuItemBuilder::with_id("edit.copy_as.rtf", "RTF").build(app)?)
+    let copy_as_menu = SubmenuBuilder::new(app, t("edit.copyAs.text", "Copy as"))
+        .item(&MenuItemBuilder::with_id("edit.copy_as.pdf", t("edit.copyAsPDF.Name", "PDF")).build(app)?)
+        .item(&MenuItemBuilder::with_id("edit.copy_as.rtf", t("edit.copyAsRTF.Name", "RTF")).build(app)?)
         .separator()
-        .item(&MenuItemBuilder::with_id("edit.copy_as.mdc", "MdC").build(app)?)
-        .item(&MenuItemBuilder::with_id("edit.copy_as.unicode", "Plain Unicode").build(app)?)
-        .item(&MenuItemBuilder::with_id("edit.copy_as.unicode17", "Unicode V17").build(app)?)
+        .item(&MenuItemBuilder::with_id("edit.copy_as.mdc", t("edit.copyAsMDC.Name", "MdC")).build(app)?)
+        .item(&MenuItemBuilder::with_id("edit.copy_as.unicode", t("edit.copyAsUnicode.Name", "Plain Unicode")).build(app)?)
+        .item(&MenuItemBuilder::with_id("edit.copy_as.unicode17", t("edit.copyAsUnicodeWithFormatControls.Name", "Unicode V17")).build(app)?)
         .item(&MenuItemBuilder::with_id("edit.copy_as.svg", "SVG").build(app)?)
-        .item(&MenuItemBuilder::with_id("edit.copy_as.png", "PNG Image").build(app)?)
+        .item(&MenuItemBuilder::with_id("edit.copy_as.png", t("edit.copyAsBitmap.text", "PNG Image")).build(app)?)
         .separator()
         .item(&copy_size_small)
         .item(&copy_size_large)
         .item(&copy_size_wysiwyg)
         .build()?;
 
-    let undo_item = MenuItemBuilder::with_id("edit.undo", "Undo")
+    let undo_item = MenuItemBuilder::with_id("edit.undo", t("edit.undo.Name", "Undo"))
         .enabled(false)
         .build(app)?;
-    let redo_item = MenuItemBuilder::with_id("edit.redo", "Redo")
+    let redo_item = MenuItemBuilder::with_id("edit.redo", t("edit.redo.Name", "Redo"))
         .enabled(false)
         .build(app)?;
-    let cut_item = MenuItemBuilder::with_id("edit.cut", "Cut")
+    let cut_item = MenuItemBuilder::with_id("edit.cut", t("edit.cut.Name", "Cut"))
         .enabled(false)
         .build(app)?;
-    let copy_item = MenuItemBuilder::with_id("edit.copy", "Copy")
+    let copy_item = MenuItemBuilder::with_id("edit.copy", t("edit.copy.Name", "Copy"))
         .enabled(false)
         .build(app)?;
     if let Some(menu_state) = app.try_state::<AppMenuState>() {
@@ -558,49 +651,60 @@ pub fn build_app_menu(app: &tauri::AppHandle) -> tauri::Result<Menu<Wry>> {
         }
     }
 
-    let edit_menu = SubmenuBuilder::new(app, "Edit")
+    let edit_menu = SubmenuBuilder::new(app, t("chrome.menu.edit", "Edit"))
         .item(&undo_item)
         .item(&redo_item)
         .separator()
         .item(&cut_item)
         .item(&copy_item)
         .item(&copy_as_menu)
-        .item(&MenuItemBuilder::with_id("edit.paste", "Paste").build(app)?)
-        .item(&MenuItemBuilder::with_id("edit.paste_plain_text", "Paste as Plain Text").build(app)?)
-        .item(&MenuItemBuilder::with_id("edit.delete", "Delete").build(app)?)
+        .item(&MenuItemBuilder::with_id("edit.paste", t("chrome.edit.paste", "Paste")).build(app)?)
+        .item(&MenuItemBuilder::with_id("edit.paste_plain_text", t("chrome.edit.pastePlainText", "Paste as Plain Text")).build(app)?)
+        .item(&MenuItemBuilder::with_id("edit.delete", t("chrome.edit.delete", "Delete")).build(app)?)
         .separator()
-        .item(&MenuItemBuilder::with_id("edit.select_all", "Select All").build(app)?)
-        .item(&MenuItemBuilder::with_id("edit.select_current_line", "Select Current Line").build(app)?)
-        .item(&MenuItemBuilder::with_id("edit.select_current_page", "Select Current Page").build(app)?)
-        .item(&MenuItemBuilder::with_id("edit.deselect_all", "Deselect All").build(app)?)
+        .item(&MenuItemBuilder::with_id("edit.select_all", t("edit.selectAll.Name", "Select All")).build(app)?)
+        .item(&MenuItemBuilder::with_id("edit.select_current_line", t("chrome.edit.selectCurrentLine", "Select Current Line")).build(app)?)
+        .item(&MenuItemBuilder::with_id("edit.select_current_page", t("chrome.edit.selectCurrentPage", "Select Current Page")).build(app)?)
+        .item(&MenuItemBuilder::with_id("edit.deselect_all", t("chrome.edit.deselectAll", "Deselect All")).build(app)?)
         .separator()
-        .item(&MenuItemBuilder::with_id("edit.find", "Find…").accelerator("CmdOrCtrl+F").build(app)?)
-        .item(&MenuItemBuilder::with_id("edit.find_next", "Find Next").accelerator("CmdOrCtrl+Shift+F").build(app)?)
-        .item(&MenuItemBuilder::with_id("edit.find_in_folder", "Find in Folder…").build(app)?)
+        .item(&MenuItemBuilder::with_id("edit.find", t("edit.find.text", "Find…")).accelerator("CmdOrCtrl+F").build(app)?)
+        .item(&MenuItemBuilder::with_id("edit.find_next", t("edit.findNext.text", "Find Next")).accelerator("CmdOrCtrl+Shift+F").build(app)?)
+        .item(&MenuItemBuilder::with_id("edit.find_in_folder", t("edit.findInFolder.text", "Find in Folder…")).build(app)?)
         .separator()
-        .item(&MenuItemBuilder::with_id("edit.find_command", "Find Command…").accelerator("CmdOrCtrl+Shift+K").build(app)?)
-        .item(&MenuItemBuilder::with_id("edit.preferences", "Preferences…").build(app)?)
+        .item(&MenuItemBuilder::with_id("edit.find_command", t("edit.findCommand.text", "Find Command…")).accelerator("CmdOrCtrl+Shift+K").build(app)?)
+        .item(&MenuItemBuilder::with_id("edit.preferences", t("file.applicationPreferences.text", "Preferences…")).build(app)?)
         .build()?;
 
-    let show_kerning_item =
-        CheckMenuItemBuilder::with_id("view.toggle_kerning_marks", "Kerning Marks")
-            .checked(false)
-            .build(app)?;
-    let show_tabs_item = CheckMenuItemBuilder::with_id("view.toggle_tabs", "Tabs")
-        .checked(false)
-        .build(app)?;
-    let show_line_breaks_item =
-        CheckMenuItemBuilder::with_id("view.toggle_line_breaks", "Line Breaks")
-            .checked(false)
-            .build(app)?;
-    let show_zone_limits_item =
-        CheckMenuItemBuilder::with_id("view.toggle_zone_limits", "Zone Limits")
-            .checked(false)
-            .build(app)?;
-    let show_page_limits_item =
-        CheckMenuItemBuilder::with_id("view.toggle_page_limits", "Page Limits")
-            .checked(false)
-            .build(app)?;
+    let show_kerning_item = CheckMenuItemBuilder::with_id(
+        "view.toggle_kerning_marks",
+        t("view.toggleKerningMarks.text", "Kerning Marks"),
+    )
+    .checked(false)
+    .build(app)?;
+    let show_tabs_item = CheckMenuItemBuilder::with_id(
+        "view.toggle_tabs",
+        t("view.toggleTabs.text", "Tabs"),
+    )
+    .checked(false)
+    .build(app)?;
+    let show_line_breaks_item = CheckMenuItemBuilder::with_id(
+        "view.toggle_line_breaks",
+        t("view.toggleLineBreakMarks.text", "Line Breaks"),
+    )
+    .checked(false)
+    .build(app)?;
+    let show_zone_limits_item = CheckMenuItemBuilder::with_id(
+        "view.toggle_zone_limits",
+        t("view.toggleZoneLimits.text", "Zone Limits"),
+    )
+    .checked(false)
+    .build(app)?;
+    let show_page_limits_item = CheckMenuItemBuilder::with_id(
+        "view.toggle_page_limits",
+        t("view.togglePageLimits.text", "Page Limits"),
+    )
+    .checked(false)
+    .build(app)?;
     if let Some(menu_state) = app.try_state::<AppMenuState>() {
         if let Ok(mut guard) = menu_state.show_marks_items.lock() {
             *guard = Some(ShowMarksMenuItems {
@@ -613,7 +717,7 @@ pub fn build_app_menu(app: &tauri::AppHandle) -> tauri::Result<Menu<Wry>> {
         }
     }
 
-    let show_marks_menu = SubmenuBuilder::new(app, "Show Marks")
+    let show_marks_menu = SubmenuBuilder::new(app, t("view.marksMenu.text", "Show Marks"))
         .item(&show_kerning_item)
         .item(&show_tabs_item)
         .item(&show_line_breaks_item)
@@ -621,15 +725,24 @@ pub fn build_app_menu(app: &tauri::AppHandle) -> tauri::Result<Menu<Wry>> {
         .item(&show_page_limits_item)
         .build()?;
 
-    let arrows_visual_item = CheckMenuItemBuilder::with_id("view.arrows_visual", "Visual Direction")
-        .checked(false)
-        .build(app)?;
-    let arrows_ltr_item = CheckMenuItemBuilder::with_id("view.arrows_ltr", "Logical Left-to-Right")
-        .checked(true)
-        .build(app)?;
-    let arrows_rtl_item = CheckMenuItemBuilder::with_id("view.arrows_rtl", "Logical Right-to-Left")
-        .checked(false)
-        .build(app)?;
+    let arrows_visual_item = CheckMenuItemBuilder::with_id(
+        "view.arrows_visual",
+        t("chrome.view.arrowsVisual", "Visual Direction"),
+    )
+    .checked(false)
+    .build(app)?;
+    let arrows_ltr_item = CheckMenuItemBuilder::with_id(
+        "view.arrows_ltr",
+        t("chrome.view.arrowsLtr", "Logical Left-to-Right"),
+    )
+    .checked(true)
+    .build(app)?;
+    let arrows_rtl_item = CheckMenuItemBuilder::with_id(
+        "view.arrows_rtl",
+        t("chrome.view.arrowsRtl", "Logical Right-to-Left"),
+    )
+    .checked(false)
+    .build(app)?;
     if let Some(menu_state) = app.try_state::<AppMenuState>() {
         if let Ok(mut guard) = menu_state.arrows_items.lock() {
             *guard = Some(ArrowsMenuItems {
@@ -640,23 +753,33 @@ pub fn build_app_menu(app: &tauri::AppHandle) -> tauri::Result<Menu<Wry>> {
         }
     }
 
-    let arrows_menu = SubmenuBuilder::new(app, "Keyboard Arrows")
-        .item(&arrows_visual_item)
-        .item(&arrows_ltr_item)
-        .item(&arrows_rtl_item)
-        .build()?;
+    let arrows_menu = SubmenuBuilder::new(
+        app,
+        menu_lbl_no_colon(bundle, "arrowMode.direction.label", "Keyboard Arrows"),
+    )
+    .item(&arrows_visual_item)
+    .item(&arrows_ltr_item)
+    .item(&arrows_rtl_item)
+    .build()?;
 
-    let toggle_toolbar_item = CheckMenuItemBuilder::with_id("view.toggle_toolbar", "Toggle Toolbar")
-        .checked(true)
-        .build(app)?;
-    let toggle_palette_item =
-        CheckMenuItemBuilder::with_id("view.toggle_palette", "Toggle Hieroglyphic Palette")
-            .checked(false)
-            .build(app)?;
-    let toggle_mdc_bar_item =
-        CheckMenuItemBuilder::with_id("view.toggle_mdc_bar", "Toggle MdC / Model Panels")
-            .checked(false)
-            .build(app)?;
+    let toggle_toolbar_item = CheckMenuItemBuilder::with_id(
+        "view.toggle_toolbar",
+        t("view.toggleToolbar.text", "Toggle Toolbar"),
+    )
+    .checked(true)
+    .build(app)?;
+    let toggle_palette_item = CheckMenuItemBuilder::with_id(
+        "view.toggle_palette",
+        t("windows.toggleGlyphPalette.text", "Toggle Hieroglyphic Palette"),
+    )
+    .checked(false)
+    .build(app)?;
+    let toggle_mdc_bar_item = CheckMenuItemBuilder::with_id(
+        "view.toggle_mdc_bar",
+        t("chrome.view.mdcPanels", "Toggle MdC / Model Panels"),
+    )
+    .checked(false)
+    .build(app)?;
     if let Some(menu_state) = app.try_state::<AppMenuState>() {
         if let Ok(mut guard) = menu_state.view_panels_items.lock() {
             *guard = Some(ViewPanelsMenuItems {
@@ -667,30 +790,35 @@ pub fn build_app_menu(app: &tauri::AppHandle) -> tauri::Result<Menu<Wry>> {
         }
     }
 
-    let inner_cursor_item = CheckMenuItemBuilder::with_id("view.toggle_inner_cursor", "Inner Cursor")
-        .accelerator("CmdOrCtrl+Shift+A")
-        .checked(false)
-        .build(app)?;
+    let inner_cursor_item = CheckMenuItemBuilder::with_id(
+        "view.toggle_inner_cursor",
+        t("edit.toggleInnerCursor.Name", "Inner Cursor"),
+    )
+    .accelerator("CmdOrCtrl+Shift+A")
+    .checked(false)
+    .build(app)?;
     if let Some(menu_state) = app.try_state::<AppMenuState>() {
         if let Ok(mut guard) = menu_state.inner_cursor_item.lock() {
             *guard = Some(inner_cursor_item.clone());
         }
     }
 
-    let wrap_width_item =
-        CheckMenuItemBuilder::with_id("view.toggle_wrap_width", "Wrap to Window Width")
-            .checked(false)
-            .build(app)?;
+    let wrap_width_item = CheckMenuItemBuilder::with_id(
+        "view.toggle_wrap_width",
+        t("chrome.view.wrapLines", "Wrap to Window Width"),
+    )
+    .checked(false)
+    .build(app)?;
     if let Some(menu_state) = app.try_state::<AppMenuState>() {
         if let Ok(mut guard) = menu_state.wrap_width_item.lock() {
             *guard = Some(wrap_width_item.clone());
         }
     }
 
-    let view_menu = SubmenuBuilder::new(app, "View")
-        .item(&MenuItemBuilder::with_id("view.zoom_in", "Zoom In").accelerator("CmdOrCtrl+=").build(app)?)
-        .item(&MenuItemBuilder::with_id("view.zoom_out", "Zoom Out").accelerator("CmdOrCtrl+-").build(app)?)
-        .item(&MenuItemBuilder::with_id("view.zoom_actual", "Actual Size").accelerator("CmdOrCtrl+0").build(app)?)
+    let view_menu = SubmenuBuilder::new(app, t("chrome.menu.view", "View"))
+        .item(&MenuItemBuilder::with_id("view.zoom_in", t("view.zoomIn.text", "Zoom In")).accelerator("CmdOrCtrl+=").build(app)?)
+        .item(&MenuItemBuilder::with_id("view.zoom_out", t("view.zoomOut.text", "Zoom Out")).accelerator("CmdOrCtrl+-").build(app)?)
+        .item(&MenuItemBuilder::with_id("view.zoom_actual", t("view.actualSize.text", "Actual Size")).accelerator("CmdOrCtrl+0").build(app)?)
         .separator()
         .item(&toggle_toolbar_item)
         .item(&toggle_palette_item)
@@ -703,34 +831,34 @@ pub fn build_app_menu(app: &tauri::AppHandle) -> tauri::Result<Menu<Wry>> {
         .build()?;
 
     let points_menu = SubmenuBuilder::new(app, "Points")
-        .item(&MenuItemBuilder::with_id("insert.red_point", "Red Point (o)").build(app)?)
-        .item(&MenuItemBuilder::with_id("insert.black_point", "Black Point (O)").build(app)?)
+        .item(&MenuItemBuilder::with_id("insert.red_point", format!("{} (o)", t("text.insertRedPoint.Name", "Red Point"))).build(app)?)
+        .item(&MenuItemBuilder::with_id("insert.black_point", format!("{} (O)", t("text.insertBlackPoint.Name", "Black Point"))).build(app)?)
         .build()?;
 
-    let shading_mark_menu = SubmenuBuilder::new(app, "Shading Mark")
-        .item(&MenuItemBuilder::with_id("insert.shading.full", "Full (//)").build(app)?)
-        .item(&MenuItemBuilder::with_id("insert.shading.horizontal", "Horizontal (h/)").build(app)?)
-        .item(&MenuItemBuilder::with_id("insert.shading.vertical", "Vertical (v/)").build(app)?)
-        .item(&MenuItemBuilder::with_id("insert.shading.quarter", "Quarter (/)").build(app)?)
+    let shading_mark_menu = SubmenuBuilder::new(app, t("text.shadingSymbols.text", "Shading Mark"))
+        .item(&MenuItemBuilder::with_id("insert.shading.full", format!("{} (//)", t("text.insertFullShading.text", "Full"))).build(app)?)
+        .item(&MenuItemBuilder::with_id("insert.shading.horizontal", format!("{} (h/)", t("text.insertHorizontalShading.text", "Horizontal"))).build(app)?)
+        .item(&MenuItemBuilder::with_id("insert.shading.vertical", format!("{} (v/)", t("text.insertVerticalShading.text", "Vertical"))).build(app)?)
+        .item(&MenuItemBuilder::with_id("insert.shading.quarter", format!("{} (/)", t("text.insertQuarterShading.text", "Quarter"))).build(app)?)
         .build()?;
 
-    let kerning_menu = SubmenuBuilder::new(app, "Kerning")
-        .item(&MenuItemBuilder::with_id("insert.kerning.horizontal", "Horizontal (%hkern)").build(app)?)
-        .item(&MenuItemBuilder::with_id("insert.kerning.vertical", "Vertical (%vkern)").build(app)?)
+    let kerning_menu = SubmenuBuilder::new(app, t("insert.kerningMenu.text", "Kerning"))
+        .item(&MenuItemBuilder::with_id("insert.kerning.horizontal", format!("{} (%hkern)", t("text.insertHorizontalKerning.text", "Horizontal"))).build(app)?)
+        .item(&MenuItemBuilder::with_id("insert.kerning.vertical", format!("{} (%vkern)", t("text.insertVerticalKerning.text", "Vertical"))).build(app)?)
         .build()?;
 
-    let tab_menu = SubmenuBuilder::new(app, "Tab")
-        .item(&MenuItemBuilder::with_id("insert.tab", "Tab").accelerator("CmdOrCtrl+Alt+T").build(app)?)
-        .item(&MenuItemBuilder::with_id("insert.tab_next", "Move to Next Stop").build(app)?)
-        .item(&MenuItemBuilder::with_id("insert.tab_prev", "Move to Previous Stop").build(app)?)
+    let tab_menu = SubmenuBuilder::new(app, t("text.tabMenu.text", "Tab"))
+        .item(&MenuItemBuilder::with_id("insert.tab", t("text.insertTab.Name", "Tab")).accelerator("CmdOrCtrl+Alt+T").build(app)?)
+        .item(&MenuItemBuilder::with_id("insert.tab_next", t("text.tabToNextStop.Name", "Move to Next Stop")).build(app)?)
+        .item(&MenuItemBuilder::with_id("insert.tab_prev", t("text.tabToPreviousStop.Name", "Move to Previous Stop")).build(app)?)
         .separator()
-        .item(&MenuItemBuilder::with_id("insert.tab_align.start", "Align Start").build(app)?)
-        .item(&MenuItemBuilder::with_id("insert.tab_align.center", "Align Center").build(app)?)
-        .item(&MenuItemBuilder::with_id("insert.tab_align.end", "Align End").build(app)?)
-        .item(&MenuItemBuilder::with_id("insert.tab_align.justify", "Justify").build(app)?)
+        .item(&MenuItemBuilder::with_id("insert.tab_align.start", t("text.tabAlignStart.Name", "Align Start")).build(app)?)
+        .item(&MenuItemBuilder::with_id("insert.tab_align.center", t("text.tabAlignCenter.Name", "Align Center")).build(app)?)
+        .item(&MenuItemBuilder::with_id("insert.tab_align.end", t("text.tabAlignEnd.Name", "Align End")).build(app)?)
+        .item(&MenuItemBuilder::with_id("insert.tab_align.justify", t("text.tabAlignJustify.Name", "Justify")).build(app)?)
         .build()?;
 
-    let cartouche_variants_menu = SubmenuBuilder::new(app, "Cartouche Variants")
+    let cartouche_variants_menu = SubmenuBuilder::new(app, t("text.cartoucheMenu.variants.cartouche.text", "Cartouche Variants"))
         .item(&MenuItemBuilder::with_id("insert.cartouche.c:1:1", "Start / Start (<1-…-1>)").build(app)?)
         .item(&MenuItemBuilder::with_id("insert.cartouche.c:2:1", "End / Start (<2-…-1>)").build(app)?)
         .item(&MenuItemBuilder::with_id("insert.cartouche.c:0:1", "Open / Start (<0-…-1>)").build(app)?)
@@ -739,11 +867,11 @@ pub fn build_app_menu(app: &tauri::AppHandle) -> tauri::Result<Menu<Wry>> {
         .item(&MenuItemBuilder::with_id("insert.cartouche.c:0:2", "Open / End (<0-…-2>)").build(app)?)
         .build()?;
 
-    let serekh_variants_menu = SubmenuBuilder::new(app, "Serekh Variants")
+    let serekh_variants_menu = SubmenuBuilder::new(app, t("text.cartoucheMenu.variants.serekh.text", "Serekh Variants"))
         .item(&MenuItemBuilder::with_id("insert.cartouche.s:2:1", "Reversed Serekh (<s2-…-s1>)").build(app)?)
         .build()?;
 
-    let hwt_variants_menu = SubmenuBuilder::new(app, "Hwt Variants")
+    let hwt_variants_menu = SubmenuBuilder::new(app, t("text.cartoucheMenu.variants.hwt.text", "Hwt Variants"))
         .item(&MenuItemBuilder::with_id("insert.cartouche.h:1:2", "Hwt (h1–h2)").build(app)?)
         .item(&MenuItemBuilder::with_id("insert.cartouche.h:1:3", "Hwt (h1–h3)").build(app)?)
         .item(&MenuItemBuilder::with_id("insert.cartouche.h:1:1", "Hwt (h1–h1)").build(app)?)
@@ -758,46 +886,48 @@ pub fn build_app_menu(app: &tauri::AppHandle) -> tauri::Result<Menu<Wry>> {
         .item(&MenuItemBuilder::with_id("insert.cartouche.h:0:0", "Hwt (h0–h0)").build(app)?)
         .build()?;
 
-    let cartouche_menu = SubmenuBuilder::new(app, "Cartouche")
-        .item(&MenuItemBuilder::with_id("insert.cartouche.cartouche", "Cartouche").accelerator("CmdOrCtrl+Shift+C").build(app)?)
+    let cartouche_menu = SubmenuBuilder::new(app, t("text.cartoucheMenu.text", "Cartouche"))
+        .item(&MenuItemBuilder::with_id("insert.cartouche.cartouche", t("text.cartoucheMenu.type.cartouche.text", "Cartouche")).accelerator("CmdOrCtrl+Shift+C").build(app)?)
         .item(&cartouche_variants_menu)
-        .item(&MenuItemBuilder::with_id("insert.cartouche.serekh", "Serekh").build(app)?)
+        .item(&MenuItemBuilder::with_id("insert.cartouche.serekh", t("text.cartoucheMenu.type.serekh.text", "Serekh")).build(app)?)
         .item(&serekh_variants_menu)
-        .item(&MenuItemBuilder::with_id("insert.cartouche.hwt", "Hwt").build(app)?)
+        .item(&MenuItemBuilder::with_id("insert.cartouche.hwt", t("text.cartoucheMenu.type.hwt.text", "Hwt")).build(app)?)
         .item(&hwt_variants_menu)
-        .item(&MenuItemBuilder::with_id("insert.cartouche.castle", "Enclosure (F)").build(app)?)
-        .item(&MenuItemBuilder::with_id("insert.cartouche.circular", "Circular Enclosure (G)").build(app)?)
+        .item(&MenuItemBuilder::with_id("insert.cartouche.castle", t("text.cartoucheMenu.type.enclosure.text", "Enclosure (F)")).build(app)?)
+        .item(&MenuItemBuilder::with_id("insert.cartouche.circular", t("text.cartoucheMenu.type.circularEnclosure.text", "Circular Enclosure (G)")).build(app)?)
         .build()?;
 
-    let phil_erased = SubmenuBuilder::new(app, "Erased Signs ([[ / ]])")
-        .item(&MenuItemBuilder::with_id("insert.philology.erased.start", "Start ([[)").build(app)?)
-        .item(&MenuItemBuilder::with_id("insert.philology.erased.end", "End (]])").build(app)?)
+    let start_lbl = t("text.ecdoticMenu.start.text", "Start");
+    let end_lbl = t("text.ecdoticMenu.end.text", "End");
+    let phil_erased = SubmenuBuilder::new(app, format!("{} ([[ / ]])", t("text.addErasedSigns.ShortDescription", "Erased Signs")))
+        .item(&MenuItemBuilder::with_id("insert.philology.erased.start", format!("{start_lbl} ([[)")).build(app)?)
+        .item(&MenuItemBuilder::with_id("insert.philology.erased.end", format!("{end_lbl} (]])")).build(app)?)
         .build()?;
-    let phil_editor = SubmenuBuilder::new(app, "Editor Addition ([& / &])")
-        .item(&MenuItemBuilder::with_id("insert.philology.editor.start", "Start ([&)").build(app)?)
-        .item(&MenuItemBuilder::with_id("insert.philology.editor.end", "End (&])").build(app)?)
+    let phil_editor = SubmenuBuilder::new(app, format!("{} ([& / &])", t("text.addEditorAddition.ShortDescription", "Editor Addition")))
+        .item(&MenuItemBuilder::with_id("insert.philology.editor.start", format!("{start_lbl} ([&)")).build(app)?)
+        .item(&MenuItemBuilder::with_id("insert.philology.editor.end", format!("{end_lbl} (&])")).build(app)?)
         .build()?;
-    let phil_superfluous = SubmenuBuilder::new(app, "Editor Superfluous ([{ / }])")
-        .item(&MenuItemBuilder::with_id("insert.philology.superfluous.start", "Start ([{)").build(app)?)
-        .item(&MenuItemBuilder::with_id("insert.philology.superfluous.end", "End (}])").build(app)?)
+    let phil_superfluous = SubmenuBuilder::new(app, format!("{} ([{{ / }}])", t("text.addEditorSuperfluous.ShortDescription", "Editor Superfluous")))
+        .item(&MenuItemBuilder::with_id("insert.philology.superfluous.start", format!("{start_lbl} ([{{)")).build(app)?)
+        .item(&MenuItemBuilder::with_id("insert.philology.superfluous.end", format!("{end_lbl} (}}])")).build(app)?)
         .build()?;
-    let phil_readable = SubmenuBuilder::new(app, "Previously Readable ([\" / \"])")
-        .item(&MenuItemBuilder::with_id("insert.philology.readable.start", "Start ([\")").build(app)?)
-        .item(&MenuItemBuilder::with_id("insert.philology.readable.end", "End (\"]").build(app)?)
+    let phil_readable = SubmenuBuilder::new(app, format!("{} ([\" / \"])", t("text.addPreviouslyReadable.ShortDescription", "Previously Readable")))
+        .item(&MenuItemBuilder::with_id("insert.philology.readable.start", format!("{start_lbl} ([\")")).build(app)?)
+        .item(&MenuItemBuilder::with_id("insert.philology.readable.end", format!("{end_lbl} (\"])")).build(app)?)
         .build()?;
-    let phil_scribe = SubmenuBuilder::new(app, "Scribe Addition ([' / '])")
-        .item(&MenuItemBuilder::with_id("insert.philology.scribe.start", "Start ([' )").build(app)?)
-        .item(&MenuItemBuilder::with_id("insert.philology.scribe.end", "End ('])").build(app)?)
+    let phil_scribe = SubmenuBuilder::new(app, format!("{} ([' / '])", t("text.addScribeAddition.ShortDescription", "Scribe Addition")))
+        .item(&MenuItemBuilder::with_id("insert.philology.scribe.start", format!("{start_lbl} ([')")).build(app)?)
+        .item(&MenuItemBuilder::with_id("insert.philology.scribe.end", format!("{end_lbl} ('])")).build(app)?)
         .build()?;
-    let phil_minor = SubmenuBuilder::new(app, "Minor Addition ([( / )])")
-        .item(&MenuItemBuilder::with_id("insert.philology.minor.start", "Start ([()").build(app)?)
-        .item(&MenuItemBuilder::with_id("insert.philology.minor.end", "End ())])").build(app)?)
+    let phil_minor = SubmenuBuilder::new(app, format!("{} ([( / )])", t("text.addMinorAddition.ShortDescription", "Minor Addition")))
+        .item(&MenuItemBuilder::with_id("insert.philology.minor.start", format!("{start_lbl} ([()")).build(app)?)
+        .item(&MenuItemBuilder::with_id("insert.philology.minor.end", format!("{end_lbl} ())])")).build(app)?)
         .build()?;
-    let phil_dubious = SubmenuBuilder::new(app, "Dubious ([? / ?])")
-        .item(&MenuItemBuilder::with_id("insert.philology.dubious.start", "Start ([?)").build(app)?)
-        .item(&MenuItemBuilder::with_id("insert.philology.dubious.end", "End (?])").build(app)?)
+    let phil_dubious = SubmenuBuilder::new(app, format!("{} ([? / ?])", t("text.addDubious.ShortDescription", "Dubious")))
+        .item(&MenuItemBuilder::with_id("insert.philology.dubious.start", format!("{start_lbl} ([?)")).build(app)?)
+        .item(&MenuItemBuilder::with_id("insert.philology.dubious.end", format!("{end_lbl} (?])")).build(app)?)
         .build()?;
-    let phil_arrows = SubmenuBuilder::new(app, "Arrows")
+    let phil_arrows = SubmenuBuilder::new(app, t("text.ecdoticMenu.arrows.text", "Arrows"))
         .item(&MenuItemBuilder::with_id("insert.arrow.PF1", "Right Arrow (PF1)").build(app)?)
         .item(&MenuItemBuilder::with_id("insert.arrow.PF2", "Left Arrow (PF2)").build(app)?)
         .item(&MenuItemBuilder::with_id("insert.arrow.PF3", "Up Arrow (PF3)").build(app)?)
@@ -805,7 +935,7 @@ pub fn build_app_menu(app: &tauri::AppHandle) -> tauri::Result<Menu<Wry>> {
         .item(&MenuItemBuilder::with_id("insert.arrow.PF5", "Bidirectional Arrow (PF5)").build(app)?)
         .build()?;
 
-    let philological_markers_menu = SubmenuBuilder::new(app, "Philological Markers")
+    let philological_markers_menu = SubmenuBuilder::new(app, t("insert.philologicalMarkers.text", "Philological Markers"))
         .item(&phil_erased)
         .item(&phil_editor)
         .item(&phil_superfluous)
@@ -818,38 +948,41 @@ pub fn build_app_menu(app: &tauri::AppHandle) -> tauri::Result<Menu<Wry>> {
         .build()?;
 
     let mode_hieroglyphs =
-        CheckMenuItemBuilder::with_id("insert.mode.hieroglyphs", "Hieroglyphs")
+        CheckMenuItemBuilder::with_id("insert.mode.hieroglyphs", t("edit.setModeHieroglyphs.Name", "Hieroglyphs"))
             .accelerator("CmdOrCtrl+Shift+H")
             .checked(true)
             .build(app)?;
-    let mode_latin = CheckMenuItemBuilder::with_id("insert.mode.latin", "Latin")
+    let mode_latin = CheckMenuItemBuilder::with_id("insert.mode.latin", t("edit.setModeLatin.Name", "Latin"))
         .accelerator("CmdOrCtrl+Shift+L")
         .checked(false)
         .build(app)?;
-    let mode_italic = CheckMenuItemBuilder::with_id("insert.mode.italic", "Italic")
+    let mode_italic = CheckMenuItemBuilder::with_id("insert.mode.italic", t("edit.setModeItalic.Name", "Italic"))
         .accelerator("CmdOrCtrl+I")
         .checked(false)
         .build(app)?;
-    let mode_bold = CheckMenuItemBuilder::with_id("insert.mode.bold", "Bold")
+    let mode_bold = CheckMenuItemBuilder::with_id("insert.mode.bold", t("edit.setModeBold.Name", "Bold"))
         .accelerator("CmdOrCtrl+B")
         .checked(false)
         .build(app)?;
     let mode_transliteration =
-        CheckMenuItemBuilder::with_id("insert.mode.transliteration", "Transliteration")
+        CheckMenuItemBuilder::with_id("insert.mode.transliteration", t("edit.setModeTranslit.Name", "Transliteration"))
             .accelerator("CmdOrCtrl+T")
             .checked(false)
             .build(app)?;
     let mode_uppercase_transliteration = CheckMenuItemBuilder::with_id(
         "insert.mode.uppercase_transliteration",
-        "Uppercase Transliteration",
+        t("edit.setModeUppercaseTranslit.Name", "Uppercase Transliteration"),
     )
     .accelerator("CmdOrCtrl+Shift+T")
     .checked(false)
     .build(app)?;
-    let mode_line_number = CheckMenuItemBuilder::with_id("insert.mode.line_number", "Line Number")
-        .accelerator("CmdOrCtrl+J")
-        .checked(false)
-        .build(app)?;
+    let mode_line_number = CheckMenuItemBuilder::with_id(
+        "insert.mode.line_number",
+        t("edit.setModeLineNumber.Name", "Line Number"),
+    )
+    .accelerator("CmdOrCtrl+J")
+    .checked(false)
+    .build(app)?;
     if let Some(menu_state) = app.try_state::<AppMenuState>() {
         if let Ok(mut guard) = menu_state.input_mode_items.lock() {
             *guard = Some(InputModeMenuItems {
@@ -864,7 +997,7 @@ pub fn build_app_menu(app: &tauri::AppHandle) -> tauri::Result<Menu<Wry>> {
         }
     }
 
-    let input_mode_menu = SubmenuBuilder::new(app, "Input Mode")
+    let input_mode_menu = SubmenuBuilder::new(app, t("edit.modeMenu.text", "Input Mode"))
         .item(&mode_hieroglyphs)
         .item(&mode_latin)
         .item(&mode_italic)
@@ -874,16 +1007,16 @@ pub fn build_app_menu(app: &tauri::AppHandle) -> tauri::Result<Menu<Wry>> {
         .item(&mode_line_number)
         .build()?;
 
-    let insert_menu = SubmenuBuilder::new(app, "Insert")
-        .item(&MenuItemBuilder::with_id("insert.choose_sign", "Choose Sign from List…").accelerator("CmdOrCtrl+U").build(app)?)
-        .item(&MenuItemBuilder::with_id("insert.choose_possibility", "Choose Possibility…").build(app)?)
+    let insert_menu = SubmenuBuilder::new(app, t("insert.text", "Insert"))
+        .item(&MenuItemBuilder::with_id("insert.choose_sign", t("text.choosePossibility.Name", "Choose Sign from List…")).accelerator("CmdOrCtrl+U").build(app)?)
+        .item(&MenuItemBuilder::with_id("insert.choose_possibility", t("chrome.insert.choosePossibility", "Choose Possibility…")).build(app)?)
         .item(&input_mode_menu)
         .separator()
-        .item(&MenuItemBuilder::with_id("insert.space", "Space (..)").accelerator("CmdOrCtrl+P").build(app)?)
-        .item(&MenuItemBuilder::with_id("insert.half_space", "Half Space (.)").accelerator("CmdOrCtrl+Shift+P").build(app)?)
-        .item(&MenuItemBuilder::with_id("insert.line_break", "New Line (!)").build(app)?)
-        .item(&MenuItemBuilder::with_id("insert.page_break", "New Page (!!)").build(app)?)
-        .item(&MenuItemBuilder::with_id("insert.next_line_number", "Next Line Number").accelerator("CmdOrCtrl+Alt+L").build(app)?)
+        .item(&MenuItemBuilder::with_id("insert.space", format!("{} (..)", t("text.insertSpace.Name", "Space"))).accelerator("CmdOrCtrl+P").build(app)?)
+        .item(&MenuItemBuilder::with_id("insert.half_space", format!("{} (.)", t("text.insertHalfSpace.Name", "Half Space"))).accelerator("CmdOrCtrl+Shift+P").build(app)?)
+        .item(&MenuItemBuilder::with_id("insert.line_break", format!("{} (!)", t("text.newLine.Name", "New Line"))).build(app)?)
+        .item(&MenuItemBuilder::with_id("insert.page_break", format!("{} (!!)", t("text.newPage.Name", "New Page"))).build(app)?)
+        .item(&MenuItemBuilder::with_id("insert.next_line_number", t("edit.insertNextLineNumber.text", "Next Line Number")).accelerator("CmdOrCtrl+Alt+L").build(app)?)
         .separator()
         .item(&points_menu)
         .item(&shading_mark_menu)
@@ -892,14 +1025,14 @@ pub fn build_app_menu(app: &tauri::AppHandle) -> tauri::Result<Menu<Wry>> {
         .separator()
         .item(&cartouche_menu)
         .item(&philological_markers_menu)
-        .item(&MenuItemBuilder::with_id("insert.zone", "Zone…").build(app)?)
+        .item(&MenuItemBuilder::with_id("insert.zone", t("text.insertZoneWithOptions.text", "Zone…")).build(app)?)
         .separator()
-        .item(&MenuItemBuilder::with_id("insert.haplography", "Haplography…").build(app)?)
-        .item(&MenuItemBuilder::with_id("insert.lacuna", "Lacuna…").build(app)?)
-        .item(&MenuItemBuilder::with_id("insert.short_text", "Short Text…").build(app)?)
+        .item(&MenuItemBuilder::with_id("insert.haplography", t("text.insertHaplography.text", "Haplography…")).build(app)?)
+        .item(&MenuItemBuilder::with_id("insert.lacuna", t("text.insertLacuna.text", "Lacuna…")).build(app)?)
+        .item(&MenuItemBuilder::with_id("insert.short_text", t("edit.insertShortText.text", "Short Text…")).build(app)?)
         .build()?;
 
-    let size_menu = SubmenuBuilder::new(app, "Size")
+    let size_menu = SubmenuBuilder::new(app, t("sign.size.text", "Size"))
         .item(&MenuItemBuilder::with_id("format.size.240", "240%").build(app)?)
         .item(&MenuItemBuilder::with_id("format.size.200", "200%").build(app)?)
         .item(&MenuItemBuilder::with_id("format.size.150", "150%").build(app)?)
@@ -912,28 +1045,28 @@ pub fn build_app_menu(app: &tauri::AppHandle) -> tauri::Result<Menu<Wry>> {
         .item(&MenuItemBuilder::with_id("format.size.25", "25%").build(app)?)
         .build()?;
 
-    let philology_menu = SubmenuBuilder::new(app, "Philology")
-        .item(&MenuItemBuilder::with_id("format.philology.erased", "Erased Signs ([[…]])").build(app)?)
-        .item(&MenuItemBuilder::with_id("format.philology.superfluous", "Editor Superfluous ([{…}])").build(app)?)
-        .item(&MenuItemBuilder::with_id("format.philology.readable", "Previously Readable ([\"…\"])").build(app)?)
-        .item(&MenuItemBuilder::with_id("format.philology.scribe", "Scribe Addition (['…'])").build(app)?)
-        .item(&MenuItemBuilder::with_id("format.philology.editor", "Editor Addition ([&…&])").build(app)?)
-        .item(&MenuItemBuilder::with_id("format.philology.minor", "Minor Addition ([(…)])").build(app)?)
-        .item(&MenuItemBuilder::with_id("format.philology.dubious", "Dubious ([?…?])").build(app)?)
+    let philology_menu = SubmenuBuilder::new(app, t("text.ecdoticMenu.text", "Philology"))
+        .item(&MenuItemBuilder::with_id("format.philology.erased", format!("{} ([[…]])", t("text.addErasedSigns.ShortDescription", "Erased Signs"))).build(app)?)
+        .item(&MenuItemBuilder::with_id("format.philology.superfluous", format!("{} ([{{…}}])", t("text.addEditorSuperfluous.ShortDescription", "Editor Superfluous"))).build(app)?)
+        .item(&MenuItemBuilder::with_id("format.philology.readable", format!("{} ([\"…\"])", t("text.addPreviouslyReadable.ShortDescription", "Previously Readable"))).build(app)?)
+        .item(&MenuItemBuilder::with_id("format.philology.scribe", format!("{} (['…'])", t("text.addScribeAddition.ShortDescription", "Scribe Addition"))).build(app)?)
+        .item(&MenuItemBuilder::with_id("format.philology.editor", format!("{} ([&…&])", t("text.addEditorAddition.ShortDescription", "Editor Addition"))).build(app)?)
+        .item(&MenuItemBuilder::with_id("format.philology.minor", format!("{} ([(…)])", t("text.addMinorAddition.ShortDescription", "Minor Addition"))).build(app)?)
+        .item(&MenuItemBuilder::with_id("format.philology.dubious", format!("{} ([?…?])", t("text.addDubious.ShortDescription", "Dubious"))).build(app)?)
         .separator()
-        .item(&MenuItemBuilder::with_id("format.philology.markers", "Start/End Marker & Arrows…").build(app)?)
+        .item(&MenuItemBuilder::with_id("format.philology.markers", t("menuHistory.philologyMarkers", "Start/End Marker & Arrows…")).build(app)?)
         .build()?;
 
-    let align_start = CheckMenuItemBuilder::with_id("format.line_alignment.start", "Start")
+    let align_start = CheckMenuItemBuilder::with_id("format.line_alignment.start", t("lineAlignment.start", "Start"))
         .checked(true)
         .build(app)?;
-    let align_center = CheckMenuItemBuilder::with_id("format.line_alignment.center", "Centred")
+    let align_center = CheckMenuItemBuilder::with_id("format.line_alignment.center", t("lineAlignment.center", "Centred"))
         .checked(false)
         .build(app)?;
-    let align_end = CheckMenuItemBuilder::with_id("format.line_alignment.end", "End")
+    let align_end = CheckMenuItemBuilder::with_id("format.line_alignment.end", t("lineAlignment.end", "End"))
         .checked(false)
         .build(app)?;
-    let align_justify = CheckMenuItemBuilder::with_id("format.line_alignment.justify", "Justified")
+    let align_justify = CheckMenuItemBuilder::with_id("format.line_alignment.justify", t("lineAlignment.justify", "Justified"))
         .checked(false)
         .build(app)?;
     if let Some(menu_state) = app.try_state::<AppMenuState>() {
@@ -946,27 +1079,30 @@ pub fn build_app_menu(app: &tauri::AppHandle) -> tauri::Result<Menu<Wry>> {
             });
         }
     }
-    let line_alignment_menu = SubmenuBuilder::new(app, "Line Alignment")
-        .item(&align_start)
-        .item(&align_center)
-        .item(&align_end)
-        .item(&align_justify)
+    let line_alignment_menu = SubmenuBuilder::new(
+        app,
+        menu_lbl_no_colon(bundle, "lineAlignment.label", "Line Alignment"),
+    )
+    .item(&align_start)
+    .item(&align_center)
+    .item(&align_end)
+    .item(&align_justify)
+    .build()?;
+
+    let word_menu = SubmenuBuilder::new(app, t("formatMenu.wordAndGrammar.text", "Word and Grammar"))
+        .item(&MenuItemBuilder::with_id("format.word.inside", t("sign.setSignInsideWord.Name", "Inside Word")).build(app)?)
+        .item(&MenuItemBuilder::with_id("format.word.end", format!("{} (_)", t("sign.setWordEnd.Name", "Word End"))).build(app)?)
+        .item(&MenuItemBuilder::with_id("format.word.sentence", format!("{} (__)", t("sign.setSentenceEnd.Name", "Sentence End"))).build(app)?)
+        .item(&MenuItemBuilder::with_id("format.word.grammar", format!("{} (=)", t("sign.toggleGrammar.Name", "Toggle Grammar"))).build(app)?)
         .build()?;
 
-    let word_menu = SubmenuBuilder::new(app, "Word and Grammar")
-        .item(&MenuItemBuilder::with_id("format.word.inside", "Inside Word").build(app)?)
-        .item(&MenuItemBuilder::with_id("format.word.end", "Word End (_)").build(app)?)
-        .item(&MenuItemBuilder::with_id("format.word.sentence", "Sentence End (__)").build(app)?)
-        .item(&MenuItemBuilder::with_id("format.word.grammar", "Toggle Grammar (=)").build(app)?)
+    let sign_flags_menu = SubmenuBuilder::new(app, t("formatMenu.signFlags.text", "Sign Flags"))
+        .item(&MenuItemBuilder::with_id("format.flag.red", format!("{} (\\red)", t("sign.toggleSignIsRed.Name", "Red Sign"))).build(app)?)
+        .item(&MenuItemBuilder::with_id("format.flag.wide", format!("{} (\\l)", t("sign.toggleSignIsWide.Name", "Wide Sign"))).build(app)?)
+        .item(&MenuItemBuilder::with_id("format.flag.ignored", format!("{} (\\i)", t("sign.toggleIgnoredSign.Name", "Ignored Sign"))).build(app)?)
         .build()?;
 
-    let sign_flags_menu = SubmenuBuilder::new(app, "Sign Flags")
-        .item(&MenuItemBuilder::with_id("format.flag.red", "Red Sign (\\red)").build(app)?)
-        .item(&MenuItemBuilder::with_id("format.flag.wide", "Wide Sign (\\l)").build(app)?)
-        .item(&MenuItemBuilder::with_id("format.flag.ignored", "Ignored Sign (\\i)").build(app)?)
-        .build()?;
-
-    let justify_item = CheckMenuItemBuilder::with_id("format.justify", "Justify")
+    let justify_item = CheckMenuItemBuilder::with_id("format.justify", t("chrome.format.justify", "Justify"))
         .checked(false)
         .build(app)?;
     if let Some(menu_state) = app.try_state::<AppMenuState>() {
@@ -976,7 +1112,7 @@ pub fn build_app_menu(app: &tauri::AppHandle) -> tauri::Result<Menu<Wry>> {
     }
 
     let fill_tab_cell_item =
-        CheckMenuItemBuilder::with_id("format.fill_tab_cell", "Fill the Tab Cell")
+        CheckMenuItemBuilder::with_id("format.fill_tab_cell", t("text.cartoucheFill.text", "Fill the Tab Cell"))
             .checked(false)
             .enabled(false)
             .build(app)?;
@@ -986,18 +1122,30 @@ pub fn build_app_menu(app: &tauri::AppHandle) -> tauri::Result<Menu<Wry>> {
         }
     }
 
-    let orient_horizontal = CheckMenuItemBuilder::with_id("format.orientation.horizontal", "Text in Lines")
-        .checked(true)
-        .build(app)?;
-    let orient_vertical = CheckMenuItemBuilder::with_id("format.orientation.vertical", "Text in Columns")
-        .checked(false)
-        .build(app)?;
-    let dir_ltr = CheckMenuItemBuilder::with_id("format.direction.ltr", "Left-to-Right Text")
-        .checked(true)
-        .build(app)?;
-    let dir_rtl = CheckMenuItemBuilder::with_id("format.direction.rtl", "Right-to-Left Text")
-        .checked(false)
-        .build(app)?;
+    let orient_horizontal = CheckMenuItemBuilder::with_id(
+        "format.orientation.horizontal",
+        t("format.setOrientation_HORIZONTAL.text", "Text in Lines"),
+    )
+    .checked(true)
+    .build(app)?;
+    let orient_vertical = CheckMenuItemBuilder::with_id(
+        "format.orientation.vertical",
+        t("format.setOrientation_VERTICAL.text", "Text in Columns"),
+    )
+    .checked(false)
+    .build(app)?;
+    let dir_ltr = CheckMenuItemBuilder::with_id(
+        "format.direction.ltr",
+        t("format.setDirection_LEFT_TO_RIGHT.text", "Left-to-Right Text"),
+    )
+    .checked(true)
+    .build(app)?;
+    let dir_rtl = CheckMenuItemBuilder::with_id(
+        "format.direction.rtl",
+        t("format.setDirection_RIGHT_TO_LEFT.text", "Right-to-Left Text"),
+    )
+    .checked(false)
+    .build(app)?;
     if let Some(menu_state) = app.try_state::<AppMenuState>() {
         if let Ok(mut guard) = menu_state.document_format_items.lock() {
             *guard = Some(DocumentFormatMenuItems {
@@ -1008,7 +1156,7 @@ pub fn build_app_menu(app: &tauri::AppHandle) -> tauri::Result<Menu<Wry>> {
             });
         }
     }
-    let document_format_menu = SubmenuBuilder::new(app, "Document Format")
+    let document_format_menu = SubmenuBuilder::new(app, t("format.text", "Document Format"))
         .item(&orient_horizontal)
         .item(&orient_vertical)
         .separator()
@@ -1016,51 +1164,51 @@ pub fn build_app_menu(app: &tauri::AppHandle) -> tauri::Result<Menu<Wry>> {
         .item(&dir_rtl)
         .build()?;
 
-    let format_menu = SubmenuBuilder::new(app, "Format")
+    let format_menu = SubmenuBuilder::new(app, t("formatMenu.text", "Format"))
         .item(&document_format_menu)
         .separator()
-        .item(&MenuItemBuilder::with_id("format.reverse_sign", "Reverse Sign").build(app)?)
+        .item(&MenuItemBuilder::with_id("format.reverse_sign", t("sign.reverseSign.Name", "Reverse Sign")).build(app)?)
         .item(&justify_item)
         .item(&line_alignment_menu)
         .item(&size_menu)
-        .item(&MenuItemBuilder::with_id("format.rotation", "Rotation…").build(app)?)
+        .item(&MenuItemBuilder::with_id("format.rotation", t("sign.rotate.text", "Rotation…")).build(app)?)
         .item(&sign_flags_menu)
         .separator()
-        .item(&MenuItemBuilder::with_id("format.paint_red", "Paint in Red").accelerator("CmdOrCtrl+R").build(app)?)
-        .item(&MenuItemBuilder::with_id("format.paint_black", "Paint in Black").accelerator("CmdOrCtrl+Shift+R").build(app)?)
+        .item(&MenuItemBuilder::with_id("format.paint_red", t("text.redZone.Name", "Paint in Red")).accelerator("CmdOrCtrl+R").build(app)?)
+        .item(&MenuItemBuilder::with_id("format.paint_black", t("text.blackZone.Name", "Paint in Black")).accelerator("CmdOrCtrl+Shift+R").build(app)?)
         .separator()
-        .item(&MenuItemBuilder::with_id("format.shade", "Shade").build(app)?)
-        .item(&MenuItemBuilder::with_id("format.unshade", "Unshade").build(app)?)
-        .item(&MenuItemBuilder::with_id("format.shading", "Shading…").build(app)?)
-        .item(&MenuItemBuilder::with_id("format.sign_shading", "Sign Shading…").build(app)?)
+        .item(&MenuItemBuilder::with_id("format.shade", t("text.shadeZone.Name", "Shade")).build(app)?)
+        .item(&MenuItemBuilder::with_id("format.unshade", t("text.unshadeZone.Name", "Unshade")).build(app)?)
+        .item(&MenuItemBuilder::with_id("format.shading", t("text.shadingMenu.text", "Shading…")).build(app)?)
+        .item(&MenuItemBuilder::with_id("format.sign_shading", t("sign.shadingMenu.text", "Sign Shading…")).build(app)?)
         .separator()
         .item(&philology_menu)
         .item(&word_menu)
         .item(&fill_tab_cell_item)
         .build()?;
 
-    let legacy_ligatures_menu = SubmenuBuilder::new(app, "Legacy Ligatures")
-        .item(&MenuItemBuilder::with_id("group.ligature_elements", "Ligature Elements (&)").build(app)?)
-        .item(&MenuItemBuilder::with_id("group.legacy_before", "Group Before Sign (^^^)").build(app)?)
-        .item(&MenuItemBuilder::with_id("group.legacy_after", "Sign Before Group (&&&)").build(app)?)
+    let legacy_ligatures_menu = SubmenuBuilder::new(app, t("text.legacyLigaturesMenu.text", "Legacy Ligatures"))
+        .item(&MenuItemBuilder::with_id("group.ligature_elements", format!("{} (&)", t("text.ligatureElements.Name", "Ligature Elements"))).build(app)?)
+        .item(&MenuItemBuilder::with_id("group.legacy_before", format!("{} (^^^)", t("text.ligatureGroupWithGlyph.Name", "Group Before Sign"))).build(app)?)
+        .item(&MenuItemBuilder::with_id("group.legacy_after", format!("{} (&&&)", t("text.ligatureGlyphWithGroup.Name", "Sign Before Group"))).build(app)?)
         .build()?;
 
-    let edit_zone_item = MenuItemBuilder::with_id("group.edit_zone", "Edit Zone…")
+    let edit_zone_item = MenuItemBuilder::with_id("group.edit_zone", t("text.editZone.text", "Edit Zone…"))
         .enabled(false)
         .build(app)?;
-    let unwrap_zone_item = MenuItemBuilder::with_id("group.unwrap_zone", "Unwrap Zone")
+    let unwrap_zone_item = MenuItemBuilder::with_id("group.unwrap_zone", t("text.unwrapZone.Name", "Unwrap Zone"))
         .enabled(false)
         .build(app)?;
     let select_current_zone_item =
-        MenuItemBuilder::with_id("group.select_current_zone", "Select Current Zone")
+        MenuItemBuilder::with_id("group.select_current_zone", t("text.selectCurrentZone.Name", "Select Current Zone"))
             .enabled(false)
             .build(app)?;
     let move_to_parent_zone_item =
-        MenuItemBuilder::with_id("group.move_to_parent_zone", "Move to Parent Zone")
+        MenuItemBuilder::with_id("group.move_to_parent_zone", t("text.moveToParentZone.Name", "Move to Parent Zone"))
             .enabled(false)
             .build(app)?;
     let add_to_glossary_item =
-        MenuItemBuilder::with_id("group.add_to_glossary", "Add Selection to Glossary")
+        MenuItemBuilder::with_id("group.add_to_glossary", t("edit.addToGlossary.text", "Add Selection to Glossary"))
             .enabled(false)
             .build(app)?;
     if let Some(menu_state) = app.try_state::<AppMenuState>() {
@@ -1075,45 +1223,45 @@ pub fn build_app_menu(app: &tauri::AppHandle) -> tauri::Result<Menu<Wry>> {
         }
     }
 
-    let zone_group_menu = SubmenuBuilder::new(app, "Zone")
+    let zone_group_menu = SubmenuBuilder::new(app, t("text.zoneMenu.text", "Zone"))
         .item(&edit_zone_item)
         .item(&unwrap_zone_item)
         .item(&select_current_zone_item)
         .item(&move_to_parent_zone_item)
         .build()?;
 
-    let group_menu = SubmenuBuilder::new(app, "Group")
-        .item(&MenuItemBuilder::with_id("group.horizontal", "Group Horizontally").accelerator("CmdOrCtrl+H").build(app)?)
-        .item(&MenuItemBuilder::with_id("group.vertical", "Group Vertically").accelerator("CmdOrCtrl+G").build(app)?)
-        .item(&MenuItemBuilder::with_id("group.center_vertically", "Center Vertically").accelerator("CmdOrCtrl+Alt+C").build(app)?)
-        .item(&MenuItemBuilder::with_id("group.insert", "Insert").build(app)?)
-        .item(&MenuItemBuilder::with_id("group.ligature", "Ligature").accelerator("CmdOrCtrl+L").build(app)?)
+    let group_menu = SubmenuBuilder::new(app, t("groupMenu.text", "Group"))
+        .item(&MenuItemBuilder::with_id("group.horizontal", t("text.groupHorizontally.Name", "Group Horizontally")).accelerator("CmdOrCtrl+H").build(app)?)
+        .item(&MenuItemBuilder::with_id("group.vertical", t("text.groupVertically.Name", "Group Vertically")).accelerator("CmdOrCtrl+G").build(app)?)
+        .item(&MenuItemBuilder::with_id("group.center_vertically", t("text.centerGroup.Name", "Center Vertically")).accelerator("CmdOrCtrl+Alt+C").build(app)?)
+        .item(&MenuItemBuilder::with_id("group.insert", t("insert.text", "Insert")).build(app)?)
+        .item(&MenuItemBuilder::with_id("group.ligature", t("text.groupAsInsertion.Name", "Ligature")).accelerator("CmdOrCtrl+L").build(app)?)
         .item(&legacy_ligatures_menu)
-        .item(&MenuItemBuilder::with_id("group.stack", "Stack").build(app)?)
-        .item(&MenuItemBuilder::with_id("group.explode", "Explode").accelerator("CmdOrCtrl+Shift+E").build(app)?)
+        .item(&MenuItemBuilder::with_id("group.stack", t("text.groupAsStack.Name", "Stack")).build(app)?)
+        .item(&MenuItemBuilder::with_id("group.explode", t("text.explodeGroup.Name", "Explode")).accelerator("CmdOrCtrl+Shift+E").build(app)?)
         .separator()
         .item(&zone_group_menu)
-        .item(&MenuItemBuilder::with_id("group.edit_group", "Edit Group…").accelerator("CmdOrCtrl+Shift+G").build(app)?)
+        .item(&MenuItemBuilder::with_id("group.edit_group", t("text.editGroup.text", "Edit Group…")).accelerator("CmdOrCtrl+Shift+G").build(app)?)
         .separator()
         .item(&add_to_glossary_item)
         .build()?;
 
-    let window_menu = SubmenuBuilder::new(app, "Window")
-        .item(&MenuItemBuilder::with_id("window.new", "New Window").build(app)?)
+    let window_menu = SubmenuBuilder::new(app, t("chrome.menu.window", "Window"))
+        .item(&MenuItemBuilder::with_id("window.new", t("chrome.window.new", "New Window")).build(app)?)
         .item(&PredefinedMenuItem::minimize(app, None)?)
         .item(&PredefinedMenuItem::maximize(app, None)?)
         .separator()
-        .item(&MenuItemBuilder::with_id("window.glossary", "Glossary…").build(app)?)
-        .item(&MenuItemBuilder::with_id("window.sign_info_editor", "Sign Information Editor…").build(app)?)
+        .item(&MenuItemBuilder::with_id("window.glossary", t("windows.toggleGlossaryEditor.text", "Glossary…")).build(app)?)
+        .item(&MenuItemBuilder::with_id("window.sign_info_editor", t("chrome.window.signInfoEditor", "Sign Information Editor…")).build(app)?)
         .build()?;
 
-    let help_menu = SubmenuBuilder::new(app, "Help")
-        .item(&MenuItemBuilder::with_id("help.documentation", "JSesh Documentation").build(app)?)
-        .item(&MenuItemBuilder::with_id("help.tutorials", "Tutorials").build(app)?)
+    let help_menu = SubmenuBuilder::new(app, t("chrome.menu.help", "Help"))
+        .item(&MenuItemBuilder::with_id("help.documentation", t("help.documentation.text", "JSesh Documentation")).build(app)?)
+        .item(&MenuItemBuilder::with_id("help.tutorials", t("help.tutorials.text", "Tutorials")).build(app)?)
         .separator()
-        .item(&MenuItemBuilder::with_id("help.menu_guide", "Where Did My Menu Go?").build(app)?)
+        .item(&MenuItemBuilder::with_id("help.menu_guide", t("help.menuChanges.text", "Where Did My Menu Go?")).build(app)?)
         .separator()
-        .item(&MenuItemBuilder::with_id("help.about", "About JSesh").build(app)?)
+        .item(&MenuItemBuilder::with_id("help.about", t("chrome.help.about", "About JSesh")).build(app)?)
         .build()?;
 
     MenuBuilder::new(app)
@@ -1132,7 +1280,7 @@ pub fn build_app_menu(app: &tauri::AppHandle) -> tauri::Result<Menu<Wry>> {
 
 #[cfg(test)]
 mod tests {
-    use super::{resolve_arrow_flags, resolve_copy_size_flags};
+    use super::{resolve_arrow_flags, resolve_copy_size_flags, resolve_effective_locale};
 
     #[test]
     fn resolves_copy_size_and_arrow_menu_check_flags() {
@@ -1150,5 +1298,12 @@ mod tests {
             resolve_arrow_flags("LOGICAL_SWITCHABLE", "RIGHT_TO_LEFT"),
             (false, false, true)
         );
+    }
+
+    #[test]
+    fn resolves_effective_locale_priority() {
+        assert_eq!(resolve_effective_locale(Some("fr"), Some("en-US")), "fr");
+        assert_eq!(resolve_effective_locale(Some(""), Some("it-IT")), "it-IT");
+        assert_eq!(resolve_effective_locale(None, Some("ar")), "ar");
     }
 }

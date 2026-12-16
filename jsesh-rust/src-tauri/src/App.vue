@@ -62,6 +62,14 @@
       @zoom-in="zoomIn"
     />
 
+    <div v-if="showMenuReorgBanner" class="menu-reorg-banner" role="status">
+      <span class="menu-reorg-text">{{ t('chrome.banner.menusReorganized', 'Menus have been reorganised — Help ▸ Where did my menu go?') }}</span>
+      <div class="menu-reorg-actions">
+        <button type="button" class="tb tb-compact" @click="openMenuGuideFromBanner">{{ t('help.menuChanges.text', 'Where Did My Menu Go?') }}</button>
+        <button type="button" class="banner-close" :aria-label="t('menuChanges.close', 'Close')" @click="dismissMenuReorgBanner">×</button>
+      </div>
+    </div>
+
     <div class="workspace" :class="{ 'no-palette': !showPalette, 'no-model': !showMdcPanels }">
       <!-- Left: Sign palette -->
       <KeepAlive>
@@ -82,7 +90,7 @@
       <section class="editor-pane">
         <!-- Inline Find bar -->
         <div v-if="showFindBar" class="find-bar">
-          <label>Find:</label>
+          <label>{{ t('jsesh.search.text.label', 'Find:') }}</label>
           <input
             ref="findBarInput"
             v-model="findQuery"
@@ -93,16 +101,16 @@
           />
           <select v-model="findMode" aria-label="Search mode" title="Search mode">
             <option value="auto">Smart (Auto)</option>
-            <option value="quadrat">Exact Quadrat</option>
+            <option value="quadrat">{{ t('jsesh.search.matchLayout.text', 'Exact Quadrat') }}</option>
             <option value="signs">Sign Sequence</option>
-            <option value="wildcard-exact">Wildcard (Exact)</option>
-            <option value="wildcard-variants">Wildcard + Variants</option>
+            <option value="wildcard-exact">{{ t('jsesh.search.variant_level.exact_search', 'Wildcard (Exact)') }}</option>
+            <option value="wildcard-variants">{{ t('jsesh.search.variant_level.full_variants', 'Wildcard + Variants') }}</option>
             <option value="plain-text">Plain Text</option>
             <option value="raw-mdc">Raw MdC</option>
           </select>
-          <button class="tb" @click="findInDocument(false)">Find Next</button>
-          <button class="tb" @click="executeCommand('edit.find_in_folder')">In Folder…</button>
-          <button class="tb" @click="showFindBar = false">Close</button>
+          <button class="tb" @click="findInDocument(false)">{{ t('edit.findNext.text', 'Find Next') }}</button>
+          <button class="tb" @click="executeCommand('edit.find_in_folder')">{{ t('edit.findInFolder.text', 'In Folder…') }}</button>
+          <button class="tb" @click="showFindBar = false">{{ t('menuChanges.close', 'Close') }}</button>
         </div>
 
         <div class="wysiwyg-stage" @contextmenu.prevent="openContextMenu($event)">
@@ -394,6 +402,11 @@ import {
   preferencesStorageKey,
 } from './application-preferences.js'
 import {
+  applyUiLabelsPayload,
+  syncLocaleWithBackend,
+  t,
+} from './i18n.js'
+import {
   decodeTextFile,
   rasterizeSvg,
   splitJSeshHeaderFallback,
@@ -403,6 +416,7 @@ const recentFilesStorageKey = 'jsesh_recent_files'
 const workingDirectoryStorageKey = 'jsesh_working_directory'
 const exportPreferencesStorageKey = 'jsesh_export_preferences'
 const defaultDocSettingsStorageKey = 'jsesh_default_document_settings'
+const menuBannerDismissedStorageKey = 'jsesh_menu_banner_dismissed'
 const maxRecentFiles = 10
 
 const isTauri = () => !!window.__TAURI_INTERNALS__
@@ -554,6 +568,21 @@ const showDocumentSettings = ref(false)
 const showDocumentResources = ref(false)
 const showImportSignDialog = ref(false)
 const libraryDialogMode = ref('')
+const showMenuReorgBanner = ref((() => {
+  try {
+    return localStorage.getItem(menuBannerDismissedStorageKey) !== '1'
+  } catch {
+    return true
+  }
+})())
+const dismissMenuReorgBanner = () => {
+  showMenuReorgBanner.value = false
+  try { localStorage.setItem(menuBannerDismissedStorageKey, '1') } catch {}
+}
+const openMenuGuideFromBanner = () => {
+  dismissMenuReorgBanner()
+  executeCommand('help.menu_guide')
+}
 
 const showToolbar = ref(true)
 const showPalette = ref(false)
@@ -716,6 +745,7 @@ let allowWindowClose = false
 let unlistenWindowClose = null
 let unlistenMenuCommand = null
 let unlistenOpenRecent = null
+let unlistenUiLocaleChanged = null
 
 const fullDocumentMdc = () => documentHeader.value + (wysiwygState.value.mdc || '')
 
@@ -1006,6 +1036,9 @@ const savePreferences = (updated) => {
     return
   }
   applyLiveUiPreferences(appPreferences.value)
+  syncLocaleWithBackend(invoke, appPreferences.value.other.locale, isTauri()).catch(error => {
+    console.error('Unable to synchronize UI locale:', error)
+  })
   saveExportPreferencesLocal({
     ...exportPreferences.value,
     rtfMode: appPreferences.value.export.granularity === 'picture-per-cadrat'
@@ -1115,14 +1148,14 @@ const explodeTargetGroup = () => runEditorMutation('explodeTargetGroup')
 const stackTargetGroup = () => runEditorMutation('stackTargetGroup')
 
 const inputModeLabel = (mode) => ({
-  HIEROGLYPHS: 'Hieroglyphs',
-  LATIN: 'Latin',
-  ITALIC: 'Italic',
-  BOLD: 'Bold',
-  TRANSLITERATION: 'Translit.',
-  UPPERCASE_TRANSLITERATION: 'Upper Tr.',
-  LINE_NUMBER: 'Line #',
-}[mode || 'HIEROGLYPHS'] || 'Hieroglyphs')
+  HIEROGLYPHS: t('edit.setModeHieroglyphs.Name', 'Hieroglyphs'),
+  LATIN: t('edit.setModeLatin.Name', 'Latin'),
+  ITALIC: t('edit.setModeItalic.Name', 'Italic'),
+  BOLD: t('edit.setModeBold.Name', 'Bold'),
+  TRANSLITERATION: t('edit.setModeTranslit.Name', 'Translit.'),
+  UPPERCASE_TRANSLITERATION: t('edit.setModeUppercaseTranslit.Name', 'Upper Tr.'),
+  LINE_NUMBER: t('edit.setModeLineNumber.Name', 'Line #'),
+}[mode || 'HIEROGLYPHS'] || t('edit.setModeHieroglyphs.Name', 'Hieroglyphs'))
 
 const setEditorInputMode = async (mode) => {
   const editor = wysiwygEditor.value
@@ -3072,6 +3105,9 @@ onMounted(async () => {
   editorArrowDirection.value = appPreferences.value.other.arrowKeyDirection
   editorArrowOrientation.value = appPreferences.value.other.arrowKeyOrientation || 'HORIZONTAL'
   applyEditorArrowPolicy()
+  syncLocaleWithBackend(invoke, appPreferences.value.other.locale, isTauri()).catch(error => {
+    console.error('Unable to initialize UI locale:', error)
+  })
   loadGlossary()
   loadSignPalette()
   await refreshFontMetrics()
@@ -3121,6 +3157,13 @@ onMounted(async () => {
     } catch (error) {
       console.error('Unable to subscribe to open-recent-file:', error)
     }
+    try {
+      unlistenUiLocaleChanged = await listen('ui-locale-changed', (event) => {
+        applyUiLabelsPayload(event.payload)
+      })
+    } catch (error) {
+      console.error('Unable to subscribe to ui-locale-changed:', error)
+    }
   }
 })
 
@@ -3133,5 +3176,6 @@ onUnmounted(() => {
   if (unlistenWindowClose) unlistenWindowClose()
   if (unlistenMenuCommand) unlistenMenuCommand()
   if (unlistenOpenRecent) unlistenOpenRecent()
+  if (unlistenUiLocaleChanged) unlistenUiLocaleChanged()
 })
 </script>
