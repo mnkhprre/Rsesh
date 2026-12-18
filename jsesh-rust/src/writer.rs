@@ -124,16 +124,25 @@ fn fix_toggles(
 
 /// Serialize as a `.gly` document: JSesh header + MdC body.
 ///
-/// Uses [`crate::io::write_jsesh_header`]; the body is `to_mdc`. When the model
-/// carries [`ModelMetadata::header_properties`], they are emitted (best-effort
-/// round-trip); otherwise a minimal default header is written.
+/// Uses the same preference, sign-ID, and embedded-sign codecs as the document
+/// save path, preserving unmanaged header properties from the model.
 pub fn to_mdc_document(text: &HieroglyphicText) -> String {
-    let header = if text.metadata.header_properties.is_empty() {
-        crate::io::write_jsesh_header(&[])
-    } else {
-        crate::io::write_jsesh_header(&text.metadata.header_properties)
-    };
-    format!("{header}{}", to_mdc(text))
+    let existing = &text.metadata.header_properties;
+    let preferences = crate::document_preferences::document_preferences_from_map(existing);
+    let embedded = crate::embedded_signs::embedded_signs_from_map(existing);
+    let mut sign_ids = crate::io::SignIdManager::default();
+    crate::io::sign_ids_from_map(existing, &mut sign_ids);
+    if existing.iter().any(|(key, value)| {
+        key == crate::io::SIGN_ID_MAX_KEY
+            && value
+                .trim()
+                .parse::<i32>()
+                .is_ok_and(|max_id| max_id >= 0)
+    }) {
+        sign_ids.set_policy(crate::io::SignIdPolicy::Numbered);
+    }
+
+    crate::io::prepare_gly_save(text, &preferences, &embedded, &sign_ids, true, existing).raw_text
 }
 
 fn write_top_item(

@@ -400,6 +400,7 @@ mod tests {
         };
         let mut header_props = jsesh_rust::embedded_signs::embedded_signs_to_map(&embedded);
         header_props.push(("JSesh_layout".to_string(), "lines".to_string()));
+        header_props.push((jsesh_rust::SIGN_ID_MAX_KEY.to_string(), "2".to_string()));
         let mdc = format!("{}A1-G17", jsesh_rust::write_jsesh_header(&header_props));
 
         let mut prefs = parse_document_settings_helper(&mdc);
@@ -413,6 +414,22 @@ mod tests {
         assert!(updated.contains("++JSesh_embedded_sign_sign1"));
         assert!(updated.contains("++JSesh_layout columns +s"));
         assert!(updated.contains("++JSesh_page_orientation VERTICAL +s"));
+        let header_lines: Vec<_> = updated.lines().collect();
+        let header_index = |key: &str| {
+            header_lines
+                .iter()
+                .position(|line| line.starts_with(&format!("++{key} ")))
+                .expect("header property")
+        };
+        assert!(header_index("JSesh_unit") < header_index(jsesh_rust::SIGN_ID_MAX_KEY));
+        assert!(
+            header_index(jsesh_rust::SIGN_ID_MAX_KEY)
+                < header_index("JSesh_max_embedded_sign_id")
+        );
+        assert!(
+            header_index("JSesh_max_embedded_sign_id")
+                < header_index("JSesh_embedded_sign_sign1")
+        );
         assert!(updated.ends_with("A1-G17"));
 
         let listed = list_embedded_signs_command(updated.clone()).expect("embedded");

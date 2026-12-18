@@ -178,9 +178,9 @@ fn merge_header_properties(
     }) {
         sign_ids.set_policy(jsesh_rust::SignIdPolicy::Numbered);
     }
-    let mut merged = jsesh_rust::embedded_signs::embedded_signs_to_map(embedded);
+    let mut merged = jsesh_rust::document_preferences::document_preferences_to_map(prefs);
     merged.extend(jsesh_rust::sign_ids_to_map(&sign_ids));
-    merged.extend(jsesh_rust::document_preferences::document_preferences_to_map(prefs));
+    merged.extend(jsesh_rust::embedded_signs::embedded_signs_to_map(embedded));
     append_unmanaged_header_properties(&mut merged, existing);
     merged
 }
