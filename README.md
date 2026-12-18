@@ -1,51 +1,64 @@
-# JSesh sources
+# Rsesh — JSesh in Rust
 
-- See [the JSesh web site for information about the use of the software](https://jsesh.qenherkhopeshef.org/).
+Rsesh is an **unofficial** port of [JSesh](https://github.com/rosmord/jsesh), the Egyptian hieroglyphic editor, to Rust. The desktop application is built with [Tauri 2](https://tauri.app/) and Vue 3 and lives in [`jsesh-rust/`](jsesh-rust). The Java modules of JSesh remain in this repository as the reference implementation the port is tested against.
 
-- Also see [JSesh documentation](https://jseshdoc.qenherkhopeshef.org/en)
+- About JSesh itself: [the JSesh web site](https://jsesh.qenherkhopeshef.org/) and [its documentation](https://jseshdoc.qenherkhopeshef.org/en).
+- The original Java project: [rosmord/jsesh](https://github.com/rosmord/jsesh).
 
-JSesh is a Java hieroglyphic editor mostly developed by Serge Rosmorduc (serge.rosmorduc@qenherkhopeshef.org)
+> **Unofficial port.** Rsesh is not developed, endorsed or supported by the authors of JSesh. Please report problems with Rsesh here, not to the JSesh project.
 
-JSesh developpers :
+## Features
 
-- Serge J.-P. Thomas : most of the fonts
-- Serge Rosmorduc : almost all the code, a few glyphs in the fonts
-- Wayne Collins (CVS, ant improvement)
+- Editing of hieroglyphic texts in Manuel de Codage (MdC), with the JSesh fonts, sign palette, glossary, search and sign-info editor.
+- Horizontal and vertical text, left-to-right and right-to-left.
+- Export to PDF, SVG, PNG and RTF.
+- **File compatibility with JSesh 7.11:** `.gly` and `.hie` files are read as JSesh reads them, and saved byte for byte as JSesh 7.11 saves them — the header, and the Manuel de Codage of both untouched and edited documents. Embedded signs and numbered signs, which JSesh 7.11 does not know, are kept in extra header lines that it ignores.
 
-Licenses for the various libraries used by JSesh can be found in resources/licenses
+## Building
 
-- JSesh source code itself is licenced under the [CECILL-C](https://cecill.info/licences/Licence_CeCILL-C_V1-en.txt) license, which is roughly equivalent to the LGPL.
-- some files are explicitly licenced under more permissive licenses (CC0 and CC-BY-SA). See the headers of those files for details.
-- the file `jsesh/src/main/resources/jsesh/glyphs/resources/signs_description.xml` is licensed under [CC-BY](https://creativecommons.org/licenses/by/4.0/).
-- the file `./jsesh/src/main/resources/jsesh/model/unicode/namemdc.csv` is licenced under the LGPL, and is kindly provided by Mark-Jan Nederhof (from [his HieroPy package](https://github.com/nederhof/hieropy)). The file `namemdc-status.csv`, next to it, is derived from his conversion tables (PDF).
+### Desktop application
 
-- JSesh fonts drawn by Serge J.-P. Thomas are distributed with the following license:
+Requirements: [Rust](https://rustup.rs/), Node.js, and the [Tauri CLI](https://tauri.app/) (`cargo install tauri-cli`).
 
-  - it is allowed to distribute the fonts with JSesh;
-  - it is allowed to use the fonts when JSesh is used as a library for other softwares;
-  - it is allowed to use JSesh fonts for publications (paper, databases, web sites);
-  - it is allowed to modify the signs and use them under the same terms.
-  - M. Thomas doesn't want the font to be used for other hieroglyphic word processors. 
-  - Please note that this can't be changed. I am aware that this might be a bit inconvenient for some projects.
+~~~bash
+cd jsesh-rust
+npm install
+cd src-tauri
+cargo tauri dev                    # run in development mode
+cargo tauri build --bundles dmg    # build a macOS disk image
+~~~
 
-## Building JSesh
+The disk image is written to `jsesh-rust/src-tauri/target/release/bundle/dmg/`. It is not signed: on macOS, open the application the first time with right click → Open.
 
-The standalone desktop application lives in `jsesh-rust/` (Rust + Tauri 2 + Vue 3). The remaining Java reference libraries and fixture exporter can be built with Gradle:
+### Tests
 
-### Using Gradle
+~~~bash
+cd jsesh-rust && cargo test               # core library
+cd jsesh-rust/src-tauri && cargo test     # application
+./gradlew build                           # Java reference modules
+cd jsesh-js && npm test                   # TypeScript port
+~~~
 
-Building and testing the Java reference modules
-: `./gradlew build`
+### Java reference and test fixtures
 
-Exporting data and test fixtures for `jsesh-js/` and `jsesh-rust/`
-: `./gradlew :jseshJsExport:exportAll`
+The Rust and TypeScript ports are checked against data and fixtures exported from the Java code:
 
+~~~bash
+./gradlew :jseshJsExport:exportAll
+~~~
 
-## Source Content 
+## Repository content
 
-The sources contain the following folders and modules:
+* [`jsesh-rust`](jsesh-rust): the Rust core library (parser, model, layout, rendering, file formats) and the Tauri + Vue desktop application, with the `.gly` text corpus;
+* [`jsesh-js`](jsesh-js): a TypeScript port of the parser, layout and drawing, with Web Components;
+* [`jsesh`](jsesh): the reference Java core library;
+* [`jseshGlyphs`](jseshGlyphs): the hieroglyphic font SVG sources;
+* [`jseshLabels`](jseshLabels): the labels of menus, buttons, etc. (mirrored in `jsesh-rust/resources/jsesh/labels/`);
+* [`jseshJsExport`](jseshJsExport): exports glyph data, sign metadata and test fixtures for the ports;
+* [`mdwlexer`](mdwlexer): the generic lexical scanner framework used by `jsesh`;
+* [`qenherkhopeshefUtils`](qenherkhopeshefUtils): sundry utilities used by `jsesh`.
 
-#### Documentation
+### Documentation
 
 The [00_Documents](00_Documents) folder contains :
 
@@ -76,153 +89,15 @@ The [00_Documents](00_Documents) folder contains :
 [00_Documents/tracking/TODO](00_Documents/tracking/TODO)
 : a structured list of things to do, with a priority system (easy, important, long term).
 
+## Contributing
 
-#### Libraries and Ports
+Bug reports and suggestions about the Rust port are welcome in this repository's issue tracker. Problems with JSesh itself belong to the [JSesh issue tracker](https://github.com/rosmord/jsesh/issues).
 
-* jsesh-rust: the Rust + Tauri 2 + Vue 3 desktop application, core engine, search, sign-info editor, and `.gly` corpus;
-* jsesh: the reference Java core jsesh library;
-* jseshGlyphs: the main hieroglyphic font SVG sources;
-* jseshJsExport: exports glyph data, sign metadata, and golden test fixtures;
-* jseshLabels: the labels for menus, buttons, etc. in JSesh (mirrored in `jsesh-rust/resources/jsesh/labels/`);
-* mdwlexer: generic lexical scanner framework used by `jsesh`;
-* qenherkhopeshefUtils: sundry utilities used by `jsesh`.
-
-
-## Things removed from JSesh
-
-- All demonstrations for programmers have moved to the project [jseshDemos](https://github.com/rosmord/jseshDemos);
-- utilities softwares belongs to the project [jseshUtils](https://github.com/rosmord/jseshUtils);
-- the texts are available in [MDC-texts](https://github.com/rosmord/MDC-texts) (but there is a copy of them in JSesh).
-
-## Working with IDEs
-
-### Working with VSCode
-
-With the gradle plugin, JSesh can be edited with VSCode. I did the following to ensure the code is up to date when running the software:
-
-
-**.vscode/launch.json** file:
-
-~~~json
-{
-    // Use IntelliSense to learn about possible attributes.
-    // Hover to view descriptions of existing attributes.
-    // For more information, visit: https://go.microsoft.com/fwlink/?linkid=830387
-    "version": "0.2.0",
-    "configurations": [
-        {
-            "type": "java",
-            "name": "Current File",
-            "request": "launch",
-            "mainClass": "${file}"
-        },
-        {
-            "type": "java",
-            "name": "JSesh application",
-            "request": "launch",
-            "mainClass": "jsesh.jhotdraw.Main",
-            "projectName": "jsesh-all-jseshAppli",
-            "preLaunchTask": "Build JSesh application classes"
-        },       
-        {
-            "type": "java",
-            "name": "Sign Info Application",
-            "request": "launch",
-            "mainClass": "jsesh.utilitysoftwares.signinfoeditor.Main",
-            "projectName": "jsesh-all-signInfoAppli",
-            "preLaunchTask": "Build SignInfo application classes"
-        }
-    ]
-}
-~~~
-
-**.vscode/tasks.json** file:
-
-~~~json
-{
-    "version": "2.0.0",
-    "tasks": [
-        {
-            "label": "Build JSesh application classes",
-            "type": "shell",
-            "command": "./gradlew",
-            "args": [
-                ":jseshAppli:classes"
-            ],
-            "options": {
-                "cwd": "${workspaceFolder}"
-            },
-            "group": "build",
-            "problemMatcher": []
-        },
-        {
-            "label": "Build SignInfo application classes",
-            "type": "shell",
-            "command": "./gradlew",
-            "args": [
-                ":signInfoAppli:classes"
-            ],
-            "options": {
-                "cwd": "${workspaceFolder}"
-            },
-            "group": "build",
-            "problemMatcher": []
-        }
-    ]
-}
-~~~
-
-### Working with eclipse
-
-There seems to be a problem with the eclipse plugin for maven regarding generated sources:
-the "jsesh" maven module will report missing classes in eclipse.
-
-A quick fix:
-
-- import the JSesh-all project in eclipse (import maven project)
-- open the jsesh module, and, on the pom.xml file, select "run as/maven package".
-    This will create the missing files
-- then, you need to add the corresponding folders to the jsesh eclipse project as "source folders".
-
-  - In the jsesh module, open target/generated sources
-  - Then right click on target/generated sources/cup, and select the menu entry "build path/use as source folder".
-  do the same for the target/generated sources/lex folder.
-
-That's it.
-
-## Updating data
-
-This is only done if you are in charge of updating the JSesh text base or the JSesh sign base (that is, if I did stop maintaining JSesh, and you decide to take over).
-
-**That is, you most probably don't need to do it.**
-
-Beware if you do it, it can delete files you need in JSesh (and you can use git to restore them).
-
-To update the JSesh external data, run:
-
-~~~bash
-./gradlew prepareResources
-~~~
-
-It uses path from my own computers to find the original data (you can find the said path in `gradle.properties`)
-
-## How to collaborate on JSesh
-
-
-There are many ways you can help on JSesh:
-
-- you can report bugs and make suggestions, either by sending me an email, or by using the [github issue tracker](https://github.com/rosmord/jsesh/issues);
-- you can help with the [translation](#helping-with-translation) of the software;
-- you can help with the [documentation](#helping-with-documentation) of the software;
-- you can send texts for the JSesh text base;
-- you can design hieroglyphs in SVG;
-- you can [help with the code](#coding-jsesh) and fix bugs or add new features.
-
-### Helping with Translation
+### Translation
 
 To help with the translation of JSesh, you need to get the source code (you are at the right place). If you know how to use git, it's simpler. If not, you can download the [sources as a zip file](https://github.com/rosmord/jsesh/archive/refs/heads/master.zip).
 
-The files you need to edit are placed in the folder `jseshLabels/src/main/resources/jsesh/resources`. There is a file for each supported language. Each file name is of the form `labels_XX.properties`, where `XX` is the language code (for instance, `fr` for French, `en` for English, etc. The list of those **two letter** codes corresponds to the [Iso 639 Standard](https://en.wikipedia.org/wiki/List_of_ISO_639_language_codes)). The default language is English, and the corresponding file is `labels.properties` (without any language suffix).
+The files you need to edit are placed in the folder `jseshLabels/src/main/resources/jsesh/resources` (mirrored for the desktop application in `jsesh-rust/resources/jsesh/labels/`). There is a file for each supported language. Each file name is of the form `labels_XX.properties`, where `XX` is the language code (for instance, `fr` for French, `en` for English, etc. The list of those **two letter** codes corresponds to the [Iso 639 Standard](https://en.wikipedia.org/wiki/List_of_ISO_639_language_codes)). The default language is English, and the corresponding file is `labels.properties` (without any language suffix).
 
 If you want to add a new language, simply copy one of them (probably the english one), rename it, and edit it. **Only change the right side of entries**, and leave the lines with “AcceleratorKey” or “shortcut” alone.
 
@@ -253,28 +128,32 @@ gives in the French translation:
 file.quickPDFExportFolder.ok=Les exportations pdf seront dans le dossier {0}
 ~~~
 
-Once you have translated the file, you can send it to me by mail (or use a pull request if you know how to use git). Please consider that JSesh is not a founded project, that we do it in our free time, and try to avoid unnecessary work for us. So keep the order of the lines as is.
+Once you have translated the file, you can send it to Serge Rosmorduc by mail (or open a pull request on [rosmord/jsesh](https://github.com/rosmord/jsesh) if you know how to use git). Please consider that JSesh is not a founded project, that we do it in our free time, and try to avoid unnecessary work for us. So keep the order of the lines as is.
 
-### Helping with Documentation
+## Credits and licenses
 
-### Coding JSesh
+Rsesh is derived from the source code of JSesh and uses its fonts: the credits and licenses below apply to it.
 
-If you want to help with the code, the best way is to **fork** the project on github.
+JSesh is a Java hieroglyphic editor mostly developed by Serge Rosmorduc (serge.rosmorduc@qenherkhopeshef.org)
 
-Get in touch with me (either through issues or by mail) to discuss what you want to do. Of course, you can also propose a genuine fork if you want to explore something completely different. But if you want to contribute to the main project, please discuss it with me first.
+JSesh developpers :
 
-Note that I take care of having a clean codebase, and try to follow the same coding style. I can probably help.
+- Serge J.-P. Thomas : most of the fonts
+- Serge Rosmorduc : almost all the code, a few glyphs in the fonts
+- Wayne Collins (CVS, ant improvement)
 
-Once your modified code runs, you can send me a **pull request**. I will then check it, and merge it if it is ok.
+Licenses for the various libraries used by JSesh can be found in `resources/licenses`.
 
-The folder [00_Documents](00_Documents) contains documentation about the code and its architecture.
+- JSesh source code itself is licenced under the [CECILL-C](https://cecill.info/licences/Licence_CeCILL-C_V1-en.txt) license, which is roughly equivalent to the LGPL.
+- some files are explicitly licenced under more permissive licenses (CC0 and CC-BY-SA). See the headers of those files for details.
+- the file `jsesh/src/main/resources/jsesh/glyphs/resources/signs_description.xml` is licensed under [CC-BY](https://creativecommons.org/licenses/by/4.0/).
+- the file `./jsesh/src/main/resources/jsesh/model/unicode/namemdc.csv` is licenced under the LGPL, and is kindly provided by Mark-Jan Nederhof (from [his HieroPy package](https://github.com/nederhof/hieropy)). The file `namemdc-status.csv`, next to it, is derived from his conversion tables (PDF).
 
-## Note about github distribution (for personnal use mainly)
+- JSesh fonts drawn by Serge J.-P. Thomas are distributed with the following license:
 
-To get the number of downloads for version 7.2.0 :
-
-~~~bash
-curl -i https://api.github.com/repos/rosmord/jsesh/releases/11259307
-~~~
-
-Remove the last number for all releases.
+  - it is allowed to distribute the fonts with JSesh;
+  - it is allowed to use the fonts when JSesh is used as a library for other softwares;
+  - it is allowed to use JSesh fonts for publications (paper, databases, web sites);
+  - it is allowed to modify the signs and use them under the same terms.
+  - M. Thomas doesn't want the font to be used for other hieroglyphic word processors. 
+  - Please note that this can't be changed. I am aware that this might be a bit inconvenient for some projects.
