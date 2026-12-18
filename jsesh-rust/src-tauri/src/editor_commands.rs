@@ -473,6 +473,7 @@ pub(crate) fn ensure_editor_window<'a>(
             ui_menu_state: UiMenuState::default(),
             last_found_index: None,
             insertion_session: None,
+            source_711: None,
         }
     })
 }
@@ -834,6 +835,12 @@ pub(crate) fn editor_set_mdc(
             }
             win_state.dialect = resolved_dialect;
             win_state.philology_is_sign = outcome.philology_is_sign;
+            win_state.source_711 = Some(jsesh_rust::mdc711::Source711 {
+                body: mdc.clone(),
+                properties: next_props.clone(),
+                dialect: resolved_dialect,
+                philology_as_signs: outcome.philology_is_sign,
+            });
             sync_header_sign_id_property(win_state);
         }
         (

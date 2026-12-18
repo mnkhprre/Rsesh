@@ -856,6 +856,69 @@ pub fn prepare_gly_save(
     }
 }
 
+/// Prepare a save as JSesh 7.11 writes it (`MDCDocument.saveTo`): a
+/// `JSesh_Info 1.0` header with the 12 properties of 7.11, and the body 7.11
+/// would write ([`crate::mdc711`]). `source` is the text the document was
+/// read from, if any.
+///
+/// A document whose editorial marks are not signs is saved as `.hie`,
+/// without header, in ISO-8859-1, as by 7.11 — unless it has something a
+/// `.hie` file can't hold (page, embedded signs, numbered signs). What 7.11
+/// doesn't know (embedded signs, sign ids, the settings it didn't have) is
+/// written after its properties, which it ignores.
+pub fn prepare_gly_save_711(
+    text: &HieroglyphicText,
+    preferences: &DocumentPreferences,
+    embedded_signs: &EmbeddedSigns,
+    sign_ids: &SignIdManager,
+    philology_is_sign: bool,
+    source: Option<&crate::mdc711::Source711>,
+) -> PreparedGlySave {
+    use crate::mdc711::{document_body_711, document_header_values_711, extra_header_properties_711, header_711};
+    let body = document_body_711(text, source)
+        .unwrap_or_else(|| crate::writer::to_mdc_with_options(text, true));
+    if !philology_is_sign
+        && !preferences.has_page()
+        && embedded_signs.max_id == 0
+        && !sign_ids.is_numbered()
+    {
+        let bytes = encode_iso_8859_1(&body);
+        return PreparedGlySave {
+            extension: "hie".to_string(),
+            dialect: MdcDialect::Tksesh,
+            encoding: "ISO-8859-1".to_string(),
+            header: String::new(),
+            body: body.clone(),
+            raw_text: body,
+            properties: Vec::new(),
+            philology_is_sign: false,
+            bytes,
+        };
+    }
+    let original = source.map(|s| s.properties.as_slice()).unwrap_or(&[]);
+    let values = document_header_values_711(original, preferences);
+    let mut extra = extra_header_properties_711(original, &values, preferences);
+    extra.extend(sign_ids_to_map(sign_ids));
+    extra.extend(embedded_signs_to_map(embedded_signs));
+    let header = header_711(&values, &extra);
+    let mut properties = vec![("JSesh_Info".to_string(), "1.0".to_string())];
+    properties.extend(values);
+    properties.extend(extra);
+    let raw_text = format!("{header}{body}");
+    let bytes = raw_text.as_bytes().to_vec();
+    PreparedGlySave {
+        extension: "gly".to_string(),
+        dialect: MdcDialect::Jsesh1,
+        encoding: "UTF-8".to_string(),
+        header,
+        body,
+        raw_text,
+        properties,
+        philology_is_sign: true,
+        bytes,
+    }
+}
+
 /// Decode classic **MacRoman** bytes to a UTF-8 string.
 ///
 /// 0x00–0x7F is ASCII; 0x80–0xFF maps to the MacRoman supplementary block

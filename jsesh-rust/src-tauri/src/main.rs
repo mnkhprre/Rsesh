@@ -1326,7 +1326,9 @@ mod tests {
         assert_eq!(promoted.extension, "gly");
         assert_eq!(promoted.encoding, "UTF-8");
         assert!(promoted.path.ends_with("legacy.gly"));
-        assert!(promoted.header.contains("++JSesh_Info 2.0 +s"));
+        // The header JSesh 7.11 writes; sign ids, which it doesn't know,
+        // come after its properties.
+        assert!(promoted.header.starts_with("++JSesh_Info 1.0 +s\n++JSesh_use_lines_for_shading "));
         assert!(promoted.header.contains("++JSesh_max_sign_id 1 +s"));
         assert!(promoted.body.contains("([[-A1\\sid1-]])"));
 

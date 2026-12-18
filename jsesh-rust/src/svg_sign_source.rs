@@ -264,6 +264,39 @@ fn java_trim(s: &str) -> &str {
     s.trim_matches(|c: char| c <= ' ')
 }
 
+/// Java's `Double.toString(v)`.
+pub fn java_double_to_string(v: f64) -> String {
+    if v.is_nan() {
+        return "NaN".to_string();
+    }
+    if v.is_infinite() {
+        return if v > 0.0 { "Infinity" } else { "-Infinity" }.to_string();
+    }
+    if v == 0.0 {
+        return if v.is_sign_negative() { "-0.0" } else { "0.0" }.to_string();
+    }
+    let (mut digits, e) = shortest_digits(v);
+    while digits.len() > 1 && digits.last() == Some(&0) {
+        digits.pop();
+    }
+    let ds: String = digits.iter().map(|d| char::from(b'0' + d)).collect();
+    let n = ds.len() as i32;
+    let sign = if v < 0.0 { "-" } else { "" };
+    let m = v.abs();
+    if (1e-3..1e7).contains(&m) {
+        if e <= 0 {
+            format!("{sign}0.{}{ds}", "0".repeat((-e) as usize))
+        } else if e >= n {
+            format!("{sign}{ds}{}.0", "0".repeat((e - n) as usize))
+        } else {
+            format!("{sign}{}.{}", &ds[..e as usize], &ds[e as usize..])
+        }
+    } else {
+        let rest = if n > 1 { &ds[1..] } else { "0" };
+        format!("{sign}{}.{rest}E{}", &ds[..1], e - 1)
+    }
+}
+
 /// The digits of `|v|` that `Double.toString` uses, and the exponent `e`
 /// such that `|v|` = 0.d1d2d3... × 10^e (`v` finite, not zero).
 ///

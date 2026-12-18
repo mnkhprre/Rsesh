@@ -461,9 +461,38 @@ fn match_old_cartouche_typed_part(chars: &[char], pos: usize) -> Option<usize> {
     }
 }
 
+thread_local! {
+    /// Lex as JSesh 7.11 did? See [`with_jsesh_711_lexing`].
+    static JSESH_711: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
+}
+
+/// Run `f` with the lexer of JSesh 7.11, which didn't know the circular
+/// enclosures (`<G`, `<g1`, `g>`...): there, `<G` is the start of a
+/// cartouche followed by the sign `G`. Used by [`crate::mdc711`].
+pub fn with_jsesh_711_lexing<T>(f: impl FnOnce() -> T) -> T {
+    struct Reset(bool);
+    impl Drop for Reset {
+        fn drop(&mut self) {
+            JSESH_711.with(|c| c.set(self.0));
+        }
+    }
+    let _reset = Reset(JSESH_711.with(|c| c.replace(true)));
+    f()
+}
+
+/// The letters of the typed enclosures (`<S`, `<s1`...).
+fn typed_letters(upper: bool) -> &'static str {
+    match (JSESH_711.with(|c| c.get()), upper) {
+        (false, true) => "SFHG",
+        (false, false) => "sfhg",
+        (true, true) => "SFH",
+        (true, false) => "sfh",
+    }
+}
+
 fn match_old_cartouche_typed(chars: &[char], pos: usize) -> Option<usize> {
     let a = *chars.get(pos + 1)?;
-    if chars.get(pos) == Some(&'<') && one_of(a, "SFHG") {
+    if chars.get(pos) == Some(&'<') && one_of(a, typed_letters(true)) {
         Some(2)
     } else {
         None
@@ -485,7 +514,7 @@ fn match_cartouche_start_typed_part(chars: &[char], pos: usize) -> Option<usize>
     }
     let a = *chars.get(pos + 1)?;
     let b = *chars.get(pos + 2)?;
-    if one_of(a, "sfhg") && one_of(b, "0123") {
+    if one_of(a, typed_letters(false)) && one_of(b, "0123") {
         Some(3)
     } else {
         None
@@ -494,7 +523,7 @@ fn match_cartouche_start_typed_part(chars: &[char], pos: usize) -> Option<usize>
 
 fn match_cartouche_start_typed(chars: &[char], pos: usize) -> Option<usize> {
     let a = *chars.get(pos + 1)?;
-    if chars.get(pos) == Some(&'<') && one_of(a, "sfhg") {
+    if chars.get(pos) == Some(&'<') && one_of(a, typed_letters(false)) {
         Some(2)
     } else {
         None
@@ -513,7 +542,7 @@ fn match_cartouche_start_part(chars: &[char], pos: usize) -> Option<usize> {
 fn match_cartouche_end_typed_part(chars: &[char], pos: usize) -> Option<usize> {
     let a = *chars.get(pos)?;
     let b = *chars.get(pos + 1)?;
-    if one_of(a, "sfhg") && one_of(b, "0123") && chars.get(pos + 2) == Some(&'>') {
+    if one_of(a, typed_letters(false)) && one_of(b, "0123") && chars.get(pos + 2) == Some(&'>') {
         Some(3)
     } else {
         None
@@ -522,7 +551,7 @@ fn match_cartouche_end_typed_part(chars: &[char], pos: usize) -> Option<usize> {
 
 fn match_cartouche_end_typed(chars: &[char], pos: usize) -> Option<usize> {
     let a = *chars.get(pos)?;
-    if one_of(a, "sfhg") && chars.get(pos + 1) == Some(&'>') {
+    if one_of(a, typed_letters(false)) && chars.get(pos + 1) == Some(&'>') {
         Some(2)
     } else {
         None

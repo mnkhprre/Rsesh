@@ -212,13 +212,13 @@ pub(crate) fn prepare_gly_save_helper(
     };
     let prefs = jsesh_rust::document_preferences::document_preferences_from_map(&existing_props);
     let embedded = jsesh_rust::embedded_signs::embedded_signs_from_map(&existing_props);
-    jsesh_rust::prepare_gly_save(
+    jsesh_rust::prepare_gly_save_711(
         win_state.session.text(),
         &prefs,
         &embedded,
         win_state.session.sign_ids(),
         win_state.session.philology_is_sign(),
-        &existing_props,
+        win_state.source_711.as_ref(),
     )
 }
 
@@ -235,6 +235,14 @@ pub(crate) fn save_gly_file_helper(
     std::fs::write(&target_path, &prepared.bytes)
         .map_err(|e| format!("Unable to write '{target_path}': {e}"))?;
     win_state.header_properties = prepared.properties.clone();
+    // As JSesh 7.11, which keeps the model it wrote, the next save starts
+    // from what was saved.
+    win_state.source_711 = Some(jsesh_rust::mdc711::Source711 {
+        body: prepared.body.clone(),
+        properties: prepared.properties.clone(),
+        dialect: prepared.dialect,
+        philology_as_signs: prepared.philology_is_sign,
+    });
     crate::editor_commands::sync_header_embedded_signs(win_state);
     win_state.dialect = prepared.dialect;
     win_state.philology_is_sign = prepared.philology_is_sign;

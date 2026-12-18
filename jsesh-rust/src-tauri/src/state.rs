@@ -103,6 +103,10 @@ pub(crate) struct EditorWindowState {
     pub(crate) ui_menu_state: UiMenuState,
     pub(crate) last_found_index: Option<usize>,
     pub(crate) insertion_session: Option<jsesh_rust::editor::InsertionSessionState>,
+    /// The text the document was read from (opened, typed in the MdC
+    /// field, or last saved), which JSesh 7.11 would write again as it read
+    /// it: the lines not edited since are saved from it.
+    pub(crate) source_711: Option<jsesh_rust::mdc711::Source711>,
 }
 
 #[derive(Default)]

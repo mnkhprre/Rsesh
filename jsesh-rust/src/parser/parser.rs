@@ -167,9 +167,10 @@ impl ParserState {
 
     // ---- Error reporting ----------------------------------------------------
 
+    /// The line of a position, which is counted in code points (as the
+    /// lexer counts), not in bytes.
     fn line_of(&self, pos: usize) -> usize {
-        let limit = pos.min(self.source.len());
-        self.source[..limit].chars().filter(|c| *c == '\n').count()
+        self.source.chars().take(pos).filter(|c| *c == '\n').count()
     }
 
     fn error(&self, message: &str) -> MdcSyntaxError {
