@@ -180,17 +180,6 @@ public class ResourcesHieroglyphicShapeRepository implements
 	}
 
 	/**
-	 * Fill the resource bundle. should be called when building the software.
-	 * 
-	 * @param args
-	 * @throws IOException
-	 */
-	public static void main(String[] args) throws IOException {
-		System.err.println(new File(args[0]));
-		initDirectory(new File(args[0]));
-	}
-
-	/**
 	 * Just in case, let's make this class thread safe?
 	 */
 	private sealed interface ShapeProxy permits ShapeCodeProxy, ActualShape {

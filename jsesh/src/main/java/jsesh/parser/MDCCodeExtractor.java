@@ -200,13 +200,4 @@ public class MDCCodeExtractor {
     public void setSuppressNonGlyphs(boolean suppressNonGlyphs) {
         this.suppressNonGlyphs = suppressNonGlyphs;
     }
-
-    public static void main(String[] args) throws MDCSyntaxError {
-        MDCCodeExtractor mDCCodeExtractor = new MDCCodeExtractor();
-        String[] l = mDCCodeExtractor.getCodes("i-w-r:a-O-$b-ra-[[-m-]]-p*t:pt-$r");
-        for (int i = 0; i < l.length; i++) {
-            System.out.print(l[i] + " ");
-        }
-        System.out.println();
-    }
 }
