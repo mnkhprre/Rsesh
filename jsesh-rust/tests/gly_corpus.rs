@@ -133,3 +133,81 @@ fn structural_gly_read_write_read_is_stable_across_the_corpus() {
         mismatches.join("\n")
     );
 }
+
+#[test]
+fn writer_matches_java_golden_output_for_the_gly_corpus() {
+    let repo_dir = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
+        .parent()
+        .expect("repository root");
+    let source_dir = corpus_dir();
+    let golden_dir = repo_dir.join("jsesh-js/fixtures/generated/corpus");
+    let mut files: Vec<_> = std::fs::read_dir(&source_dir)
+        .expect("read corpus directory")
+        .filter_map(|entry| entry.ok())
+        .map(|entry| entry.path())
+        .filter(|path| path.extension().is_some_and(|ext| ext == "gly"))
+        .collect();
+    files.sort();
+
+    let mut mismatches = Vec::new();
+    for source_path in files {
+        let name = source_path
+            .file_name()
+            .expect("corpus filename")
+            .to_string_lossy();
+        let golden_path = golden_dir.join(format!(
+            "{}.json",
+            source_path
+                .file_stem()
+                .expect("corpus stem")
+                .to_string_lossy()
+        ));
+        let golden: serde_json::Value = serde_json::from_slice(
+            &std::fs::read(&golden_path)
+                .unwrap_or_else(|error| panic!("read {}: {error}", golden_path.display())),
+        )
+        .unwrap_or_else(|error| panic!("parse {}: {error}", golden_path.display()));
+        let expected = golden["written"]
+            .as_str()
+            .unwrap_or_else(|| panic!("missing Java writer output in {}", golden_path.display()));
+        let document = read_gly(source_path.to_str().expect("UTF-8 corpus path"))
+            .unwrap_or_else(|error| panic!("read {}: {error:?}", source_path.display()));
+        let actual = to_mdc(&document);
+        let java_preferences: std::collections::BTreeMap<String, String> =
+            serde_json::from_value(golden["preferences"].clone()).unwrap_or_else(|error| {
+                panic!(
+                    "parse Java preferences in {}: {error}",
+                    golden_path.display()
+                )
+            });
+        let rust_preferences: std::collections::BTreeMap<String, String> =
+            jsesh_rust::document_preferences::document_preferences_to_map(
+                &jsesh_rust::document_preferences::document_preferences_from_map(
+                    &document.metadata.header_properties,
+                ),
+            )
+            .into_iter()
+            .collect();
+        if java_preferences != rust_preferences {
+            mismatches.push(format!("{name}: preference header differs"));
+        }
+        if expected != actual {
+            let mismatch_at = expected
+                .chars()
+                .zip(actual.chars())
+                .position(|(before, after)| before != after)
+                .unwrap_or_else(|| expected.chars().count().min(actual.chars().count()));
+            mismatches.push(format!(
+                "{name} at char {mismatch_at} (Java {} chars, Rust {} chars)",
+                expected.chars().count(),
+                actual.chars().count(),
+            ));
+        }
+    }
+
+    assert!(
+        mismatches.is_empty(),
+        "Rust writer differs from Java golden output:\n{}",
+        mismatches.join("\n")
+    );
+}

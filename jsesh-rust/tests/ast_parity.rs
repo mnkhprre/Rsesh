@@ -91,3 +91,39 @@ fn ast_matches_java_fixtures() {
 fn ast_philology_grouping_matches_java_fixtures() {
     compare_cases("astPhilologyGrouping", "astPhilologyGroupingError", false);
 }
+
+#[test]
+fn writer_matches_java_parser_case_fixtures() {
+    let cases = fixtures();
+    if cases.is_empty() {
+        eprintln!("fixtures not generated; skipping (run ./gradlew :jseshJsExport:exportAll)");
+        return;
+    }
+
+    let mut checked = 0usize;
+    let mut mismatched = Vec::new();
+    for case in &cases {
+        let input = case.get("input").and_then(Value::as_str).unwrap_or("");
+        let Some(expected) = case.get("written").and_then(Value::as_str) else {
+            continue;
+        };
+        let actual = jsesh_rust::parse_mdc_structural(input)
+            .map(|document| jsesh_rust::to_mdc(&document))
+            .unwrap_or_else(|error| panic!("Rust failed to parse Java writer case {input:?}: {error:?}"));
+        checked += 1;
+        if actual != expected {
+            mismatched.push(format!(
+                "{input:?}: Java={expected:?}, Rust={actual:?}"
+            ));
+        }
+    }
+
+    assert!(checked > 0, "no writer cases checked");
+    assert!(
+        mismatched.is_empty(),
+        "{}/{} writer cases differ from Java:\n{}",
+        mismatched.len(),
+        checked,
+        mismatched.join("\n")
+    );
+}
