@@ -1307,13 +1307,14 @@ mod tests {
         win.philology_is_sign = loaded_hie.philology_is_sign;
         apply_header_properties(win, &loaded_hie.header);
 
-        // Save back as .hie (keeps ISO-8859-1, no header, [[-A1-]] syntax)
+        // Save back as .hie (keeps ISO-8859-1, no header). Like Java's
+        // MDCDocumentWriter, editorial marks are written as signs: ([[-A1-]]).
         let saved_hie =
             save_gly_file_helper(win, &hie_path.to_string_lossy(), None).expect("save hie");
         assert_eq!(saved_hie.extension, "hie");
         assert_eq!(saved_hie.encoding, "ISO-8859-1");
         assert!(saved_hie.header.is_empty());
-        assert!(saved_hie.raw_text.starts_with("[[-A1-]]"));
+        assert!(saved_hie.raw_text.starts_with("([[-A1-]])"));
 
         // 2. Numbering sign IDs promotes .hie -> .gly with UTF-8 + JSesh_max_sign_id
         let num_res = jsesh_rust::editor::number_sign_ids(&mut win.session);
@@ -1328,7 +1329,7 @@ mod tests {
         assert!(promoted.header.contains("++JSesh_max_sign_id 1 +s"));
         assert!(promoted.body.contains("([[-A1\\sid1-]])"));
 
-        // 3. Re-open promoted .gly + verify sign IDs & custom prop preservation
+        // 3. Re-open promoted .gly + verify sign IDs; custom props are dropped like Java
         let mut reloaded =
             read_gly_file_content(promoted.path.clone()).expect("read promoted gly");
         assert_eq!(reloaded.dialect, jsesh_rust::MdcDialect::Jsesh1);
@@ -1352,7 +1353,8 @@ mod tests {
 
         let saved_again =
             save_gly_file_helper(win, &promoted.path, None).expect("save gly again");
-        assert!(saved_again.header.contains("++JSesh_custom_note preserved +s"));
+        // As in Java, header properties unknown to JSesh are not saved.
+        assert!(!saved_again.header.contains("JSesh_custom_note"));
         assert!(saved_again.header.contains("++JSesh_max_sign_id 1 +s"));
 
         // 4. Open corrupted .gly bytes with line-by-line error recovery

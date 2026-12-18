@@ -366,7 +366,7 @@ fn line_by_line_syntax_error_recovery_preserves_valid_lines() {
 }
 
 #[test]
-fn document_preferences_partial_json_and_unmanaged_header_keys_preserved() {
+fn document_preferences_partial_json_and_unmanaged_header_keys_dropped_like_java() {
     let partial: DocumentPreferences = serde_json::from_str(
         r#"{
             "page_title": "Stela",
@@ -399,7 +399,8 @@ fn document_preferences_partial_json_and_unmanaged_header_keys_preserved() {
         &existing,
     );
     assert!(saved.raw_text.starts_with("++JSesh_Info 2.0 +s\n"));
-    assert!(saved.raw_text.contains("++JSesh_custom_note keep me +s\n"));
+    // Java writes only the codecs' properties: unknown ones are dropped.
+    assert!(!saved.raw_text.contains("JSesh_custom_note"), "{}", saved.raw_text);
     assert!(saved.raw_text.contains("++JSesh_page_title Stela +s\n"));
 
     let reloaded = read_gly_bytes_with_name(&saved.bytes, Some("test.gly"));
@@ -409,4 +410,92 @@ fn document_preferences_partial_json_and_unmanaged_header_keys_preserved() {
         compact(&to_mdc_with_options(&reloaded.text, true)),
         "A1-B1"
     );
+}
+
+// Expected values below come from Java's `MDCDocumentReader` +
+// `MDCDocumentWriter.write(document, out)` on the same bytes.
+
+#[test]
+fn only_a_file_starting_with_jsesh_info_has_a_header() {
+    let read = read_gly_bytes_with_name(b"++JSesh_unit 20 +s\nA1", Some("x.gly"));
+    assert_eq!(read.dialect, MdcDialect::Jsesh);
+    assert!(read.properties.is_empty(), "{:?}", read.properties);
+    assert_eq!(read.header, "");
+    let saved = prepare_gly_save(
+        &read.text,
+        &document_preferences_from_map(&read.properties),
+        &embedded_signs_from_map(&read.properties),
+        &read.sign_ids,
+        read.philology_is_sign,
+        &read.properties,
+    );
+    assert!(saved.raw_text.contains("++JSesh_unit 18 +s\n"), "{}", saved.raw_text);
+    assert!(saved.raw_text.ends_with("\n++JSesh_unit 20 +s-A1"), "{}", saved.raw_text);
+}
+
+#[test]
+fn hie_save_writes_editorial_marks_as_signs_like_java() {
+    let mut bytes = b"[[-A1-]]-+lcaf".to_vec();
+    bytes.push(0xE9);
+    bytes.extend_from_slice(b"+s-G17");
+    let read = read_gly_bytes_with_name(&bytes, Some("latin.hie"));
+    let saved = prepare_gly_save(
+        &read.text,
+        &DocumentPreferences::default(),
+        &EmbeddedSigns::default(),
+        &read.sign_ids,
+        read.philology_is_sign,
+        &read.properties,
+    );
+    assert_eq!(saved.extension, "hie");
+    let mut expected = b"([[-A1-]])-+lcaf".to_vec();
+    expected.push(0xE9);
+    expected.extend_from_slice(b"+s-G17");
+    assert_eq!(saved.bytes, expected);
+}
+
+#[test]
+fn hie_extension_is_case_sensitive_like_java() {
+    let read = read_gly_bytes_with_name(b"[[-A1-]]", Some("UPPER.HIE"));
+    assert_eq!(read.dialect, MdcDialect::Jsesh);
+    assert!(read.philology_is_sign);
+    let read = read_gly_bytes_with_name(b"[[-A1-]]", Some("lower.hie"));
+    assert_eq!(read.dialect, MdcDialect::Tksesh);
+}
+
+#[test]
+fn repeated_header_key_keeps_its_last_value_like_java() {
+    let file = "++JSesh_Info 2.0 +s\n++JSesh_unit 20 +s\n++JSesh_unit 25 +s\nA1";
+    let read = read_gly_bytes_with_name(file.as_bytes(), Some("x.gly"));
+    let prefs = document_preferences_from_map(&read.properties);
+    assert_eq!(prefs.unit, 25.0);
+    let saved = prepare_gly_save(
+        &read.text,
+        &prefs,
+        &EmbeddedSigns::default(),
+        &read.sign_ids,
+        read.philology_is_sign,
+        &read.properties,
+    );
+    assert_eq!(saved.raw_text.matches("++JSesh_unit ").count(), 1);
+    assert!(saved.raw_text.contains("++JSesh_unit 25 +s\n"), "{}", saved.raw_text);
+}
+
+#[test]
+fn malformed_utf8_is_replaced_like_java_string_decoding() {
+    // Java gives one U+FFFD for an encoded surrogate (ED A0 80), two for an
+    // overlong C0 AF, and stops at a truncated sequence at the end.
+    let file = b"++JSesh_Info 2.0 +s\nA1-+l\xed\xa0\x80 \xc0\xaf ok+s";
+    let read = read_gly_bytes_with_name(file, Some("x.gly"));
+    assert_eq!(read.body, "A1-+l\u{FFFD} \u{FFFD}\u{FFFD} ok+s");
+    assert_eq!(jsesh_rust::io::decode_utf8_like_java(b"ab\xe2\x82"), "ab\u{FFFD}");
+    assert_eq!(jsesh_rust::io::decode_utf8_like_java(b"\xf0\x9f\x98\x80"), "\u{1F600}");
+}
+
+#[test]
+fn headerless_non_utf8_file_is_read_as_utf8_like_java() {
+    // Java reads it with the JVM default encoding, UTF-8: Latin-1 accents are lost.
+    let read = read_gly_bytes_with_name(b"A1-+l\xe9t\xe9+s", Some("x.gly"));
+    assert_eq!(read.encoding, "UTF-8");
+    assert_eq!(read.body, "A1-+l\u{FFFD}t\u{FFFD}+s");
 }

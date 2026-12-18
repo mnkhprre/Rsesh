@@ -409,7 +409,12 @@ pub fn parse_jsesh_header(source: &str) -> (Vec<(String, String)>, &str) {
             .trim_start_matches("++")
             .to_string();
         let value = header_value(line);
-        properties.push((key, value));
+        // `JSeshInfoReader` fills a `HashMap`: a repeated key keeps its last value.
+        if let Some(existing) = properties.iter_mut().find(|(k, _)| *k == key) {
+            existing.1 = value;
+        } else {
+            properties.push((key, value));
+        }
         pos += end;
         if pos < source.len() {
             if source[pos..].starts_with("\r\n") {
@@ -502,11 +507,118 @@ pub fn path_with_extension(path: &str, ext: &str) -> String {
     pb.to_string_lossy().into_owned()
 }
 
-fn decode_utf8_or_fallback(bytes: &[u8]) -> String {
-    match std::str::from_utf8(bytes) {
-        Ok(text) => text.to_string(),
-        Err(_) => decode_legacy_8bit(bytes),
+/// Decode UTF-8 exactly as Java's `new String(bytes, "UTF-8")`
+/// (`String.decodeUTF8_UTF16`): malformed bytes become U+FFFD, and are lost,
+/// as in JSesh. Java's replacement rules differ from
+/// [`String::from_utf8_lossy`] (an encoded surrogate gives one U+FFFD, not
+/// three; a truncated sequence at the end of the input stops decoding), so
+/// they are ported here to get the same saved file.
+pub fn decode_utf8_like_java(src: &[u8]) -> String {
+    const REPL: char = '\u{FFFD}';
+    fn not_cont(b: u8) -> bool {
+        b & 0xC0 != 0x80
     }
+    fn malformed3_2(b1: u8, b2: u8) -> bool {
+        (b1 == 0xE0 && b2 & 0xE0 == 0x80) || not_cont(b2)
+    }
+    fn malformed4_2(b1: u8, b2: u8) -> bool {
+        (b1 == 0xF0 && !(0x90..=0xBF).contains(&b2)) || (b1 == 0xF4 && b2 & 0xF0 != 0x80) || not_cont(b2)
+    }
+    let sl = src.len();
+    let mut out = String::with_capacity(sl);
+    let mut sp = 0usize;
+    while sp < sl {
+        let b1 = src[sp];
+        sp += 1;
+        if b1 < 0x80 {
+            out.push(b1 as char);
+        } else if b1 >> 5 == 0b110 && b1 & 0x1E != 0 {
+            // Two bytes (not overlong).
+            if sp < sl {
+                let b2 = src[sp];
+                sp += 1;
+                if not_cont(b2) {
+                    out.push(REPL);
+                    sp -= 1;
+                } else {
+                    let c = (((b1 as u32) & 0x1F) << 6) | ((b2 as u32) & 0x3F);
+                    out.push(char::from_u32(c).unwrap_or(REPL));
+                }
+                continue;
+            }
+            out.push(REPL);
+            break;
+        } else if b1 >> 4 == 0b1110 {
+            // Three bytes.
+            if sp + 1 < sl {
+                let b2 = src[sp];
+                let b3 = src[sp + 1];
+                sp += 2;
+                if malformed3_2(b1, b2) || not_cont(b3) {
+                    out.push(REPL);
+                    sp -= 3;
+                    // `malformed3`: skip one byte, or two if the second was valid.
+                    sp += if malformed3_2(b1, b2) { 1 } else { 2 };
+                } else {
+                    let c = (((b1 as u32) & 0x0F) << 12)
+                        | (((b2 as u32) & 0x3F) << 6)
+                        | ((b3 as u32) & 0x3F);
+                    // An encoded surrogate is one malformed sequence.
+                    out.push(char::from_u32(c).unwrap_or(REPL));
+                }
+                continue;
+            }
+            if sp < sl && malformed3_2(b1, src[sp]) {
+                out.push(REPL);
+                continue;
+            }
+            out.push(REPL);
+            break;
+        } else if b1 >> 3 == 0b11110 {
+            // Four bytes (0xF0-0xF7).
+            if sp + 2 < sl {
+                let (b2, b3, b4) = (src[sp], src[sp + 1], src[sp + 2]);
+                sp += 3;
+                let uc = (((b1 as u32) & 0x07) << 18)
+                    | (((b2 as u32) & 0x3F) << 12)
+                    | (((b3 as u32) & 0x3F) << 6)
+                    | ((b4 as u32) & 0x3F);
+                if not_cont(b2) || not_cont(b3) || not_cont(b4) || !(0x10000..=0x10FFFF).contains(&uc) {
+                    out.push(REPL);
+                    sp -= 4;
+                    // `malformed4`.
+                    let (m1, m2) = (src[sp], src[sp + 1]);
+                    sp += if m1 > 0xF4 || malformed4_2(m1, m2) {
+                        1
+                    } else if not_cont(src[sp + 2]) {
+                        2
+                    } else {
+                        3
+                    };
+                } else {
+                    out.push(char::from_u32(uc).unwrap_or(REPL));
+                }
+                continue;
+            }
+            if b1 > 0xF4 || (sp < sl && malformed4_2(b1, src[sp])) {
+                out.push(REPL);
+                continue;
+            }
+            sp += 1;
+            out.push(REPL);
+            if sp < sl && not_cont(src[sp]) {
+                continue;
+            }
+            break;
+        } else {
+            out.push(REPL);
+        }
+    }
+    out
+}
+
+fn decode_utf8_lossy(bytes: &[u8]) -> String {
+    decode_utf8_like_java(bytes)
 }
 
 fn next_line_start(text: &str, pos: usize) -> usize {
@@ -539,12 +651,14 @@ fn decode_and_split_document(bytes: &[u8], file_name: Option<&str>) -> DecodedHe
     } else {
         (false, bytes)
     };
-    let is_hie = file_name.is_some_and(|name| name.to_ascii_lowercase().ends_with(".hie"));
+    // Case-sensitive, as `MDCDocumentReader.guessEncodingAndDialect`
+    // (`f.getName().endsWith(".hie")`): `X.HIE` is read as plain JSesh.
+    let is_hie = file_name.is_some_and(|name| name.ends_with(".hie"));
 
     let (dialect, encoding, raw_text) = if is_hie {
         let enc = if bom_utf8 { "UTF-8" } else { "ISO-8859-1" };
         let decoded = if bom_utf8 {
-            decode_utf8_or_fallback(slice)
+            decode_utf8_lossy(slice)
         } else {
             decode_iso_8859_1(slice)
         };
@@ -552,7 +666,7 @@ fn decode_and_split_document(bytes: &[u8], file_name: Option<&str>) -> DecodedHe
     } else if slice.starts_with(b"@") {
         let enc = if bom_utf8 { "UTF-8" } else { "Windows-1252" };
         let decoded = if bom_utf8 {
-            decode_utf8_or_fallback(slice)
+            decode_utf8_lossy(slice)
         } else {
             decode_windows_1252(slice)
         };
@@ -560,7 +674,7 @@ fn decode_and_split_document(bytes: &[u8], file_name: Option<&str>) -> DecodedHe
     } else if slice.starts_with(b"++Created by: MacScribe") {
         let enc = if bom_utf8 { "UTF-8" } else { "MacRoman" };
         let decoded = if bom_utf8 {
-            decode_utf8_or_fallback(slice)
+            decode_utf8_lossy(slice)
         } else {
             decode_mac_roman(slice)
         };
@@ -569,19 +683,15 @@ fn decode_and_split_document(bytes: &[u8], file_name: Option<&str>) -> DecodedHe
         (
             MdcDialect::Jsesh1,
             "UTF-8".to_string(),
-            decode_utf8_or_fallback(slice),
+            decode_utf8_lossy(slice),
         )
-    } else if bom_utf8 || std::str::from_utf8(slice).is_ok() {
+    } else {
+        // Java uses the JVM default encoding here (`file.encoding`), which is
+        // UTF-8 since Java 18.
         (
             MdcDialect::Jsesh,
             "UTF-8".to_string(),
-            decode_utf8_or_fallback(slice),
-        )
-    } else {
-        (
-            MdcDialect::Jsesh,
-            "legacy-8bit".to_string(),
-            decode_legacy_8bit(slice),
+            decode_utf8_lossy(slice),
         )
     };
 
@@ -609,15 +719,10 @@ fn decode_and_split_document(bytes: &[u8], file_name: Option<&str>) -> DecodedHe
             let (props, body) = parse_jsesh_header(&raw_text);
             (props, raw_text.len() - body.len())
         }
-        MdcDialect::Jsesh => {
-            if raw_text.starts_with(JSESH_INFO_PREFIX) {
-                let (props, body) = parse_jsesh_header(&raw_text);
-                (props, raw_text.len() - body.len())
-            } else {
-                (Vec::new(), 0)
-            }
-        }
-        MdcDialect::Tksesh | MdcDialect::Other => (Vec::new(), 0),
+        // Only a file starting with `++JSesh_Info` has a header (JSESH1).
+        // Elsewhere, `++JSesh_xxx … +s` lines are ordinary MdC comments of
+        // the body, as in `MDCDocumentReader.readHeader`.
+        MdcDialect::Jsesh | MdcDialect::Tksesh | MdcDialect::Other => (Vec::new(), 0),
     };
 
     let header = raw_text[..body_start].to_string();
@@ -687,20 +792,27 @@ pub fn read_gly(path: &str) -> ModelResult<HieroglyphicText> {
 }
 
 /// Normalize and serialize a document for saving, matching `MDCDocumentWriter.prepareForSaving`.
+///
+/// `_existing_properties` (the header of the loaded file) is not written: as
+/// in Java, the header holds only `preferences`, `sign_ids` and
+/// `embedded_signs`, and unknown properties are dropped.
 pub fn prepare_gly_save(
     text: &HieroglyphicText,
     preferences: &DocumentPreferences,
     embedded_signs: &EmbeddedSigns,
     sign_ids: &SignIdManager,
     philology_is_sign: bool,
-    existing_properties: &[(String, String)],
+    _existing_properties: &[(String, String)],
 ) -> PreparedGlySave {
     if !philology_is_sign
         && !preferences.has_page()
         && embedded_signs.max_id == 0
         && !sign_ids.is_numbered()
     {
-        let body = crate::writer::to_mdc_with_options(text, false);
+        // `MDCDocumentWriter` writes every dialect with a default
+        // `MdCModelWriter`, whose output dialect is JSESH1: editorial marks
+        // are written as signs (`([[-A1-]])`) even in a `.hie` file.
+        let body = crate::writer::to_mdc_with_options(text, true);
         let bytes = encode_iso_8859_1(&body);
         return PreparedGlySave {
             extension: "hie".to_string(),
@@ -718,11 +830,9 @@ pub fn prepare_gly_save(
     let mut header_entries = document_preferences_to_map(preferences);
     header_entries.extend(sign_ids_to_map(sign_ids));
     header_entries.extend(embedded_signs_to_map(embedded_signs));
-    for (key, value) in existing_properties {
-        if !is_managed_header_key(key) && !header_entries.iter().any(|(k, _)| k == key) {
-            header_entries.push((key.clone(), value.clone()));
-        }
-    }
+    // Like `MDCDocumentWriter.writeHeader`, only the properties of the three
+    // codecs are written: other header properties of the loaded file are
+    // dropped.
 
     let header = write_jsesh_header(&header_entries);
     let mut properties = Vec::with_capacity(header_entries.len() + 1);
@@ -773,26 +883,6 @@ pub fn decode_windows_1252(bytes: &[u8]) -> String {
         }
     }
     out
-}
-
-/// Heuristic: choose MacRoman or Windows-1252 for non-UTF-8 `.gly` files.
-///
-/// MacRoman uses 0x80-0xBF for accented letters and 0xC0-0xFF largely for math
-/// symbols; Windows-1252/Latin-1 uses 0xC0-0xFF for common accented letters
-/// (À-ÿ). Many legacy JSesh files on Windows are CP1252.
-fn decode_legacy_8bit(bytes: &[u8]) -> String {
-    let high_c0_ff = bytes.iter().filter(|&&b| b >= 0xC0).count();
-    let high_80_9f = bytes
-        .iter()
-        .filter(|&&b| (0x80..=0x9F).contains(&b))
-        .count();
-    // If there are many C0-FF bytes, it's very likely Latin-1/CP1252.
-    // MacRoman would map those to math symbols (¿,¬,√,ƒ,π,∫,Ω,æ,ø,…) which are rare.
-    if high_c0_ff > high_80_9f {
-        decode_windows_1252(bytes)
-    } else {
-        decode_mac_roman(bytes)
-    }
 }
 
 /// MacRoman 0x80–0xFF mapping (Unicode scalar values).
