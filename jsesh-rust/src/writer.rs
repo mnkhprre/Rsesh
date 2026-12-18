@@ -328,22 +328,50 @@ fn hieroglyph_mdc(h: &Hieroglyph) -> String {
         out.push('=');
     }
     out.push_str(&h.sign_code.code);
-    let scale = h.size * 100.0;
+    let mut scale = h.size * 100.0;
     let (x, y) = match &h.position {
         HieroglyphPosition::Absolute { x, y } => (*x, *y),
         HieroglyphPosition::Relative { dx, dy } => (*dx, *dy),
     };
-    if x == 0.0 && y == 0.0 {
-        if scale != 100.0 {
-            out.push('\\');
-            out.push_str(&format_mdc_number(scale));
+    let mut reversed = false;
+    let mut angle = 0;
+    let mut remaining = Vec::new();
+    for modifier in &h.modifiers {
+        let value = modifier.value.as_deref().and_then(|v| v.parse::<i32>().ok());
+        match (modifier.name.as_str(), value) {
+            ("", None) => reversed = true,
+            ("", Some(value)) => scale = value as f32,
+            ("r", Some(value)) => angle = (360 - value * 90).rem_euclid(360),
+            ("t", Some(value)) => {
+                angle = (360 - value * 90).rem_euclid(360);
+                reversed = true;
+            }
+            ("R", Some(value)) => angle = value.rem_euclid(360),
+            ("s", Some(value)) => {
+                let mut scaled = 100.0;
+                for _ in 0..value.max(0).min(64) {
+                    scaled /= std::f64::consts::SQRT_2;
+                }
+                scale = scaled as i32 as f32;
+            }
+            _ => remaining.push(modifier),
         }
     }
-    for m in &h.modifiers {
+    if reversed {
         out.push('\\');
-        out.push_str(&m.name);
-        if let Some(v) = &m.value {
-            out.push_str(v);
+    }
+    if scale != 100.0 && x == 0.0 && y == 0.0 {
+        out.push('\\');
+        out.push_str(&format_mdc_number(scale));
+    }
+    if angle != 0 {
+        out.push_str(&format!("\\R{angle}"));
+    }
+    for modifier in remaining {
+        out.push('\\');
+        out.push_str(&modifier.name);
+        if let Some(value) = &modifier.value {
+            out.push_str(value);
         }
     }
     if x != 0.0 || y != 0.0 {
@@ -499,6 +527,9 @@ fn render_insert(i: &Insert, editorial_marks_as_sign: bool) -> String {
         opts.push(format!("target={}", i.target));
     }
     for (k, v) in &i.options {
+        if k == "fit" {
+            continue;
+        }
         if v.is_empty() {
             opts.push(k.clone());
         } else {
