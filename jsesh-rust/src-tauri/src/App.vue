@@ -672,6 +672,9 @@ const lastExportFormatLabel = computed(() => {
     case 'rtf': return t('export.format.RTF.text', 'RTF')
     case 'svg': return t('export.format.SVG.text', 'SVG')
     case 'eps': return t('export.format.EPS.text', 'EPS')
+    case 'emf': return t('export.format.EMF.text', 'EMF')
+    case 'wmf': return t('export.format.WMF.text', 'WMF')
+    case 'pct': return t('export.format.MACPICT.text', 'MacPict')
     case 'html': return t('export.format.HTML.text', 'HTML')
     case 'png': return 'PNG'
     case 'jpg': return 'JPEG'
@@ -2138,7 +2141,7 @@ const executeMergedExport = async (opts, explicitPath = '') => {
       a.click()
       URL.revokeObjectURL(a.href)
     } else {
-      throw new Error('PDF, EPS, and RTF export require the desktop app.')
+      throw new Error('PDF, EPS, EMF, WMF, MacPict and RTF export require the desktop app.')
     }
 
     if (isTauri() && targetPath) await rememberWorkingDirectory(targetPath)

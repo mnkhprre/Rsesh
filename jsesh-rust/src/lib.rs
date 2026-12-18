@@ -31,6 +31,7 @@ pub mod ligature_zone_builder;
 pub mod layout_settings;
 pub mod mdc711;
 pub mod mdcreader;
+pub mod metafile;
 pub mod model;
 pub mod palette;
 pub mod parser;

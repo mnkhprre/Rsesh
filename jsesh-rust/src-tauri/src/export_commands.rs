@@ -357,17 +357,21 @@ pub(crate) fn export_document_file_with_dialect_helper(
     options.eps.dialect = dialect;
     options.rtf.philology_is_sign = philology_is_sign;
     options.rtf.dialect = dialect;
+    options.metafile.philology_is_sign = philology_is_sign;
+    options.metafile.dialect = dialect;
     if let Some(s) = scale {
         options.svg.scale = Some(s);
         options.png.scale = s;
         options.pdf.scale = s;
         options.eps.scale = s;
+        options.metafile.scale = s;
     }
     if let Some(h) = cadrat_height {
         options.svg.cadrat_height = Some(h);
         options.png.cadrat_height = Some(h);
         options.pdf.cadrat_height = Some(h);
         options.eps.cadrat_height = Some(h);
+        options.metafile.cadrat_height = Some(h);
         options.rtf.cadrat_height = h;
     }
     if let Some(p) = paginated {
@@ -408,6 +412,7 @@ pub(crate) fn export_document_file_with_dialect_helper(
         options.png.font_preferences = Some(fp.clone());
         options.pdf.font_preferences = Some(fp.clone());
         options.eps.font_preferences = Some(fp.clone());
+        options.metafile.font_preferences = Some(fp.clone());
         options.rtf.font_preferences = Some(fp);
     }
     if let Some(j) = justified {
@@ -415,6 +420,7 @@ pub(crate) fn export_document_file_with_dialect_helper(
         options.png.justified = Some(j);
         options.pdf.justified = Some(j);
         options.eps.justified = Some(j);
+        options.metafile.justified = Some(j);
         options.rtf.justified = Some(j);
     }
     if let Some(include_mdc) = svg_include_mdc {

@@ -142,6 +142,15 @@
             </template>
           </template>
 
+          <template v-else-if="draft.format === 'emf' || draft.format === 'wmf' || draft.format === 'pct'">
+            <label>{{ t('chrome.export.quadratHeightPt', 'Quadrat height (pt)') }}
+              <input v-model.number="draft.cadratHeight" type="number" min="4" step="1" />
+            </label>
+            <label>{{ t('chrome.export.scale', 'Scale') }}
+              <input v-model.number="draft.scale" type="number" min="0.25" max="10" step="0.25" />
+            </label>
+          </template>
+
           <template v-else-if="draft.format === 'png' || draft.format === 'jpg'">
             <label>{{ t('chrome.export.quadratHeightPx', 'Quadrat height (px)') }}
               <input v-model.number="draft.cadratHeight" type="number" min="4" step="1" />
@@ -171,7 +180,7 @@
           </template>
 
           <p class="preferences-note">
-            {{ t('chrome.export.nativeNote', 'Rust native exporter generates PDF, RTF, SVG, EPS, PNG, HTML, and Unicode 17 directly.') }}
+            {{ t('chrome.export.nativeNote', 'Rust native exporter generates PDF, RTF, SVG, EPS, EMF, WMF, MacPict, PNG, HTML, and Unicode 17 directly.') }}
           </p>
         </div>
       </div>
@@ -211,6 +220,9 @@ const formats = computed(() => [
   { id: 'rtf', label: t('export.format.RTF.text', 'RTF'), ext: '.rtf' },
   { id: 'svg', label: t('export.format.SVG.text', 'SVG'), ext: '.svg' },
   { id: 'eps', label: t('export.format.EPS.text', 'EPS'), ext: '.eps' },
+  { id: 'emf', label: t('export.format.EMF.text', 'EMF'), ext: '.emf' },
+  { id: 'wmf', label: t('export.format.WMF.text', 'WMF'), ext: '.wmf' },
+  { id: 'pct', label: t('export.format.MACPICT.text', 'MacPict'), ext: '.pct' },
   { id: 'html', label: t('export.format.HTML.text', 'HTML'), ext: '.html' },
   { id: 'png', label: t('chrome.export.pngImage', 'PNG Image'), ext: '.png' },
   { id: 'jpg', label: t('chrome.export.jpegImage', 'JPEG Image'), ext: '.jpg' },

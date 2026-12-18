@@ -50,6 +50,12 @@ pub enum ExportFormat {
     Rtf,
     Html,
     Unicode,
+    /// Enhanced Metafile, as JSesh 7.11's "Export as EMF".
+    Emf,
+    /// Placeable Windows Metafile, as JSesh 7.11's "Export as WMF".
+    Wmf,
+    /// Macintosh PICT 2, as JSesh 7.11's "Export as MacPict".
+    MacPict,
 }
 
 impl ExportFormat {
@@ -62,6 +68,9 @@ impl ExportFormat {
             Self::Rtf => "rtf",
             Self::Html => "html",
             Self::Unicode => "txt",
+            Self::Emf => "emf",
+            Self::Wmf => "wmf",
+            Self::MacPict => "pct",
         }
     }
 
@@ -74,6 +83,9 @@ impl ExportFormat {
             Self::Rtf => "application/rtf",
             Self::Html => "text/html; charset=utf-8",
             Self::Unicode => "text/plain; charset=utf-8",
+            Self::Emf => "image/emf",
+            Self::Wmf => "image/wmf",
+            Self::MacPict => "image/x-pict",
         }
     }
 
@@ -86,6 +98,9 @@ impl ExportFormat {
             "rtf" => Some(Self::Rtf),
             "html" | "htm" => Some(Self::Html),
             "txt" | "unicode" | "utf8" => Some(Self::Unicode),
+            "emf" => Some(Self::Emf),
+            "wmf" => Some(Self::Wmf),
+            "pct" | "pict" | "macpict" => Some(Self::MacPict),
             _ => None,
         }
     }
@@ -305,6 +320,34 @@ impl Default for EpsExportOptions {
     }
 }
 
+/// Options of the EMF, WMF and Mac PICT exports. As in JSesh 7.11, the
+/// picture is the text at `scale` (or with quadrats `cadrat_height` points
+/// high), on a white background, with no margin.
+#[derive(Debug, Clone)]
+pub struct MetafileExportOptions {
+    pub scale: f64,
+    pub cadrat_height: Option<f64>,
+    pub style: Option<JSeshStyle>,
+    pub font_preferences: Option<FontPreferences>,
+    pub justified: Option<bool>,
+    pub philology_is_sign: bool,
+    pub dialect: MdcDialect,
+}
+
+impl Default for MetafileExportOptions {
+    fn default() -> Self {
+        Self {
+            scale: 1.0,
+            cadrat_height: None,
+            style: None,
+            font_preferences: None,
+            justified: None,
+            philology_is_sign: true,
+            dialect: MdcDialect::Other,
+        }
+    }
+}
+
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum RtfExportMode {
     OneLargePicture,
@@ -348,6 +391,7 @@ pub struct ExportOptions {
     pub pdf: PdfExportOptions,
     pub eps: EpsExportOptions,
     pub rtf: RtfExportOptions,
+    pub metafile: MetafileExportOptions,
     pub unicode: MdCToUnicodeOptions,
 }
 
@@ -646,6 +690,97 @@ pub fn export_model_to_eps_with_glyphs(
     )
 }
 
+/// Exports a text as an EMF, WMF or Mac PICT picture (`format` must be one
+/// of them).
+pub fn export_to_metafile(
+    mdc: &str,
+    format: ExportFormat,
+    options: &MetafileExportOptions,
+) -> Result<Vec<u8>, String> {
+    export_to_metafile_with_glyphs(mdc, format, options, None)
+}
+
+pub fn export_to_metafile_with_glyphs(
+    mdc: &str,
+    format: ExportFormat,
+    options: &MetafileExportOptions,
+    glyphs: Option<&dyn GlyphProvider>,
+) -> Result<Vec<u8>, String> {
+    let text = parse_mdc_structural_with_options(mdc, options.dialect, options.philology_is_sign)
+        .map_err(|e| format!("{e:?}"))?;
+    export_model_to_metafile_with_glyphs(&text, format, options, glyphs)
+}
+
+pub fn export_model_to_metafile(
+    text: &HieroglyphicText,
+    format: ExportFormat,
+    options: &MetafileExportOptions,
+) -> Result<Vec<u8>, String> {
+    export_model_to_metafile_with_glyphs(text, format, options, None)
+}
+
+pub fn export_model_to_metafile_with_glyphs(
+    text: &HieroglyphicText,
+    format: ExportFormat,
+    options: &MetafileExportOptions,
+    glyphs: Option<&dyn GlyphProvider>,
+) -> Result<Vec<u8>, String> {
+    if !matches!(format, ExportFormat::Emf | ExportFormat::Wmf | ExportFormat::MacPict) {
+        return Err(format!("{} is not a metafile format", format.extension()));
+    }
+    // `ExportData.getExportedMdC()`, which EMF keeps as its description.
+    let comment = to_mdc(text);
+    with_laid_out_text_with_glyphs_and_style(
+        text,
+        &text.metadata.header_properties,
+        options.style.as_ref(),
+        options.font_preferences.as_ref(),
+        glyphs,
+        |style| {
+            if let Some(j) = options.justified {
+                style.options.justified = j;
+            }
+        },
+        |laid_out| Ok(render_laid_out_to_metafile(laid_out, format, options, &comment, None)),
+    )
+}
+
+/// As [export_model_to_metafile_with_glyphs], and the drawing calls made, as
+/// [crate::metafile::Recorder] writes them down. For comparing with JSesh.
+#[doc(hidden)]
+pub fn trace_model_to_metafile(
+    text: &HieroglyphicText,
+    format: ExportFormat,
+    options: &MetafileExportOptions,
+    glyphs: Option<&dyn GlyphProvider>,
+) -> Result<(Vec<u8>, String), String> {
+    let comment = to_mdc(text);
+    let log = std::rc::Rc::new(std::cell::RefCell::new(String::new()));
+    let bytes = with_laid_out_text_with_glyphs_and_style(
+        text,
+        &text.metadata.header_properties,
+        options.style.as_ref(),
+        options.font_preferences.as_ref(),
+        glyphs,
+        |style| {
+            if let Some(j) = options.justified {
+                style.options.justified = j;
+            }
+        },
+        |laid_out| {
+            Ok(render_laid_out_to_metafile(
+                laid_out,
+                format,
+                options,
+                &comment,
+                Some(log.clone()),
+            ))
+        },
+    )?;
+    let log = log.borrow().clone();
+    Ok((bytes, log))
+}
+
 pub fn export_to_rtf(mdc: &str, options: &RtfExportOptions) -> Result<String, String> {
     export_to_rtf_with_glyphs(mdc, options, None)
 }
@@ -727,6 +862,9 @@ pub fn export_mdc_with_glyphs(
         }
         ExportFormat::Html => {
             export_to_html_with_glyphs(mdc, &options.svg, glyphs).map(|s| s.into_bytes())
+        }
+        ExportFormat::Emf | ExportFormat::Wmf | ExportFormat::MacPict => {
+            export_to_metafile_with_glyphs(mdc, format, &options.metafile, glyphs)
         }
         ExportFormat::Unicode => MdCToUnicodeConverter::with_options(options.unicode)
             .convert_mdc_to_unicode(mdc)
@@ -2228,6 +2366,30 @@ impl RasterCanvas {
         if size <= 0.5 || color.a == 0 || text.is_empty() {
             return;
         }
+        let (outline_segments, fallback_rects) =
+            text_outline(text, x, baseline_y, size, family, bold, italic);
+        if !outline_segments.is_empty() {
+            let subpaths = flatten_subpaths(&outline_segments);
+            self.fill_subpaths(&subpaths, color, false);
+        }
+        if !fallback_rects.is_empty() {
+            self.fill_subpaths(&fallback_rects, color, false);
+        }
+    }
+}
+
+/// The outline of a line of text, as the system fonts draw it: the glyph
+/// outlines, and squares of a 5×7 bitmap font for the characters no font
+/// has.
+fn text_outline(
+    text: &str,
+    x: f64,
+    baseline_y: f64,
+    size: f64,
+    family: &str,
+    bold: bool,
+    italic: bool,
+) -> (Vec<PathSegment>, Vec<Subpath>) {
         let cache = SystemFontCache::global();
         let primary_id = cache.resolve_face(family, bold, italic);
         let primary_data = primary_id.and_then(|id| cache.face_data(id));
@@ -2330,14 +2492,7 @@ impl RasterCanvas {
             cursor_x += 6.0 * px_scale;
         }
 
-        if !outline_segments.is_empty() {
-            let subpaths = flatten_subpaths(&outline_segments);
-            self.fill_subpaths(&subpaths, color, false);
-        }
-        if !fallback_rects.is_empty() {
-            self.fill_subpaths(&fallback_rects, color, false);
-        }
-    }
+    (outline_segments, fallback_rects)
 }
 
 struct SystemFontCache {
@@ -3091,6 +3246,230 @@ fn render_laid_out_to_eps(laid_out: &LaidOutText<'_>, options: &EpsExportOptions
 
     eps.push_str("grestore\n%%Trailer\n%%EOF\n");
     eps
+}
+
+/// Draws a text as JSesh 7.11's `SelectionExporter` does: a picture the size
+/// of the scaled view, cleared to white, then the view drawn at the export
+/// scale. Strokes are given to the format as strokes: EMF and PICT turn them
+/// into outlines (`BasicStroke.createStrokedShape`), WMF draws them with a
+/// pen.
+fn render_laid_out_to_metafile(
+    laid_out: &LaidOutText<'_>,
+    format: ExportFormat,
+    options: &MetafileExportOptions,
+    comment: &str,
+    trace: Option<std::rc::Rc<std::cell::RefCell<String>>>,
+) -> Vec<u8> {
+    use crate::awt_geom::stroker::{CAP_BUTT, CAP_SQUARE};
+    use crate::awt_geom::{WIND_EVEN_ODD, WIND_NON_ZERO};
+    use crate::metafile::{
+        EmfGraphics, MetafileGraphics, PictGraphics, Rgb, Shape, Stroke, WmfGraphics,
+    };
+
+    let scene = SceneCollector::collect(laid_out);
+    let scale = match options.cadrat_height {
+        Some(h) if laid_out.style.geometry.standard_sign_height > 0.0 => {
+            h / laid_out.style.geometry.standard_sign_height
+        }
+        _ => options.scale,
+    }
+    .max(0.05);
+    let width = scene.width * scale;
+    let height = scene.height * scale;
+    let mut g: Box<dyn MetafileGraphics> = match format {
+        ExportFormat::Emf => Box::new(EmfGraphics::new(width, height, Some("JSesh"), Some(comment))),
+        ExportFormat::Wmf => Box::new(WmfGraphics::new(width, height)),
+        _ => Box::new(PictGraphics::new()),
+    };
+    if let Some(log) = trace {
+        log.borrow_mut().push_str(&format!(
+            "N {} {width:?} {height:?} {}\n",
+            format.extension(),
+            comment.bytes().map(|b| format!("{b:02x}")).collect::<String>()
+        ));
+        g = Box::new(crate::metafile::Recorder::new(g, log));
+    }
+    let rgb = |c: Rgba| Rgb::new(c.r, c.g, c.b);
+    g.set_color(rgb(Rgba::parse(&laid_out.style.painting.black_color)));
+    g.set_background(Rgb::WHITE);
+    g.clear_rect(0, 0, width as i32 + 1, height as i32 + 1);
+    g.scale(scale, scale);
+
+    for cmd in &scene.commands {
+        match cmd {
+            DrawCmd::FillPath {
+                segments,
+                color,
+                even_odd,
+            } => {
+                if color.a == 0 || segments.is_empty() {
+                    continue;
+                }
+                let segs = awt_segments(segments);
+                g.set_color(rgb(*color));
+                g.fill(&Shape::Path {
+                    segments: &segs,
+                    winding_rule: if *even_odd { WIND_EVEN_ODD } else { WIND_NON_ZERO },
+                });
+            }
+            DrawCmd::StrokePath {
+                segments,
+                color,
+                width,
+                cap_square,
+                dashed,
+                ..
+            } => {
+                if color.a == 0 || segments.is_empty() {
+                    continue;
+                }
+                let mut segs = awt_segments(segments);
+                if let Some((on, off)) = dashed {
+                    segs = dash_segments(&segs, *on, *off);
+                }
+                g.set_color(rgb(*color));
+                g.set_stroke(Stroke {
+                    width: *width as f32,
+                    cap: if *cap_square { CAP_SQUARE } else { CAP_BUTT },
+                });
+                g.draw(&Shape::Path {
+                    segments: &segs,
+                    winding_rule: WIND_NON_ZERO,
+                });
+            }
+            DrawCmd::Text {
+                text,
+                x,
+                y,
+                size,
+                family,
+                bold,
+                italic,
+                color,
+            } => {
+                if *size <= 0.5 || color.a == 0 || text.is_empty() {
+                    continue;
+                }
+                let (outline, fallback) = text_outline(text, *x, *y, *size, family, *bold, *italic);
+                let mut segs = awt_segments(&outline);
+                for sub in &fallback {
+                    for (i, &(px, py)) in sub.points.iter().enumerate() {
+                        segs.push(awt_segment(
+                            if i == 0 {
+                                crate::awt_geom::curve::SEG_MOVETO
+                            } else {
+                                crate::awt_geom::curve::SEG_LINETO
+                            },
+                            &[px, py],
+                        ));
+                    }
+                    segs.push(awt_segment(crate::awt_geom::curve::SEG_CLOSE, &[]));
+                }
+                if segs.is_empty() {
+                    continue;
+                }
+                g.set_color(rgb(*color));
+                g.fill(&Shape::Path {
+                    segments: &segs,
+                    winding_rule: WIND_NON_ZERO,
+                });
+            }
+        }
+    }
+    g.finish()
+}
+
+fn awt_segment(kind: i32, coords: &[f64]) -> crate::awt_geom::Segment {
+    let mut c = [0.0; 6];
+    c[..coords.len()].copy_from_slice(coords);
+    crate::awt_geom::Segment { kind, coords: c }
+}
+
+/// A path as `Path2D.Double.getPathIterator(null)` gives it, once built
+/// with `moveTo`, `lineTo`… (which drops a `moveTo` followed by another one,
+/// and a repeated `closePath`).
+fn awt_segments(segments: &[PathSegment]) -> Vec<crate::awt_geom::Segment> {
+    let mut path = crate::awt_geom::Path2D::new_double(crate::awt_geom::WIND_NON_ZERO);
+    for s in segments {
+        let _ = match *s {
+            PathSegment::M(x, y) => {
+                path.move_to(x, y);
+                Ok(())
+            }
+            PathSegment::L(x, y) => path.line_to(x, y),
+            PathSegment::Q(a, b, x, y) => path.quad_to(a, b, x, y),
+            PathSegment::C(a, b, c, d, x, y) => path.curve_to(a, b, c, d, x, y),
+            PathSegment::Z => path.close_path(),
+        };
+    }
+    path.segments()
+}
+
+
+/// Cuts a path into dashes `on` long, `off` apart (curves flattened first),
+/// as a `BasicStroke` dash array `{on, off}` would.
+fn dash_segments(
+    segments: &[crate::awt_geom::Segment],
+    on: f64,
+    off: f64,
+) -> Vec<crate::awt_geom::Segment> {
+    use crate::awt_geom::curve::{SEG_CLOSE, SEG_LINETO, SEG_MOVETO};
+    if on <= 0.0 || off < 0.0 {
+        return segments.to_vec();
+    }
+    let flat = crate::awt_geom::path::flatten(segments, 0.05, 10);
+    let mut out = Vec::new();
+    let (mut cx, mut cy, mut sx, mut sy) = (0.0, 0.0, 0.0, 0.0);
+    // Position in the dash pattern, and whether the pen is down.
+    let mut phase = 0.0;
+    let mut drawing = true;
+    let mut pen_at: Option<(f64, f64)> = None;
+    for seg in &flat {
+        let (tx, ty) = match seg.kind {
+            SEG_MOVETO => {
+                cx = seg.coords[0];
+                cy = seg.coords[1];
+                sx = cx;
+                sy = cy;
+                phase = 0.0;
+                drawing = true;
+                pen_at = None;
+                continue;
+            }
+            SEG_LINETO => (seg.coords[0], seg.coords[1]),
+            SEG_CLOSE => (sx, sy),
+            _ => continue,
+        };
+        let len = ((tx - cx).powi(2) + (ty - cy).powi(2)).sqrt();
+        let mut done = 0.0;
+        while done < len {
+            let period = if drawing { on } else { off };
+            let step = (period - phase).min(len - done);
+            let t0 = done / len;
+            let t1 = (done + step) / len;
+            if drawing {
+                let a = (cx + (tx - cx) * t0, cy + (ty - cy) * t0);
+                let b = (cx + (tx - cx) * t1, cy + (ty - cy) * t1);
+                if pen_at != Some(a) {
+                    out.push(awt_segment(SEG_MOVETO, &[a.0, a.1]));
+                }
+                out.push(awt_segment(SEG_LINETO, &[b.0, b.1]));
+                pen_at = Some(b);
+            }
+            done += step;
+            phase += step;
+            if phase >= period {
+                phase = 0.0;
+                drawing = !drawing;
+                if !drawing {
+                    pen_at = None;
+                }
+            }
+        }
+        cx = tx;
+        cy = ty;
+    }
+    out
 }
 
 #[allow(clippy::too_many_arguments)]
