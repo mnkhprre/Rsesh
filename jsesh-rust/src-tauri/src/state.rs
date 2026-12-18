@@ -321,7 +321,7 @@ pub(crate) fn open_new_document_window(app: &tauri::AppHandle) -> Result<String,
         &label,
         tauri::WebviewUrl::App("index.html".into()),
     )
-    .title("untitled - JSesh")
+    .title("untitled - Rsesh")
     .inner_size(1100.0, 760.0)
     .resizable(true);
     builder.build().map_err(|e| e.to_string())?;

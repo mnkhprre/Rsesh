@@ -195,6 +195,7 @@
       v-if="showAbout"
       :app-version="appVersion"
       @close="showAbout = false"
+      @open-url="openExternalUrl"
     />
 
     <!-- Preferences -->
@@ -973,7 +974,7 @@ const confirmDiscardChanges = async () => {
 const updateNativeWindowTitle = () => {
   if (!isTauri()) return
   const marker = isDirty.value ? ' *' : ''
-  getCurrentWindow().setTitle(`${docName.value}${marker} - JSesh`).catch(error => {
+  getCurrentWindow().setTitle(`${docName.value}${marker} - Rsesh`).catch(error => {
     console.error('Unable to update window title:', error)
   })
 }
@@ -2122,7 +2123,7 @@ const executeMergedExport = async (opts, explicitPath = '') => {
       URL.revokeObjectURL(a.href)
     } else if (opts.format === 'html') {
       const svg = await renderMdcToSvg(source, Math.round((opts.cadratHeight || 18) * (opts.scale || 1)))
-      const html = `<!DOCTYPE html><html lang="en"><head><meta charset="utf-8"><title>${docName.value || 'JSesh'}</title></head><body>${svg}</body></html>`
+      const html = `<!DOCTYPE html><html lang="en"><head><meta charset="utf-8"><title>${docName.value || 'Rsesh'}</title></head><body>${svg}</body></html>`
       const a = document.createElement('a')
       a.href = URL.createObjectURL(new Blob([html], { type: 'text/html;charset=utf-8' }))
       a.download = `${docName.value || 'document'}.html`

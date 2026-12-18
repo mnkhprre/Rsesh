@@ -404,7 +404,7 @@
         <button @click="$emit('execute-command', 'help.documentation')">{{ t('help.documentation.text', 'JSesh Documentation') }}</button>
         <button @click="$emit('execute-command', 'help.tutorials')">{{ t('help.tutorials.text', 'Tutorials') }}</button>
         <button @click="$emit('execute-command', 'help.menu_guide')">{{ t('help.menuChanges.text', 'Where Did My Menu Go?') }}</button>
-        <button @click="$emit('execute-command', 'help.about')">{{ t('chrome.help.about', 'About JSesh') }}</button>
+        <button @click="$emit('execute-command', 'help.about')">{{ t('chrome.help.about', 'About Rsesh') }}</button>
       </div>
     </div>
 

@@ -766,10 +766,14 @@ body {
 /* Dialogs */
 .about-backdrop { position: fixed; inset: 0; z-index: 100; display: grid; place-items: center; padding: 20px; background: rgba(15, 23, 42, 0.42); }
 .about-dialog { position: relative; width: min(520px, 100%); padding: 28px 32px 24px; border: 1px solid #d0d5dd; border-radius: 8px; background: #ffffff; box-shadow: 0 16px 40px rgba(15, 23, 42, 0.22); color: #1f2328; }
-.about-brand { margin-bottom: 10px; color: #5a3a1a; font-size: 28px; font-weight: 700; letter-spacing: 0.04em; }
-.about-dialog h2 { margin-bottom: 5px; font-size: 19px; }
+.about-header { display: flex; align-items: center; gap: 16px; margin-bottom: 6px; }
+.about-icon { flex: none; width: 72px; height: 72px; }
+.about-dialog .about-brand { margin: 0; color: #5a3a1a; font-size: 28px; font-weight: 700; letter-spacing: 0.04em; }
+.about-dialog .about-subtitle { margin-top: 2px; color: #a8461b; font-size: 14px; font-weight: 600; }
+.about-dialog .about-unofficial { padding: 8px 10px; border-left: 3px solid #c2551f; border-radius: 3px; background: #fbf1ea; font-size: 13px; }
+.about-links { display: flex; flex-wrap: wrap; gap: 0 18px; }
 .about-dialog p { margin-top: 10px; line-height: 1.5; }
-.about-dialog .about-version { margin-top: 0; color: #5f6672; font-size: 12px; }
+.about-dialog .about-version { margin-top: 2px; color: #5f6672; font-size: 12px; }
 .about-dialog a { display: inline-block; margin-top: 12px; color: #2563eb; }
 .about-close { position: absolute; top: 8px; right: 10px; width: 30px; height: 30px; border: 0; border-radius: 4px; background: transparent; color: #5f6672; cursor: pointer; font-size: 20px; }
 .about-done { display: block; min-width: 90px; margin: 22px 0 0 auto; padding: 6px 16px; border: 1px solid #6b9ef2; border-radius: 5px; background: #e7f0fe; color: #164ea8; cursor: pointer; }
@@ -1164,6 +1168,9 @@ body {
   color: #dfe1e5;
   border-color: #43454a;
 }
+.theme-dark .about-dialog .about-brand { color: #e2b98c; }
+.theme-dark .about-dialog .about-subtitle { color: #ec8a55; }
+.theme-dark .about-dialog .about-unofficial { background: #3a2a22; border-left-color: #d06a35; }
 .theme-dark .about-done { background: #274472; border-color: #4c82d6; color: #e8f1ff; }
 .theme-dark .about-close { color: #9da0a8; }
 .theme-dark .about-close:hover { background: #393b40; color: #dfe1e5; }

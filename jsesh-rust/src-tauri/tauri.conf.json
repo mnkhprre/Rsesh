@@ -1,6 +1,6 @@
 {
   "$schema": "https://schema.tauri.app/config/2",
-  "productName": "JSesh Rust Port",
+  "productName": "Rsesh",
   "version": "0.1.0",
   "identifier": "com.jsesh.rust",
   "build": {
@@ -12,7 +12,7 @@
     "withGlobalTauri": true,
     "windows": [
       {
-        "title": "JSesh Rust Port",
+        "title": "Rsesh",
         "width": 800,
         "height": 600,
         "resizable": true,
@@ -35,6 +35,11 @@
     ],
     "android": {
       "debugApplicationIdSuffix": ".debug"
+    },
+    "macOS": {
+      "files": {
+        "Resources/Assets.car": "icons/Assets.car"
+      }
     }
   }
 }

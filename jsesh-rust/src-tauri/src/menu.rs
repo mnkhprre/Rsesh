@@ -1326,7 +1326,7 @@ pub fn build_app_menu_for_locale(
         .separator()
         .item(&MenuItemBuilder::with_id("help.menu_guide", t("help.menuChanges.text", "Where Did My Menu Go?")).build(app)?)
         .separator()
-        .item(&MenuItemBuilder::with_id("help.about", t("chrome.help.about", "About JSesh")).build(app)?)
+        .item(&MenuItemBuilder::with_id("help.about", t("chrome.help.about", "About Rsesh")).build(app)?)
         .build()?;
 
     MenuBuilder::new(app)

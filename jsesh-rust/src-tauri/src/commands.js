@@ -247,7 +247,7 @@ export const COMMAND_CATALOG = [
   { id: 'help.documentation', label: 'JSesh Documentation', labelKey: 'help.documentation.text', menuPath: 'Help ▸ JSesh Documentation', menuPathParts: [M_HELP, { key: 'help.documentation.text', fallback: 'JSesh Documentation' }], shortcut: '', oldPaths: ['Help ▸ JSesh Documentation'], keywords: ['docs', 'manual', 'web'] },
   { id: 'help.tutorials', label: 'Tutorials', labelKey: 'help.tutorials.text', menuPath: 'Help ▸ Tutorials', menuPathParts: [M_HELP, { key: 'help.tutorials.text', fallback: 'Tutorials' }], shortcut: '', oldPaths: ['Help ▸ Tutorials'], keywords: ['guide', 'learning', 'web'] },
   { id: 'help.menu_guide', label: 'Where Did My Menu Go?', labelKey: 'help.menuChanges.text', menuPath: 'Help ▸ Where Did My Menu Go?', menuPathParts: [M_HELP, { key: 'help.menuChanges.text', fallback: 'Where Did My Menu Go?' }], shortcut: '', oldPaths: [], keywords: ['migration', 'old menu', 'help'] },
-  { id: 'help.about', label: 'About JSesh', labelKey: 'chrome.help.about', menuPath: 'Help ▸ About JSesh', menuPathParts: [M_HELP, { key: 'chrome.help.about', fallback: 'About JSesh' }], shortcut: '', oldPaths: ['Help ▸ About'], keywords: ['version', 'license'] },
+  { id: 'help.about', label: 'About Rsesh', labelKey: 'chrome.help.about', menuPath: 'Help ▸ About Rsesh', menuPathParts: [M_HELP, { key: 'chrome.help.about', fallback: 'About Rsesh' }], shortcut: '', oldPaths: ['Help ▸ About'], keywords: ['version', 'license'] },
 ]
 
 export function filterCommands(query, t, tNoColon) {
