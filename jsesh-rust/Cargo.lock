@@ -164,6 +164,7 @@ version = "0.1.0"
 dependencies = [
  "fontdb",
  "i_overlay",
+ "roxmltree",
  "serde",
  "serde_json",
  "ttf-parser",

@@ -9,6 +9,8 @@
 //! - `api`: convenience functions used by Tauri/frontend
 
 pub mod api;
+pub mod awt_geom;
+pub mod svg_sign_source;
 pub mod base64;
 pub mod bezier;
 pub mod document_preferences;

@@ -95,7 +95,40 @@ fn embedded_signs_to_map_round_trips() {
         .iter()
         .find(|(k, _)| k == "JSesh_embedded_sign_sign1")
         .unwrap();
-    assert_eq!(entry.1, format!("- v0 - {svg} {rendering}"));
+    // Like Java, the rendering is computed again from the SVG when saving.
+    let java_rendering = base64::encode(
+        br#"{"w":0,"h":0,"d":"","zones":[[0,0,0,0,"ec"],[0,0,0,0,"st"],[0,0,0,19,"cb"]]}"#,
+    );
+    assert_ne!(rendering, java_rendering);
+    assert_eq!(entry.1, format!("- v0 - {svg} {java_rendering}"));
     let back = embedded_signs_from_map(&map);
-    assert_eq!(back, signs);
+    let mut expected = signs.clone();
+    expected.signs[0].rendering = java_rendering;
+    assert_eq!(back, expected);
+}
+
+#[test]
+fn embedded_signs_to_map_sorts_keys_like_java_tree_map() {
+    let svg = base64::encode(b"<svg/>");
+    let sign = |code: &str| EmbeddedSign {
+        code: code.to_string(),
+        variant_of: None,
+        description: String::new(),
+        svg: svg.clone(),
+        rendering: String::new(),
+    };
+    let signs = EmbeddedSigns {
+        max_id: 10,
+        signs: vec![sign("sign2"), sign("sign9"), sign("sign10")],
+    };
+    let keys: Vec<String> = embedded_signs_to_map(&signs).into_iter().map(|(k, _)| k).collect();
+    assert_eq!(
+        keys,
+        [
+            "JSesh_embedded_sign_sign10",
+            "JSesh_embedded_sign_sign2",
+            "JSesh_embedded_sign_sign9",
+            "JSesh_max_embedded_sign_id",
+        ]
+    );
 }

@@ -426,9 +426,10 @@ mod tests {
             header_index(jsesh_rust::SIGN_ID_MAX_KEY)
                 < header_index("JSesh_max_embedded_sign_id")
         );
+        // Like Java's `TreeMap`: the signs before the maximum id.
         assert!(
-            header_index("JSesh_max_embedded_sign_id")
-                < header_index("JSesh_embedded_sign_sign1")
+            header_index("JSesh_embedded_sign_sign1")
+                < header_index("JSesh_max_embedded_sign_id")
         );
         assert!(updated.ends_with("A1-G17"));
 
@@ -857,7 +858,7 @@ mod tests {
         assert!(!quick_pdf.contains("/MediaBox [0 0 595.28 841.89]"));
 
         // Embedded signs add/update/count/export-all
-        let svg = r#"<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 12 18"><rect x="0" y="0" width="12" height="18"/></svg>"#;
+        let svg = r#"<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 12 18"><path d="M 0 0 H 12 V 18 H 0 Z"/></svg>"#;
         let added = add_embedded_sign_from_svg_bytes_helper(
             "++JSesh_Info 2.0 +s\nsign1-A1-sign1\n",
             svg.as_bytes(),
@@ -1257,7 +1258,7 @@ mod tests {
         assert!(settings_updated.contains("++JSesh_custom_prop foo +s"));
         assert!(settings_updated.contains("++JSesh_dir rl +s"));
 
-        let svg = r#"<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 12 18"><rect x="0" y="0" width="12" height="18"/></svg>"#;
+        let svg = r#"<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 12 18"><path d="M 0 0 H 12 V 18 H 0 Z"/></svg>"#;
         let added = add_embedded_sign_from_svg_bytes_helper(
             original,
             svg.as_bytes(),

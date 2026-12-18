@@ -62,42 +62,45 @@ pub struct EmbeddedSignRendering {
     pub zones: Vec<Option<(f64, f64, f64, f64, String)>>,
 }
 
-/// Convert a `LigatureZone` to the embedded-sign `[x, y, w, h, gravity]` tuple.
-fn embedded_zone(zone: crate::glyphs::LigatureZone) -> (f64, f64, f64, f64, String) {
-    let horizontal = match zone.horizontal_gravity {
-        crate::glyphs::HorizontalGravity::Start => 's',
-        crate::glyphs::HorizontalGravity::Center => 'c',
-        crate::glyphs::HorizontalGravity::End => 'e',
-    };
-    let vertical = match zone.vertical_gravity {
-        crate::glyphs::VerticalGravity::Top => 't',
-        crate::glyphs::VerticalGravity::Center => 'c',
-        crate::glyphs::VerticalGravity::Bottom => 'b',
-    };
-    let gravity = [horizontal, vertical].into_iter().collect();
-    (zone.x, zone.y, zone.width, zone.height, gravity)
+/// The `renderingData` JSON of a sign drawn in `svg_bytes`, byte for byte as
+/// Java JSesh writes it (`EmbeddedSignShapes.renderingData`). Like Java, an
+/// SVG which can't be read gives a 14×14 square; see [`check_svg`].
+///
+/// The result only depends on the SVG, and is computed at each save, so it
+/// is kept in memory.
+pub fn rendering_json_from_svg(svg_bytes: &[u8]) -> Result<String, String> {
+    use std::collections::HashMap;
+    use std::sync::{Mutex, OnceLock};
+    static CACHE: OnceLock<Mutex<HashMap<Vec<u8>, String>>> = OnceLock::new();
+    let cache = CACHE.get_or_init(|| Mutex::new(HashMap::new()));
+    if let Some(json) = cache.lock().ok().and_then(|c| c.get(svg_bytes).cloned()) {
+        return Ok(json);
+    }
+    let json = crate::svg_sign_source::rendering_data(svg_bytes)?;
+    if let Ok(mut c) = cache.lock() {
+        if c.len() >= 512 {
+            c.clear();
+        }
+        c.insert(svg_bytes.to_vec(), json.clone());
+    }
+    Ok(json)
 }
 
-/// Build a `renderingData` cache from SVG bytes using Java `ShapeChar` scaling.
+/// Build a `renderingData` cache from SVG bytes, as Java JSesh does.
 pub fn rendering_data_from_svg(svg_bytes: &[u8]) -> Result<EmbeddedSignRendering, String> {
-    let (shape, w, h) = crate::sign_import::svg_bytes_to_shape_and_size_java(svg_bytes)?;
-    let contours = crate::render::geometry::contours_from_path(&shape.d);
-    let fill_rule = if shape.even_odd {
-        i_overlay::core::fill_rule::FillRule::EvenOdd
-    } else {
-        i_overlay::core::fill_rule::FillRule::NonZero
-    };
-    let zone_builder =
-        crate::ligature_zone_builder::LigatureZoneBuilder::new(contours, w, h, fill_rule);
-    let zones = (0..3)
-        .map(|index| zone_builder.get_ligature_area(index).map(embedded_zone))
-        .collect();
-    Ok(EmbeddedSignRendering {
-        w,
-        h,
-        d: shape.d,
-        zones,
-    })
+    let json = rendering_json_from_svg(svg_bytes)?;
+    serde_json::from_str(&json).map_err(|e| format!("Bad embedded sign rendering: {e}"))
+}
+
+/// Checks that some SVG data holds a sign drawing
+/// (`EmbeddedSignShapes.checkSvg`): it must be readable, and its drawing
+/// must have a width and a height.
+pub fn check_svg(svg_bytes: &[u8]) -> Result<(), String> {
+    let (shape, failed) = crate::svg_sign_source::svg_sign_shape(svg_bytes);
+    if failed || !(shape.bbox[2] > 0.0) || !(shape.bbox[3] > 0.0) {
+        return Err("Can't read a sign drawing in this SVG file".to_string());
+    }
+    Ok(())
 }
 
 /// The number of an embedded sign code (`12` for `sign12`), if it is one.
@@ -170,7 +173,8 @@ pub fn embedded_signs_from_map(properties: &[(String, String)]) -> EmbeddedSigns
     }
 }
 
-/// The header properties of embedded signs (empty if there has never been one).
+/// The header properties of embedded signs (empty if there has never been
+/// one), in the order Java JSesh writes them.
 pub fn embedded_signs_to_map(signs: &EmbeddedSigns) -> Vec<(String, String)> {
     let mut result: Vec<(String, String)> = Vec::new();
     if signs.max_id > 0 {
@@ -183,14 +187,24 @@ pub fn embedded_signs_to_map(signs: &EmbeddedSigns) -> Vec<(String, String)> {
             crate::base64::encode(s.description.as_bytes())
         };
         let variant_of = s.variant_of.clone().unwrap_or_else(|| NONE.to_string());
+        // Like Java, the rendering is computed again from the SVG at each save.
+        let (svg, rendering) = match crate::base64::decode(&s.svg) {
+            Some(svg_bytes) => (
+                crate::base64::encode(&svg_bytes),
+                rendering_json_from_svg(&svg_bytes)
+                    .map(|json| crate::base64::encode(json.as_bytes()))
+                    .unwrap_or_else(|_| s.rendering.clone()),
+            ),
+            None => (s.svg.clone(), s.rendering.clone()),
+        };
         result.push((
             format!("{SIGN_PREFIX}{}", s.code),
-            format!(
-                "{variant_of} {EMBEDDED_SIGN_FORMAT_VERSION} {description} {} {}",
-                s.svg, s.rendering
-            ),
+            format!("{variant_of} {EMBEDDED_SIGN_FORMAT_VERSION} {description} {svg} {rendering}"),
         ));
     }
+    // `EmbeddedSignsHeaderCodec.toHeader` returns a `TreeMap`: by key, so
+    // `sign10` comes before `sign2`, and the maximum id after the signs.
+    result.sort_by(|a, b| a.0.cmp(&b.0));
     result
 }
 
@@ -302,10 +316,8 @@ impl EmbeddedSigns {
                 if rendering.is_empty() {
                     let svg_bytes = embedded_sign_svg(sign);
                     if !svg_bytes.is_empty() {
-                        if let Ok(r) = rendering_data_from_svg(&svg_bytes) {
-                            if let Ok(json) = serde_json::to_string(&r) {
-                                rendering = crate::base64::encode(json.as_bytes());
-                            }
+                        if let Ok(json) = rendering_json_from_svg(&svg_bytes) {
+                            rendering = crate::base64::encode(json.as_bytes());
                         }
                     }
                 }
@@ -346,11 +358,10 @@ impl EmbeddedSigns {
                 return Err(format!("Invalid base Gardiner code: '{v}'"));
             }
         }
+        check_svg(svg_bytes)?;
+        let rendering_json = rendering_json_from_svg(svg_bytes)?;
         let code = next_embedded_sign_code(self);
         self.max_id += 1;
-        let rendering = rendering_data_from_svg(svg_bytes)?;
-        let rendering_json = serde_json::to_string(&rendering)
-            .map_err(|e| format!("Failed to encode embedded sign rendering: {e}"))?;
         let sign = EmbeddedSign {
             code,
             variant_of: cleaned_variant,
