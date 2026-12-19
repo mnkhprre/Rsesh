@@ -1,5 +1,8 @@
 # Rsesh — JSesh in Rust
 
+[![macOS universal DMG](https://github.com/mnkhprre/Rsesh/actions/workflows/macos-dmg.yml/badge.svg)](https://github.com/mnkhprre/Rsesh/actions/workflows/macos-dmg.yml)
+[![Latest release](https://img.shields.io/github/v/release/mnkhprre/Rsesh?label=download)](https://github.com/mnkhprre/Rsesh/releases/latest)
+
 Rsesh is an **unofficial** port of [JSesh](https://github.com/rosmord/jsesh), the Egyptian hieroglyphic editor, to Rust. The desktop application is built with [Tauri 2](https://tauri.app/) and Vue 3 and lives in [`jsesh-rust/`](jsesh-rust). The Java modules of JSesh remain in this repository as the reference implementation the port is tested against.
 
 - About JSesh itself: [the JSesh web site](https://jsesh.qenherkhopeshef.org/) and [its documentation](https://jseshdoc.qenherkhopeshef.org/en).
@@ -7,11 +10,27 @@ Rsesh is an **unofficial** port of [JSesh](https://github.com/rosmord/jsesh), th
 
 > **Unofficial port.** Rsesh is not developed, endorsed or supported by the authors of JSesh. Please report problems with Rsesh here, not to the JSesh project.
 
+![The Rsesh editor, with the sign palette and the text of Tutankhamun's mask](docs/screenshots/editor.jpg)
+
+## Download
+
+Download `Rsesh_<version>_universal.dmg` from the [latest release](https://github.com/mnkhprre/Rsesh/releases/latest). It runs on Apple silicon and Intel Macs.
+
+The application is not signed with an Apple Developer ID, so macOS refuses to open it the first time. Right-click Rsesh in the Applications folder and choose **Open**, or run:
+
+~~~bash
+xattr -dr com.apple.quarantine /Applications/Rsesh.app
+~~~
+
+Each change to the application on `master` is built by GitHub Actions and published as a new release, numbered `0.1.<build number>`.
+
 ## Features
 
 - Editing of hieroglyphic texts in Manuel de Codage (MdC), with the JSesh fonts, sign palette, glossary, search and sign-info editor.
 - Horizontal and vertical text, left-to-right and right-to-left.
-- Export to PDF, SVG, PNG and RTF.
+- Export to PDF, RTF, SVG, EPS, PNG, JPEG, HTML and Unicode text, and to **EMF, WMF and Mac PICT** for word processors: these three are written byte for byte as by the library JSesh 7.11 uses (jvectclipboard), for the same drawing.
+
+![The Export dialog, with the EMF, WMF and MacPict formats](docs/screenshots/export.jpg)
 - **File compatibility with JSesh 7.11:** `.gly` and `.hie` files are read as JSesh reads them, and saved byte for byte as JSesh 7.11 saves them — the header, and the Manuel de Codage of both untouched and edited documents. Embedded signs and numbered signs, which JSesh 7.11 does not know, are kept in extra header lines that it ignores.
 
 ## Building
@@ -29,6 +48,16 @@ cargo tauri build --bundles dmg    # build a macOS disk image
 ~~~
 
 The disk image is written to `jsesh-rust/src-tauri/target/release/bundle/dmg/`. It is not signed: on macOS, open the application the first time with right click → Open.
+
+To build the universal disk image (Apple silicon and Intel) as the release workflow does:
+
+~~~bash
+rustup target add aarch64-apple-darwin x86_64-apple-darwin
+cd jsesh-rust/src-tauri
+cargo tauri build --target universal-apple-darwin --bundles dmg
+~~~
+
+It is written to `jsesh-rust/src-tauri/target/universal-apple-darwin/release/bundle/dmg/`. The workflow is [`.github/workflows/macos-dmg.yml`](.github/workflows/macos-dmg.yml).
 
 ### Tests
 
