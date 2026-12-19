@@ -1,0 +1,121 @@
+# Builds a universal (Apple silicon + Intel) DMG of Rsesh and publishes it
+# as a GitHub release.
+#
+# Each run gets the next version number, 0.1.<run number>: the run number
+# of this workflow, which GitHub increases by one at every run. The version
+# goes into the app (CFBundleShortVersionString), the DMG name, a `vX.Y.Z`
+# tag and the release.
+#
+# The app is signed ad hoc, not with a Developer ID: on another Mac, macOS
+# says it can't check the app. Right-click it and choose Open, or run
+# `xattr -dr com.apple.quarantine /Applications/Rsesh.app`.
+
+name: macOS universal DMG
+
+on:
+  push:
+    branches: [master]
+    paths:
+      - "jsesh-rust/**"
+      - ".github/workflows/macos-dmg.yml"
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+concurrency:
+  group: macos-dmg
+  cancel-in-progress: false
+
+env:
+  CARGO_TERM_COLOR: always
+
+jobs:
+  dmg:
+    runs-on: macos-latest
+    timeout-minutes: 90
+    defaults:
+      run:
+        working-directory: jsesh-rust
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Version number
+        id: version
+        run: |
+          version="0.1.${{ github.run_number }}"
+          echo "version=$version" >> "$GITHUB_OUTPUT"
+          echo "Building Rsesh $version"
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+          cache-dependency-path: jsesh-rust/package-lock.json
+
+      - name: Rust toolchain for both architectures
+        run: |
+          rustup toolchain install stable --profile minimal
+          rustup default stable
+          rustup target add aarch64-apple-darwin x86_64-apple-darwin
+
+      - uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: jsesh-rust/src-tauri -> target
+          cache-bin: true
+
+      - name: Tauri CLI
+        run: cargo tauri --version || cargo install tauri-cli --version "^2" --locked
+
+      - name: Front-end dependencies
+        run: npm ci
+
+      - name: Build the universal DMG
+        run: |
+          config='{"version":"${{ steps.version.outputs.version }}","bundle":{"macOS":{"signingIdentity":"-"}}}'
+          # hdiutil sometimes fails with "Resource busy" on the runners: try again.
+          for attempt in 1 2 3; do
+            if cargo tauri build --target universal-apple-darwin --bundles dmg --config "$config"; then
+              exit 0
+            fi
+            echo "Build attempt $attempt failed, retrying"
+            hdiutil info | awk '/^\/dev\/disk/ && /rw\./ {print $1}' | xargs -r -n1 hdiutil detach -force || true
+            rm -f src-tauri/target/universal-apple-darwin/release/bundle/macos/rw.*.dmg
+          done
+          exit 1
+
+      - name: Check the DMG
+        id: dmg
+        run: |
+          dmg=$(ls src-tauri/target/universal-apple-darwin/release/bundle/dmg/*.dmg)
+          echo "path=jsesh-rust/$dmg" >> "$GITHUB_OUTPUT"
+          ls -lh "$dmg"
+          # Tauri removes the .app once the DMG is made: look inside the DMG.
+          mnt=$(mktemp -d)
+          hdiutil attach -nobrowse -readonly -mountpoint "$mnt" "$dmg"
+          app="$mnt/Rsesh.app"
+          archs=$(lipo -archs "$app/Contents/MacOS/"*)
+          echo "Architectures: $archs"
+          [[ "$archs" == *x86_64* && "$archs" == *arm64* ]]
+          test -f "$app/Contents/Resources/glyphs-data/glyph-index.json"
+          test -d "$app/Contents/Resources/jsesh-texts"
+          shown=$(/usr/libexec/PlistBuddy -c "Print :CFBundleShortVersionString" "$app/Contents/Info.plist")
+          echo "Version: $shown"
+          [[ "$shown" == "${{ steps.version.outputs.version }}" ]]
+          hdiutil detach "$mnt"
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: Rsesh-${{ steps.version.outputs.version }}-universal
+          path: ${{ steps.dmg.outputs.path }}
+          if-no-files-found: error
+
+      - name: Release
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          version=${{ steps.version.outputs.version }}
+          gh release create "v$version" "$GITHUB_WORKSPACE/${{ steps.dmg.outputs.path }}" \
+            --target "${{ github.sha }}" \
+            --title "Rsesh $version" \
+            --notes "Universal DMG (Apple silicon and Intel), built from ${{ github.sha }}. The app is signed ad hoc: on first launch, right-click it and choose Open."
