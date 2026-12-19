@@ -19,6 +19,12 @@ pub fn to_mdc_with_options(text: &HieroglyphicText, editorial_marks_as_sign: boo
     write_sequence(&text.top_items, editorial_marks_as_sign)
 }
 
+/// Serialize a sequence of top-level items (a part of a text) as
+/// [`to_mdc_with_options`] writes a text made of them.
+pub fn to_mdc_items(items: &[TopItem], editorial_marks_as_sign: bool) -> String {
+    write_sequence(items, editorial_marks_as_sign)
+}
+
 /// Serialize a single top-level item back to MDC.
 pub fn to_mdc_top_item(item: &TopItem) -> String {
     let mut out = String::new();

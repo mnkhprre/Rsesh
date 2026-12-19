@@ -67,6 +67,9 @@ pub struct RenderOptions<'a> {
     pub philology_is_sign: bool,
     /// MdC dialect used when parsing raw MdC text.
     pub dialect: MdcDialect,
+    /// Draw only the top-level items meeting this rectangle (see
+    /// [SvgOptions::visible_region]).
+    pub visible_region: Option<crate::render::view::Rect>,
 }
 
 impl<'a> Default for RenderOptions<'a> {
@@ -92,6 +95,7 @@ impl<'a> Default for RenderOptions<'a> {
             justified: None,
             philology_is_sign: true,
             dialect: MdcDialect::Other,
+            visible_region: None,
         }
     }
 }
@@ -208,20 +212,65 @@ pub fn lay_out_model<'a>(
     })
 }
 
+/// Lays out a text like [lay_out_model], reusing the views of a previous
+/// layout of the same text for the top items an edit left unchanged (see
+/// [layout::build_view_reusing]). `previous` is the view of the previous
+/// layout and the record this function returned with it.
+pub fn lay_out_model_reusing<'a>(
+    text: &HieroglyphicText,
+    style: JSeshStyle,
+    glyphs: &'a dyn GlyphProvider,
+    measurer: &'a dyn TextMeasurer,
+    previous: Option<(MDCView, layout::TopItemViewReuse)>,
+) -> Result<(LaidOutText<'a>, layout::TopItemViewReuse), String> {
+    let drawer = HieroglyphDrawer::new(glyphs)?;
+    let ctx = LayoutContext {
+        style: &style,
+        drawer: &drawer,
+        measurer,
+    };
+    let (view, reuse) = layout::build_view_reusing(text, &ctx, previous);
+    Ok((
+        LaidOutText {
+            style,
+            view,
+            drawer,
+            measurer,
+        },
+        reuse,
+    ))
+}
+
 pub fn draw_laid_out_text(laid_out: &LaidOutText<'_>, options: &RenderOptions<'_>) -> String {
     try_draw_laid_out_text(laid_out, options)
         .expect("valid sign annotation modifier configuration")
 }
 
-pub fn try_draw_laid_out_text(
-    laid_out: &LaidOutText<'_>,
+/// Draws as SVG a view laid out earlier with `style` (by [lay_out_model] or
+/// [lay_out_model_reusing]), without laying the text out again. The editor
+/// uses it to draw another part of the text when it scrolls.
+pub fn draw_view_to_svg(
+    view: &MDCView,
+    style: &JSeshStyle,
+    glyphs: &dyn GlyphProvider,
+    measurer: &dyn TextMeasurer,
     options: &RenderOptions<'_>,
 ) -> Result<String, String> {
+    let drawer = HieroglyphDrawer::new(glyphs)?;
     let scale = match options.cadrat_height {
-        Some(h) => Some(h / laid_out.style.geometry.standard_sign_height),
+        Some(h) => Some(h / style.geometry.standard_sign_height),
         None => options.scale,
     };
-    let svg_opts = SvgOptions {
+    let ctx = DrawContext {
+        style,
+        drawer: &drawer,
+        measurer,
+    };
+    svg::try_draw_svg(view, &ctx, &svg_options(options, scale))
+}
+
+fn svg_options<'o>(options: &'o RenderOptions<'_>, scale: Option<f64>) -> SvgOptions<'o> {
+    SvgOptions {
         scale,
         title: options.title.clone(),
         id_prefix: options.id_prefix.clone(),
@@ -237,7 +286,19 @@ pub fn try_draw_laid_out_text(
             SignAnnotations::Custom(c) => SignAnnotations::Custom(*c),
         }),
         mdc_metadata: options.mdc_metadata.clone(),
+        visible_region: options.visible_region,
+    }
+}
+
+pub fn try_draw_laid_out_text(
+    laid_out: &LaidOutText<'_>,
+    options: &RenderOptions<'_>,
+) -> Result<String, String> {
+    let scale = match options.cadrat_height {
+        Some(h) => Some(h / laid_out.style.geometry.standard_sign_height),
+        None => options.scale,
     };
+    let svg_opts = svg_options(options, scale);
     let ctx = DrawContext {
         style: &laid_out.style,
         drawer: &laid_out.drawer,
@@ -398,6 +459,7 @@ pub fn render_mdc_to_svg(source: &str, options: &RenderOptions<'_>) -> Result<St
         justified: options.justified,
         philology_is_sign: options.philology_is_sign,
         dialect: options.dialect,
+        visible_region: options.visible_region,
     };
     with_laid_out_mdc(source, &opts_with_defaults, |laid_out| {
         try_draw_laid_out_text(laid_out, &opts_with_defaults)

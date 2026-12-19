@@ -669,11 +669,7 @@ fn model_lines(items: &[crate::model::TopItem]) -> Vec<String> {
 }
 
 fn write_line(items: &[crate::model::TopItem]) -> String {
-    let text = crate::model::HieroglyphicText {
-        top_items: items.to_vec(),
-        metadata: Default::default(),
-    };
-    let mut t = crate::writer::to_mdc_with_options(&text, true);
+    let mut t = crate::writer::to_mdc_items(items, true);
     while t.ends_with('\n') {
         t.pop();
     }

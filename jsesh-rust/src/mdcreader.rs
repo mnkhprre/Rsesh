@@ -10,7 +10,6 @@
 //! cadrats, rows, cartouches, zones, and supported inner groups; `parse_mdc`
 //! retains the older flattened entry point.
 
-use uuid::Uuid;
 
 use crate::layout_settings::{is_layout_setting_name, parse_flag, parse_layout_setting};
 use crate::model::*;
@@ -358,7 +357,7 @@ impl BuilderState {
             AstTopItem::RunningAnnotation(a) => {
                 let (percent, fill) = running_annotation_size(&a.options);
                 out.push(TopItem::RunningAnnotation(RunningAnnotation {
-                    id: Uuid::new_v4(),
+                    id: crate::model::new_element_id(),
                     text: String::new(),
                     annotation_kind: a.kind,
                     position: AnnotationPosition::Full,
@@ -381,7 +380,7 @@ impl BuilderState {
     fn build_zone(&mut self, zone: &AstZone, preserve_structure: bool) -> Zone {
         let items = self.build_top_items(&zone.list, preserve_structure);
         Zone {
-            id: Uuid::new_v4(),
+            id: crate::model::new_element_id(),
             name: zone
                 .options
                 .option_string("name", Some(""))
@@ -409,7 +408,7 @@ impl BuilderState {
             .flat_map(|hbox| hbox.elements.iter().cloned())
             .collect();
         let built = Cadrat {
-            id: Uuid::new_v4(),
+            id: crate::model::new_element_id(),
             children,
             size: 1.0,
             shading: cadrat.shading.clamp(0, 255) as u8,
@@ -493,7 +492,7 @@ impl BuilderState {
             })],
             AstInnerGroup::ComplexLigature(c) => {
                 vec![TopItem::ComplexLigature(ComplexLigature {
-                    id: Uuid::new_v4(),
+                    id: crate::model::new_element_id(),
                     before_group: c
                         .before_group
                         .as_deref()
@@ -638,7 +637,7 @@ impl BuilderState {
             _ => CartoucheKind::Enclosure,
         };
         TopItem::Cartouche(Cartouche {
-            id: Uuid::new_v4(),
+            id: crate::model::new_element_id(),
             text: HieroglyphicText {
                 top_items: inner,
                 metadata: ModelMetadata::default(),
@@ -877,7 +876,7 @@ fn to_model_hieroglyph(h: &AstHieroglyph, dialect: MdcDialect) -> Hieroglyph {
     };
     let is_mdc_code = h.sign_type.is_mdc_code();
     Hieroglyph {
-        id: Uuid::new_v4(),
+        id: crate::model::new_element_id(),
         sign_code,
         sub_type,
         is_mdc_code,

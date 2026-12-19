@@ -198,6 +198,33 @@ fn default_true() -> bool {
     true
 }
 
+/// A new random (version 4) identifier for a model element.
+///
+/// `Uuid::new_v4` asks the system for 16 random bytes each time, which made
+/// reading a long text spend much of its time in system calls. Only the seed
+/// of each thread comes from the system; the following identifiers come from
+/// a SplitMix64 generator, which is enough for identifiers (they need not be
+/// unpredictable, only distinct).
+pub fn new_element_id() -> uuid::Uuid {
+    use std::cell::Cell;
+    thread_local! {
+        static STATE: Cell<u64> = Cell::new({
+            let seed = uuid::Uuid::new_v4().as_u128();
+            (seed as u64) ^ ((seed >> 64) as u64)
+        });
+    }
+    fn split_mix(state: &Cell<u64>) -> u64 {
+        let s = state.get().wrapping_add(0x9E37_79B9_7F4A_7C15);
+        state.set(s);
+        let mut z = s;
+        z = (z ^ (z >> 30)).wrapping_mul(0xBF58_476D_1CE4_E5B9);
+        z = (z ^ (z >> 27)).wrapping_mul(0x94D0_49BB_1331_11EB);
+        z ^ (z >> 31)
+    }
+    let bits = STATE.with(|state| ((split_mix(state) as u128) << 64) | split_mix(state) as u128);
+    uuid::Builder::from_random_bytes(bits.to_be_bytes()).into_uuid()
+}
+
 /// A single Egyptian hieroglyph.
 #[derive(Debug, Clone, PartialEq, serde::Serialize, serde::Deserialize)]
 pub struct Hieroglyph {
@@ -522,7 +549,7 @@ impl Cadrat {
                 }
                 let item = sub.content[0].clone();
                 Some(Cadrat {
-                    id: uuid::Uuid::new_v4(),
+                    id: new_element_id(),
                     children: vec![item.clone()],
                     size: 1.0,
                     shading: 0,
@@ -535,7 +562,7 @@ impl Cadrat {
             other => {
                 let item = other.clone();
                 Some(Cadrat {
-                    id: uuid::Uuid::new_v4(),
+                    id: new_element_id(),
                     children: vec![item.clone()],
                     size: 1.0,
                     shading: 0,

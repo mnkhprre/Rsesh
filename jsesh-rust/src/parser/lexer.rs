@@ -1016,7 +1016,10 @@ impl MdcLexer {
     pub fn next_symbol(&mut self) -> Option<MdcSymbol> {
         loop {
             let (token_type, text, start) = self.next_token()?;
-            if let Some(symbol) = self.interpret(token_type, &text, start) {
+            if let Some(mut symbol) = self.interpret(token_type, &text, start) {
+                // `interpret` leaves the text empty: the token's own string
+                // is moved in, rather than copied.
+                symbol.text = text;
                 self.fix_expect(&symbol);
                 return Some(symbol);
             }
@@ -1083,11 +1086,10 @@ impl MdcLexer {
     }
 
     fn interpret(&self, token_type: TokenType, text: &str, start: usize) -> Option<MdcSymbol> {
-        let chars: Vec<char> = text.chars().collect();
         let symbol = |code: MdcSymbolCode, value: SymbolValue| MdcSymbol {
             code,
             value,
-            text: text.to_string(),
+            text: String::new(),
             position: start,
         };
         let sign =
@@ -1095,7 +1097,7 @@ impl MdcLexer {
         let plain = |subtype: PlainSignSubType| sign(SignSubType::Plain(subtype));
         let toggle = |kind: ToggleType| symbol(MdcSymbolCode::Toggle, SymbolValue::Toggle(kind));
         let character =
-            |index: usize, fallback: char| chars.get(index).copied().unwrap_or(fallback);
+            |index: usize, fallback: char| text.chars().nth(index).unwrap_or(fallback);
         let digit = |index: usize| character(index, '0') as u8 - b'0';
 
         let result = match token_type {
@@ -1357,7 +1359,7 @@ impl MdcLexer {
         Some(result)
     }
 
-    fn philology(&self, kind: PhilologyKind, begin: bool, text: &str, start: usize) -> MdcSymbol {
+    fn philology(&self, kind: PhilologyKind, begin: bool, _text: &str, start: usize) -> MdcSymbol {
         if self.philology_as_signs {
             MdcSymbol {
                 code: MdcSymbolCode::Hieroglyph,
@@ -1366,7 +1368,7 @@ impl MdcLexer {
                     kind,
                     begin,
                 })),
-                text: text.to_string(),
+                text: String::new(),
                 position: start,
             }
         } else {
@@ -1377,7 +1379,7 @@ impl MdcLexer {
                     MdcSymbolCode::EndPhil
                 },
                 value: SymbolValue::Philology(kind),
-                text: text.to_string(),
+                text: String::new(),
                 position: start,
             }
         }

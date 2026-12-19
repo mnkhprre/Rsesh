@@ -192,12 +192,17 @@ impl ParserState {
     // ---- Token handling -----------------------------------------------------
 
     fn advance(&mut self) {
-        self.token = self.lexer.next_symbol().unwrap_or(MdcSymbol {
+        self.token = self.next_symbol();
+    }
+
+    /// The symbol after the current one (`Eof` at the end).
+    fn next_symbol(&mut self) -> MdcSymbol {
+        self.lexer.next_symbol().unwrap_or(MdcSymbol {
             code: MdcSymbolCode::Eof,
             value: SymbolValue::None,
             text: String::new(),
             position: self.lexer.position(),
-        });
+        })
     }
 
     fn at(&self, code: MdcSymbolCode) -> bool {
@@ -210,9 +215,8 @@ impl ParserState {
         if self.token.code != code {
             return Err(self.error(&format!("expected {what}")));
         }
-        let symbol = self.token.clone();
-        self.advance();
-        Ok(symbol)
+        let next = self.next_symbol();
+        Ok(std::mem::replace(&mut self.token, next))
     }
 
     fn expect_int(&mut self) -> Result<i32, MdcSyntaxError> {

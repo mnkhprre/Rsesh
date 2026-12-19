@@ -187,6 +187,7 @@ fn main() {
             editor_commands::editor_set_mdc,
             editor_commands::editor_set_options,
             editor_commands::editor_render,
+            editor_commands::editor_set_viewport,
             editor_commands::editor_handle_key,
             editor_commands::editor_mouse_down,
             editor_commands::editor_context_menu,
@@ -467,6 +468,47 @@ mod tests {
         assert_eq!(canonical_hits.len(), 1);
         assert_eq!(canonical_hits[0].file_name, "sample.gly");
         let _ = std::fs::remove_dir_all(&temp_dir);
+    }
+
+    #[test]
+    fn the_editor_draws_the_part_of_a_large_text_it_shows() {
+        let sign_db = shared_sign_database().expect("sign database");
+        let cache = Mutex::new(GlyphProviderCache::default());
+        let data_dir = default_glyph_data_dir(None);
+        let mut windows = HashMap::new();
+        let win = ensure_editor_window(&mut windows, "main", Arc::clone(&sign_db), None);
+        let mdc = vec!["A1-G17-N35-D21-!"; 400].concat();
+        assert!(win.session.set_mdc(&mdc, false));
+        let whole = build_editor_snapshot(win, true, &cache, data_dir.clone())
+            .expect("whole")
+            .svg
+            .expect("svg");
+        assert!(win.drawn_region.is_none(), "all is drawn before the editor tells what it shows");
+
+        let shown = jsesh_rust::render::view::Rect::new(0.0, 0.0, 800.0, 600.0);
+        let first = set_editor_viewport(win, shown, &cache, data_dir.clone()).expect("viewport");
+        assert!(first.is_none(), "the whole text is already drawn");
+
+        // After an edit, only the part around what is shown is drawn.
+        win.session.insert_sign("A1");
+        let part = build_editor_snapshot(win, true, &cache, data_dir.clone())
+            .expect("part")
+            .svg
+            .expect("svg");
+        let header = |svg: &str| svg[..svg.find('>').unwrap()].to_string();
+        assert!(part.len() * 5 < whole.len());
+
+        // Scrolling a little stays within what was drawn; scrolling far
+        // draws another part.
+        let near = jsesh_rust::render::view::Rect::new(0.0, 300.0, 800.0, 600.0);
+        assert!(set_editor_viewport(win, near, &cache, data_dir.clone()).expect("near").is_none());
+        let far = jsesh_rust::render::view::Rect::new(0.0, 8000.0, 800.0, 600.0);
+        let other = set_editor_viewport(win, far, &cache, data_dir.clone())
+            .expect("far")
+            .expect("another part is drawn");
+        assert_eq!(header(&other), header(&part), "both have the size of the whole text");
+        assert_ne!(other, part);
+        assert!(other.len() * 5 < whole.len());
     }
 
     #[test]

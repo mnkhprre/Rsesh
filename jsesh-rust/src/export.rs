@@ -2892,14 +2892,23 @@ fn flatten_cubic(
     flatten_cubic(mid, m123, m23, p3, depth + 1, out);
 }
 
+/// The zlib level of the PNG data. For these pictures (glyphs on a plain
+/// background), the fastest level already gives smaller files than JSesh's,
+/// and the stronger ones cost several times more time for a third less.
+const PNG_COMPRESSION_LEVEL: u8 = 1;
+
+/// Encode `rgba` (8 bits per channel, rows top to bottom) as an RGBA PNG.
+///
+/// The rows are not filtered: on glyphs drawn on a plain background, the
+/// PNG filters make the data larger and slower to compress.
 fn encode_png_rgba(width: u32, height: u32, rgba: &[u8]) -> Vec<u8> {
     let stride = width as usize * 4;
     let mut raw = Vec::with_capacity((stride + 1) * height as usize);
-    for y in 0..height as usize {
+    for row in rgba.chunks_exact(stride.max(1)).take(height as usize) {
         raw.push(0); // Filter: None
-        raw.extend_from_slice(&rgba[y * stride..(y + 1) * stride]);
+        raw.extend_from_slice(row);
     }
-    let zlib = zlib_stored(&raw);
+    let zlib = miniz_oxide::deflate::compress_to_vec_zlib(&raw, PNG_COMPRESSION_LEVEL);
 
     let mut png = Vec::with_capacity(zlib.len() + 64);
     png.extend_from_slice(&[137, 80, 78, 71, 13, 10, 26, 10]);
@@ -2918,41 +2927,6 @@ fn encode_png_rgba(width: u32, height: u32, rgba: &[u8]) -> Vec<u8> {
     png
 }
 
-fn zlib_stored(data: &[u8]) -> Vec<u8> {
-    let mut out = Vec::with_capacity(data.len() + 64);
-    out.push(0x78);
-    out.push(0x01);
-    if data.is_empty() {
-        out.push(0x01);
-        out.extend_from_slice(&0u16.to_le_bytes());
-        out.extend_from_slice(&0xFFFFu16.to_le_bytes());
-    } else {
-        let chunks = data.chunks(65535);
-        let total = chunks.len();
-        for (idx, chunk) in chunks.enumerate() {
-            let is_last = idx + 1 == total;
-            out.push(if is_last { 0x01 } else { 0x00 });
-            let len = chunk.len() as u16;
-            out.extend_from_slice(&len.to_le_bytes());
-            out.extend_from_slice(&(!len).to_le_bytes());
-            out.extend_from_slice(chunk);
-        }
-    }
-    out.extend_from_slice(&adler32(data).to_be_bytes());
-    out
-}
-
-fn adler32(data: &[u8]) -> u32 {
-    const MOD_ADLER: u32 = 65521;
-    let mut a: u32 = 1;
-    let mut b: u32 = 0;
-    for &byte in data {
-        a = (a + byte as u32) % MOD_ADLER;
-        b = (b + a) % MOD_ADLER;
-    }
-    (b << 16) | a
-}
-
 fn write_png_chunk(out: &mut Vec<u8>, chunk_type: &[u8; 4], data: &[u8]) {
     out.extend_from_slice(&(data.len() as u32).to_be_bytes());
     out.extend_from_slice(chunk_type);
@@ -2963,13 +2937,26 @@ fn write_png_chunk(out: &mut Vec<u8>, chunk_type: &[u8; 4], data: &[u8]) {
     out.extend_from_slice(&(!crc).to_be_bytes());
 }
 
+/// The CRC-32 table of PNG (polynomial 0xEDB88320), one entry per byte.
+const CRC32_TABLE: [u32; 256] = {
+    let mut table = [0u32; 256];
+    let mut n = 0;
+    while n < 256 {
+        let mut c = n as u32;
+        let mut k = 0;
+        while k < 8 {
+            c = if c & 1 != 0 { 0xEDB8_8320 ^ (c >> 1) } else { c >> 1 };
+            k += 1;
+        }
+        table[n] = c;
+        n += 1;
+    }
+    table
+};
+
 fn crc32_update(mut crc: u32, bytes: &[u8]) -> u32 {
     for &b in bytes {
-        crc ^= b as u32;
-        for _ in 0..8 {
-            let mask = (crc & 1).wrapping_neg();
-            crc = (crc >> 1) ^ (0xEDB8_8320 & mask);
-        }
+        crc = CRC32_TABLE[((crc ^ b as u32) & 0xFF) as usize] ^ (crc >> 8);
     }
     crc
 }
@@ -4280,5 +4267,68 @@ mod eps_tests {
         assert!(eps.ends_with("%%EOF\n"));
         let bytes = export_mdc("A1", ExportFormat::Eps, &ExportOptions::default()).unwrap();
         assert!(bytes.starts_with(b"%!PS-Adobe-3.0 EPSF-3.0"));
+    }
+}
+
+#[cfg(test)]
+mod png_tests {
+    use super::*;
+
+    /// Decodes an RGBA PNG written by [`encode_png_rgba`], checking each
+    /// chunk's CRC, and returns its width, height and pixels.
+    fn decode(png: &[u8]) -> (u32, u32, Vec<u8>) {
+        assert_eq!(&png[0..8], b"\x89PNG\r\n\x1a\n");
+        let (mut pos, mut width, mut height, mut idat) = (8, 0, 0, Vec::new());
+        while pos < png.len() {
+            let len = u32::from_be_bytes(png[pos..pos + 4].try_into().unwrap()) as usize;
+            let kind = &png[pos + 4..pos + 8];
+            let data = &png[pos + 8..pos + 8 + len];
+            let crc = u32::from_be_bytes(png[pos + 8 + len..pos + 12 + len].try_into().unwrap());
+            assert_eq!(!crc32_update(crc32_update(0xFFFF_FFFF, kind), data), crc);
+            match kind {
+                b"IHDR" => {
+                    width = u32::from_be_bytes(data[0..4].try_into().unwrap());
+                    height = u32::from_be_bytes(data[4..8].try_into().unwrap());
+                    assert_eq!(&data[8..10], &[8, 6]);
+                }
+                b"IDAT" => idat.extend_from_slice(data),
+                _ => {}
+            }
+            pos += 12 + len;
+        }
+        let raw = miniz_oxide::inflate::decompress_to_vec_zlib(&idat).unwrap();
+        let stride = width as usize * 4;
+        let mut pixels = vec![0u8; stride * height as usize];
+        for y in 0..height as usize {
+            let filter = raw[y * (stride + 1)];
+            let line = &raw[y * (stride + 1) + 1..(y + 1) * (stride + 1)];
+            assert_eq!(filter, 0, "rows are not filtered");
+            pixels[y * stride..(y + 1) * stride].copy_from_slice(line);
+        }
+        (width, height, pixels)
+    }
+
+    #[test]
+    fn crc_matches_the_png_specification() {
+        // The CRC of the IEND chunk type, as in every PNG file.
+        assert_eq!(!crc32_update(0xFFFF_FFFF, b"IEND"), 0xAE42_6082);
+    }
+
+    #[test]
+    fn encoded_pixels_decode_unchanged() {
+        let (w, h) = (37u32, 23u32);
+        let pixels: Vec<u8> = (0..w * h * 4)
+            .map(|i| ((i * 7919) % 251) as u8 ^ if i % 13 == 0 { 0xFF } else { 0 })
+            .collect();
+        assert_eq!(decode(&encode_png_rgba(w, h, &pixels)), (w, h, pixels));
+    }
+
+    #[test]
+    fn exported_text_is_compressed() {
+        let png = export_to_png("A1-G17-<-N5->", &PngExportOptions::default()).unwrap();
+        let (w, h, pixels) = decode(&png);
+        assert_eq!(pixels.len(), (w * h * 4) as usize);
+        assert!(pixels.chunks(4).any(|p| p[0] < 128), "some glyph pixels");
+        assert!(png.len() * 4 < pixels.len(), "{} bytes for {} pixels", png.len(), w * h);
     }
 }

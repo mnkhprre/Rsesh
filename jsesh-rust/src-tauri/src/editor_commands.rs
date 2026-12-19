@@ -141,6 +141,10 @@ pub(crate) struct EditorSnapshot {
     pub(crate) state: jsesh_rust::editor::EditorState,
     pub(crate) layout_changed: bool,
     pub(crate) svg: Option<String>,
+    /// Not sent to the editor, which does not use them (only the tests read
+    /// them).
+    #[serde(skip)]
+    #[cfg_attr(not(test), allow(dead_code))]
     pub(crate) areas: Vec<jsesh_rust::editor::Area>,
     pub(crate) caret_area: jsesh_rust::editor::Area,
     pub(crate) caret_boxes: Vec<jsesh_rust::editor::Area>,
@@ -458,6 +462,10 @@ pub(crate) fn ensure_editor_window<'a>(
             cached_areas: Vec::new(),
             cached_layout: None,
             cached_origin: EDITOR_MARGIN,
+            layout_reuse: None,
+            cached_style: None,
+            viewport: None,
+            drawn_region: None,
             has_rendered: false,
             cadrat_height: 45.0,
             show_kerning_marks: false,
@@ -652,36 +660,39 @@ pub(crate) fn build_editor_snapshot(
                 style.options.ignore_line_alignment = true;
             }
         }
-        let laid_out = jsesh_rust::lay_out_model(
+        // Reuse the views of the items the edit left unchanged, unless the
+        // glyphs or the embedded signs changed (a change of style is
+        // checked by the layout itself).
+        let reuse_key = {
+            use std::hash::{Hash, Hasher};
+            let mut hasher = std::collections::hash_map::DefaultHasher::new();
+            (Arc::as_ptr(&provider) as usize).hash(&mut hasher);
+            win_state.header_properties.hash(&mut hasher);
+            hasher.finish()
+        };
+        let previous = match (win_state.cached_layout.take(), win_state.layout_reuse.take()) {
+            (Some((view, _)), Some((reuse, key))) if key == reuse_key => Some((view, reuse)),
+            _ => None,
+        };
+        let (laid_out, reuse) = jsesh_rust::lay_out_model_reusing(
             win_state.session.text(),
             style,
             &overlay,
             &jsesh_rust::render::text::InstalledTextMeasurer,
+            previous,
         )?;
-        let svg_text = jsesh_rust::draw_laid_out_text(
-            &laid_out,
-            &jsesh_rust::RenderOptions {
-                cadrat_height: Some(win_state.cadrat_height),
-                id_prefix: Some(format!("jsesh-editor-{}", win_state.window_id)),
-                show_kerning_marks: win_state.show_kerning_marks,
-                show_tabs: win_state.show_tabs,
-                show_line_breaks: win_state.show_line_breaks,
-                show_zone_limits: win_state.show_zone_limits,
-                show_page_limits: win_state.show_page_limits,
-                ..jsesh_rust::RenderOptions::default()
-            },
-        );
         win_state.cached_areas = jsesh_rust::editor::item_areas_for_text(
             win_state.session.text(),
             &laid_out,
             win_state.cadrat_height,
         );
         let std_h = laid_out.style.geometry.standard_sign_height;
+        win_state.cached_origin = EDITOR_MARGIN * (win_state.cadrat_height / std_h);
+        win_state.layout_reuse = Some((reuse, reuse_key));
+        win_state.cached_style = Some(laid_out.style);
         win_state.cached_layout = Some((laid_out.view, std_h));
-        let actual_scale = win_state.cadrat_height / std_h;
-        win_state.cached_origin = EDITOR_MARGIN * actual_scale;
         win_state.has_rendered = true;
-        Some(svg_text)
+        Some(draw_editor_svg(win_state, &overlay)?)
     } else {
         None
     };
@@ -752,6 +763,146 @@ pub(crate) fn build_editor_snapshot(
         justified: win_state.justified,
         wrap_to_window_width: win_state.wrap_to_window_width,
     })
+}
+
+/// How far around what the editor shows the SVG draws the text, in
+/// viewports: the user can scroll this far before the editor asks for
+/// another part of the text.
+const DRAWN_MARGIN_IN_VIEWPORTS: f64 = 1.0;
+
+/// Draws the cached layout of the window as the SVG of the editor: only the
+/// part around what the editor shows when it has told it (a large text has
+/// tens of thousands of signs), all of it otherwise. Records what was drawn
+/// in `drawn_region`.
+fn draw_editor_svg(
+    win_state: &mut EditorWindowState,
+    glyphs: &dyn jsesh_rust::GlyphProvider,
+) -> Result<String, String> {
+    let (Some((view, std_h)), Some(style)) = (&win_state.cached_layout, &win_state.cached_style)
+    else {
+        return Err("The text has not been laid out".to_string());
+    };
+    let scale = win_state.cadrat_height / std_h;
+    let drawn = win_state
+        .viewport
+        .filter(|v| v.width > 0.0 && v.height > 0.0 && scale > 0.0)
+        .map(|v| {
+            let mx = v.width * DRAWN_MARGIN_IN_VIEWPORTS;
+            let my = v.height * DRAWN_MARGIN_IN_VIEWPORTS;
+            jsesh_rust::render::view::Rect::new(
+                v.x - mx,
+                v.y - my,
+                v.width + 2.0 * mx,
+                v.height + 2.0 * my,
+            )
+        });
+    let svg = jsesh_rust::draw_view_to_svg(
+        view,
+        style,
+        glyphs,
+        &jsesh_rust::render::text::InstalledTextMeasurer,
+        &jsesh_rust::RenderOptions {
+            cadrat_height: Some(win_state.cadrat_height),
+            id_prefix: Some(format!("jsesh-editor-{}", win_state.window_id)),
+            show_kerning_marks: win_state.show_kerning_marks,
+            show_tabs: win_state.show_tabs,
+            show_line_breaks: win_state.show_line_breaks,
+            show_zone_limits: win_state.show_zone_limits,
+            show_page_limits: win_state.show_page_limits,
+            visible_region: drawn.map(|r| {
+                jsesh_rust::render::view::Rect::new(
+                    r.x / scale,
+                    r.y / scale,
+                    r.width / scale,
+                    r.height / scale,
+                )
+            }),
+            ..jsesh_rust::RenderOptions::default()
+        },
+    )?;
+    win_state.drawn_region = drawn;
+    Ok(svg)
+}
+
+/// Whether `inner` lies within `outer`.
+fn rect_contains(outer: &jsesh_rust::render::view::Rect, inner: &jsesh_rust::render::view::Rect) -> bool {
+    inner.x >= outer.x
+        && inner.y >= outer.y
+        && inner.x + inner.width <= outer.x + outer.width
+        && inner.y + inner.height <= outer.y + outer.height
+}
+
+/// Tells the editor's window which part of the text the editor shows (its
+/// scroll position and size, in pixels). Returns the SVG of the text around
+/// it when the last one sent does not draw all of that part, `None`
+/// otherwise.
+#[tauri::command]
+#[allow(clippy::too_many_arguments)]
+pub(crate) fn editor_set_viewport(
+    app: tauri::AppHandle,
+    window: tauri::Window,
+    editor_mgr: tauri::State<EditorManagerState>,
+    glyphs_state: tauri::State<GlyphProviderState>,
+    sign_db_state: tauri::State<SignDatabaseState>,
+    x: f64,
+    y: f64,
+    width: f64,
+    height: f64,
+) -> Result<Option<String>, String> {
+    if ![x, y, width, height].iter().all(|v| v.is_finite()) {
+        return Ok(None);
+    }
+    let glossary = app
+        .try_state::<GlossaryState>()
+        .map(|g| Arc::clone(&g.glossary));
+    let data_dir = default_glyph_data_dir(Some(&app));
+    let mut guard = editor_mgr
+        .0
+        .lock()
+        .map_err(|e| format!("Editor lock error: {e}"))?;
+    let win_state = ensure_editor_window(
+        &mut guard,
+        window.label(),
+        Arc::clone(&sign_db_state.0),
+        glossary,
+    );
+    set_editor_viewport(
+        win_state,
+        jsesh_rust::render::view::Rect::new(x, y, width, height),
+        &glyphs_state.0,
+        data_dir,
+    )
+}
+
+/// Records which part of the text the editor shows (see
+/// [editor_set_viewport]) and returns the SVG of the text around it when the
+/// last one sent does not draw all of it.
+pub(crate) fn set_editor_viewport(
+    win_state: &mut EditorWindowState,
+    viewport: jsesh_rust::render::view::Rect,
+    glyph_cache: &Mutex<GlyphProviderCache>,
+    data_dir: PathBuf,
+) -> Result<Option<String>, String> {
+    win_state.viewport = Some(viewport);
+    let Some(drawn) = win_state.drawn_region else {
+        // Everything is drawn, or nothing yet.
+        return Ok(None);
+    };
+    if win_state.cached_layout.is_none() || rect_contains(&drawn, &viewport) {
+        return Ok(None);
+    }
+    let provider = {
+        let mut guard = glyph_cache
+            .lock()
+            .map_err(|e| format!("Glyph provider lock error: {e}"))?;
+        guard.get_or_load(data_dir, win_state.user_glyph_dir.clone())?
+    };
+    let embedded =
+        jsesh_rust::embedded_signs::embedded_signs_from_map(&win_state.header_properties);
+    let embedded_opt = (!embedded.signs.is_empty()).then_some(&embedded);
+    let overlay =
+        jsesh_rust::render::glyph_drawer::EmbeddedGlyphOverlay::new(&*provider, embedded_opt);
+    draw_editor_svg(win_state, &overlay).map(Some)
 }
 
 #[tauri::command]

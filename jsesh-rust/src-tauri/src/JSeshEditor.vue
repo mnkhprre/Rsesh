@@ -8,6 +8,7 @@
     aria-label="Hieroglyphic text"
     @keydown="onKeyDown"
     @mousedown="onMouseDown"
+    @scroll="onScroll"
     @dragover="onDragOver"
     @drop="onDrop"
   >
@@ -221,6 +222,38 @@ const renderNow = () => {
     applySnapshot(snapshot, { silent: true })
     return snapshot
   })
+}
+
+// The back end draws only the part of a large text around what the editor
+// shows; it is told where the editor is scrolled to, and sends the drawing of
+// another part when the user scrolls out of the one drawn.
+const sendViewport = () => {
+  const el = surfaceRef.value
+  if (!isTauri() || !el) return Promise.resolve(null)
+  const viewport = {
+    x: el.scrollLeft,
+    y: el.scrollTop,
+    width: el.clientWidth,
+    height: el.clientHeight,
+  }
+  return enqueue(async () => {
+    const svg = await invoke('editor_set_viewport', viewport)
+    if (typeof svg === 'string') {
+      svgHtml.value = svg
+    }
+    return svg
+  })
+}
+
+// A timer, not requestAnimationFrame: the web view does not run animation
+// frames while its window is in the background.
+let viewportTimer = 0
+const onScroll = () => {
+  if (viewportTimer) return
+  viewportTimer = setTimeout(() => {
+    viewportTimer = 0
+    sendViewport()
+  }, 30)
 }
 
 const isWordMoveArrow = (e) =>
@@ -831,6 +864,7 @@ let lastObservedViewportWidth = 0
 
 onMounted(() => {
   lastObservedViewportWidth = measureSurfaceInnerWidth()
+  sendViewport()
   setOptions({
     arrowPolicy: props.arrowPolicy,
     arrowDirection: props.arrowDirection,
@@ -842,6 +876,7 @@ onMounted(() => {
   renderNow()
   if (typeof ResizeObserver !== 'undefined' && surfaceRef.value) {
     resizeObserver = new ResizeObserver(() => {
+      onScroll()
       const nextWidth = measureSurfaceInnerWidth()
       if (nextWidth > 0 && nextWidth !== lastObservedViewportWidth) {
         lastObservedViewportWidth = nextWidth
@@ -856,6 +891,10 @@ onMounted(() => {
 
 onUnmounted(() => {
   stopDragSelection()
+  if (viewportTimer) {
+    clearTimeout(viewportTimer)
+    viewportTimer = 0
+  }
   if (resizeObserver) {
     resizeObserver.disconnect()
     resizeObserver = null

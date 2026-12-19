@@ -67,7 +67,8 @@ pub use palette::*;
 pub use parser::*;
 pub use render::{
     bounds_for_laid_out, default_glyph_provider, draw_laid_out_text,
-    get_hieroglyphic_text_bounds, get_mdc_bounds, lay_out_model, render_hieroglyphic_text_to_svg,
+    get_hieroglyphic_text_bounds, get_mdc_bounds, lay_out_model, lay_out_model_reusing, draw_view_to_svg,
+    render_hieroglyphic_text_to_svg,
     render_mdc_to_svg, render_to_svg, render_to_svg_with_annotator, try_draw_laid_out_text,
     with_laid_out_hieroglyphic_text, with_laid_out_mdc, LaidOutText, RenderBounds, RenderOptions,
 };

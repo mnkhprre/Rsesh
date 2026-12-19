@@ -66,6 +66,10 @@ pub struct SvgOptions<'a> {
     pub sign_annotations: Option<SignAnnotations<'a>>,
     /// MdC text written in `<metadata><jsesh:mdc>...</jsesh:mdc></metadata>`.
     pub mdc_metadata: Option<String>,
+    /// Draw only the top-level items which meet this rectangle (in the
+    /// coordinates of the view, before `scale`). The picture keeps the size
+    /// of the whole text. The editor uses it to draw only what can be seen.
+    pub visible_region: Option<Rect>,
 }
 
 /// Draws a view tree (usually of a whole text) as an SVG document.
@@ -109,6 +113,7 @@ pub fn try_draw_svg(
         show_line_breaks: options.show_line_breaks,
         show_zone_limits: options.show_zone_limits,
         show_page_limits: options.show_page_limits,
+        visible_region: options.visible_region,
         drawing_state: TopItemState::default(),
         pending_underline: None,
         hatched: Vec::new(),
@@ -174,6 +179,7 @@ struct SvgViewDrawer<'a> {
     show_line_breaks: bool,
     show_zone_limits: bool,
     show_page_limits: bool,
+    visible_region: Option<Rect>,
     drawing_state: TopItemState,
     pending_underline: Option<(f64, f64)>,
     hatched: Vec<Rect>,
@@ -283,10 +289,14 @@ impl<'a> SvgViewDrawer<'a> {
         if is_top_item_view(&v.model) && (depth == 1 || parent_is_zone_content) {
             self.drawing_state = v.model.state();
         }
-        let outer_style = self.style.clone();
-        if let ViewModel::ZoneContent(zone) = &v.model {
-            self.style = zone_style(&outer_style, &zone.properties, f64::NAN, f64::NAN);
-        }
+        // Only the content of a zone draws with another style (copying the
+        // style for every view made the drawing of large texts slow).
+        let outer_style = if let ViewModel::ZoneContent(zone) = &v.model {
+            let inner = zone_style(&self.style, &zone.properties, f64::NAN, f64::NAN);
+            Some(std::mem::replace(&mut self.style, inner))
+        } else {
+            None
+        };
         let drawing = self.draw_view_in(
             v,
             depth,
@@ -295,7 +305,9 @@ impl<'a> SvgViewDrawer<'a> {
             next_sibling,
             tab_stop_index,
         );
-        self.style = outer_style;
+        if let Some(outer_style) = outer_style {
+            self.style = outer_style;
+        }
 
         if !drawing.is_empty() {
             if let ViewModel::Zone(zone) = &v.model {
@@ -350,6 +362,29 @@ impl<'a> SvgViewDrawer<'a> {
         let mut i = 0usize;
         while i < v.subviews.len() {
             let b = v.get_subview_bounds(i);
+            if depth == 0 {
+                if let Some(region) = self.visible_region {
+                    let outside = b.x > region.x + region.width
+                        || b.x + b.width < region.x
+                        || b.y > region.y + region.height
+                        || b.y + b.height < region.y;
+                    if outside {
+                        match &v.subviews[i].model {
+                            ViewModel::LineBreak(_) | ViewModel::PageBreak(_) => current_tab_stop = 0,
+                            ViewModel::Tab(t) => {
+                                current_tab_stop = if t.index > current_tab_stop {
+                                    t.index
+                                } else {
+                                    current_tab_stop + 1
+                                };
+                            }
+                            _ => {}
+                        }
+                        i += 1;
+                        continue;
+                    }
+                }
+            }
             if group_alphabetic_runs {
                 if let ViewModel::AlphabeticCharacter(first) = &v.subviews[i].model {
                     let first_text = crate::render::text::display_string(first, &self.style.fonts);

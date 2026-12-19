@@ -88,6 +88,21 @@ pub(crate) struct EditorWindowState {
     pub(crate) cached_areas: Vec<jsesh_rust::editor::Area>,
     pub(crate) cached_layout: Option<(jsesh_rust::render::view::MDCView, f64)>,
     pub(crate) cached_origin: f64,
+    /// What the layout in `cached_layout` leaves for the next one, so that an
+    /// edit only builds the views of the items it changed (see
+    /// `jsesh_rust::lay_out_model_reusing`), with a key of what the views
+    /// depend on besides the text and the style (the glyphs, the embedded
+    /// signs).
+    pub(crate) layout_reuse: Option<(jsesh_rust::render::layout::TopItemViewReuse, u64)>,
+    /// The style `cached_layout` was laid out with, to draw another part of
+    /// it when the editor scrolls.
+    pub(crate) cached_style: Option<jsesh_rust::render::style::JSeshStyle>,
+    /// The part of the text the editor shows, in pixels (`None` until the
+    /// editor tells it).
+    pub(crate) viewport: Option<jsesh_rust::render::view::Rect>,
+    /// The part of the text the last SVG sent to the editor draws, in pixels
+    /// (`None`: all of it).
+    pub(crate) drawn_region: Option<jsesh_rust::render::view::Rect>,
     pub(crate) has_rendered: bool,
     pub(crate) cadrat_height: f64,
     pub(crate) show_kerning_marks: bool,

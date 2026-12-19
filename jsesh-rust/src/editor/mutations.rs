@@ -1,6 +1,5 @@
 //! Document and selection mutations for `EditorSession` (ported from `App.vue`).
 
-use uuid::Uuid;
 
 use crate::editor::session::{
     is_cadrat_groupable, item_mdc, resolve_scope_items, resolve_scope_items_mut,
@@ -345,7 +344,7 @@ pub fn apply_shading_mask(session: &mut EditorSession, mask: u8) -> MutationOutc
                 let inner = item.clone();
                 let st = inner.state();
                 *item = TopItem::Cadrat(Cadrat {
-                    id: Uuid::new_v4(),
+                    id: crate::model::new_element_id(),
                     children: vec![inner.clone()],
                     size: 1.0,
                     shading: mask,
@@ -1165,7 +1164,7 @@ pub fn explode_target_group(session: &mut EditorSession) -> MutationOutcome {
                                     out_items.push(hbox.elements[0].clone());
                                 } else if !hbox.elements.is_empty() {
                                     out_items.push(TopItem::Cadrat(Cadrat {
-                                        id: uuid::Uuid::new_v4(),
+                                        id: crate::model::new_element_id(),
                                         children: Vec::new(),
                                         size: 1.0,
                                         shading: 0,

@@ -16,7 +16,7 @@ use crate::undo::*;
 pub fn create_hieroglyph(code: &str) -> ModelResult<Hieroglyph> {
     let mdc = ManuelDeCodage::parse(code)?;
     Ok(Hieroglyph {
-        id: uuid::Uuid::new_v4(),
+        id: crate::model::new_element_id(),
         sign_code: mdc,
         sub_type: HieroglyphSubType::Regular,
         is_mdc_code: true,

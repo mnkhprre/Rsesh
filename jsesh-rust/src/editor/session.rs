@@ -17,7 +17,6 @@ use crate::model::{
     LineBreak, PageBreak, Superscript, TextDirection, TextOrientation, TopItem, TopItemState,
 };
 use crate::writer::{to_mdc_top_item, to_mdc_with_options};
-use uuid::Uuid;
 
 const MAX_UNDO: usize = 200;
 
@@ -2566,7 +2565,7 @@ fn item_to_cadrat(item: &TopItem) -> Option<Cadrat> {
             Some(cloned)
         }
         other if is_virtual_cadrat_item(other) => Some(Cadrat {
-            id: Uuid::new_v4(),
+            id: crate::model::new_element_id(),
             children: vec![other.clone()],
             size: 1.0,
             shading: 0,
@@ -3884,11 +3883,48 @@ pub fn canonicalize_path(
     path: &[usize],
     granularity: CaretGranularity,
 ) -> Vec<usize> {
+    // The stops are in path order, and `[k]` is the stop before all those
+    // inside the top item `k`: only the stops of the top item the path is in
+    // need to be looked at (collecting the stops of the whole text at each
+    // keystroke made the editing of large texts slow).
+    let Some(&k) = path.first() else {
+        return vec![0];
+    };
+    let items = &text.top_items;
+    if k > items.len() {
+        return vec![items.len()];
+    }
+    let mut stops = vec![vec![k]];
+    if k < items.len() {
+        collect_item_stops(&items[k], &[k], granularity, &mut stops);
+    }
+    if stops.iter().any(|s| s.as_slice() == path) {
+        return path.to_vec();
+    }
+    // The nearest stop before the path.
+    let mut best = vec![k];
+    for stop in &stops {
+        if stop.as_slice() <= path {
+            best = stop.clone();
+        } else {
+            break;
+        }
+    }
+    best
+}
+
+/// [canonicalize_path] as it was written first, looking at the stops of the
+/// whole text: what the faster version must give.
+#[cfg(test)]
+fn canonicalize_path_over_all_stops(
+    text: &HieroglyphicText,
+    path: &[usize],
+    granularity: CaretGranularity,
+) -> Vec<usize> {
     let stops = collect_all_stops(text, granularity);
     if stops.iter().any(|s| s.as_slice() == path) {
         return path.to_vec();
     }
-    // Find nearest valid stop <= path (or >= path at start)
     let mut best = vec![0];
     for stop in &stops {
         if stop.as_slice() <= path {
@@ -4066,6 +4102,62 @@ fn set_paintable_red_in_slice(items: &mut [TopItem], red: bool) {
 #[cfg(test)]
 mod hierarchical_tests {
     use super::*;
+
+    #[test]
+    fn canonicalize_path_gives_what_looking_at_all_stops_gives() {
+        let mut texts: Vec<HieroglyphicText> = [
+            "",
+            "A1-B1:C1*D1-!-<-ra-mn->-E1",
+            "%zone[](A1-B1-!-<-G17->)-C1-%zone[](%zone[](D1))-!",
+            "A1-+lsome text+s-B1-?3-C1",
+        ]
+        .iter()
+        .map(|mdc| {
+            let mut s = EditorSession::new();
+            s.set_mdc(mdc, false);
+            s.text().clone()
+        })
+        .collect();
+        let corpus = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("assets/jsesh-texts");
+        let mut files: Vec<_> = std::fs::read_dir(corpus)
+            .unwrap()
+            .map(|e| e.unwrap().path())
+            .filter(|p| p.extension().is_some_and(|e| e == "gly"))
+            .collect();
+        files.sort();
+        for path in files.into_iter().step_by(48) {
+            let doc =
+                crate::read_gly_bytes_with_name(&std::fs::read(&path).unwrap(), path.to_str());
+            texts.push(doc.text);
+        }
+        for text in &texts {
+            for granularity in [CaretGranularity::Quadrat, CaretGranularity::Inner] {
+                let stops = collect_all_stops(text, granularity);
+                let mut paths: Vec<Vec<usize>> = vec![vec![], vec![text.top_items.len() + 3]];
+                // A sample of the stops of the large texts: the reference
+                // looks at all the stops for each path.
+                for stop in stops.iter().step_by((stops.len() / 100).max(1)) {
+                    paths.push(stop.clone());
+                    let mut next = stop.clone();
+                    *next.last_mut().unwrap() += 1;
+                    paths.push(next);
+                    let mut deeper = stop.clone();
+                    deeper.extend([0, 7]);
+                    paths.push(deeper);
+                    let mut far = stop.clone();
+                    *far.last_mut().unwrap() += 50;
+                    paths.push(far);
+                }
+                for path in &paths {
+                    assert_eq!(
+                        canonicalize_path(text, path, granularity),
+                        canonicalize_path_over_all_stops(text, path, granularity),
+                        "path {path:?}"
+                    );
+                }
+            }
+        }
+    }
 
     #[test]
     fn inner_cursor_steps_and_edits_inside_quadrat() {

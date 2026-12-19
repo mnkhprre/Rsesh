@@ -1752,6 +1752,7 @@ version = "0.1.0"
 dependencies = [
  "fontdb",
  "i_overlay",
+ "miniz_oxide 0.8.9",
  "roxmltree",
  "serde",
  "serde_json",

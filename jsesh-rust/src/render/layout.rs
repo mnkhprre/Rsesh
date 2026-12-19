@@ -52,6 +52,109 @@ pub fn build_view_range(
     build_document_view(&text.top_items[start..end], &mut layout)
 }
 
+/// What a layout of a whole text leaves for the next one, so that an edit
+/// only builds the views of the top items it changed.
+///
+/// The views of the top items depend only on the items and on the style;
+/// placing them on lines is redone every time. Used by the editor, which lays
+/// out the text again after each keystroke.
+#[derive(Debug, Clone, Default)]
+pub struct TopItemViewReuse {
+    /// The top items of the text laid out last.
+    items: Vec<TopItem>,
+    /// How many views of the document view each item gave.
+    view_counts: Vec<usize>,
+    /// The style the views were built with.
+    style: JSeshStyle,
+}
+
+/// Builds the view of a whole text like [build_view], reusing the views of
+/// `previous` (a view built by this function, and what it returned) for the
+/// top items found unchanged at the start and the end of the text.
+///
+/// Gives the same view as [build_view]. Returns the record to pass to the
+/// next call.
+pub fn build_view_reusing(
+    text: &HieroglyphicText,
+    context: &LayoutContext<'_>,
+    previous: Option<(MDCView, TopItemViewReuse)>,
+) -> (MDCView, TopItemViewReuse) {
+    let items = &text.top_items;
+    let mut layout = Layout::new(context);
+    let mut view = MDCView::new(ViewModel::HieroglyphicText);
+    let mut view_counts = Vec::with_capacity(items.len());
+
+    let reusable = previous.filter(|(old_view, old)| {
+        old.style == *context.style
+            && old.view_counts.len() == old.items.len()
+            && old.view_counts.iter().sum::<usize>() == old_view.subviews.len()
+    });
+    if let Some((old_view, old)) = reusable {
+        let max_common = old.items.len().min(items.len());
+        let prefix = old
+            .items
+            .iter()
+            .zip(items)
+            .take_while(|(a, b)| a == b)
+            .count();
+        let suffix = old
+            .items
+            .iter()
+            .rev()
+            .zip(items.iter().rev())
+            .take(max_common - prefix)
+            .take_while(|(a, b)| a == b)
+            .count();
+        let prefix_views: usize = old.view_counts[..prefix].iter().sum();
+        let suffix_views: usize = old.view_counts[old.items.len() - suffix..].iter().sum();
+        let mut old_subviews = old_view.subviews;
+        let tail = old_subviews.split_off(old_subviews.len() - suffix_views);
+        old_subviews.truncate(prefix_views);
+
+        view.subviews = old_subviews;
+        view_counts.extend_from_slice(&old.view_counts[..prefix]);
+        for item in &items[prefix..items.len() - suffix] {
+            let before = view.subviews.len();
+            build_top_items_into(std::slice::from_ref(item), false, false, &mut layout, &mut view.subviews);
+            view_counts.push(view.subviews.len() - before);
+        }
+        view.subviews.extend(tail);
+        view_counts.extend_from_slice(&old.view_counts[old.items.len() - suffix..]);
+        layout.layout(&mut view);
+
+        // The items kept are equal to the new ones: only the changed ones
+        // are copied (copying a large text at each keystroke is slow).
+        let mut kept = old.items;
+        let kept_tail = kept.split_off(kept.len() - suffix);
+        kept.truncate(prefix);
+        kept.extend_from_slice(&items[prefix..items.len() - suffix]);
+        kept.extend(kept_tail);
+        return (
+            view,
+            TopItemViewReuse {
+                items: kept,
+                view_counts,
+                style: old.style,
+            },
+        );
+    } else {
+        for item in items {
+            let before = view.subviews.len();
+            build_top_items_into(std::slice::from_ref(item), false, false, &mut layout, &mut view.subviews);
+            view_counts.push(view.subviews.len() - before);
+        }
+    }
+    layout.layout(&mut view);
+    (
+        view,
+        TopItemViewReuse {
+            items: items.clone(),
+            view_counts,
+            style: context.style.clone(),
+        },
+    )
+}
+
 pub fn zone_length_unit(style: &JSeshStyle) -> f64 {
     style.geometry.percent_unit()
 }
@@ -3022,8 +3125,18 @@ impl<'a> LineLayout<'a> {
             fill.prepare(&mut v.subviews, idx);
         }
         v.subviews[idx].position = Point::default();
-        match v.subviews[idx].model.clone() {
-            ViewModel::LineBreak(b) => {
+        // Only breaks and tabs need their model here: copying the model of
+        // every element (quadrats with all their signs) slowed down the
+        // layout of large texts.
+        let model = match &v.subviews[idx].model {
+            m @ (ViewModel::LineBreak(_)
+            | ViewModel::PageBreak(_)
+            | ViewModel::AbsoluteTab(_)
+            | ViewModel::Tab(_)) => Some(m.clone()),
+            _ => None,
+        };
+        match model {
+            Some(ViewModel::LineBreak(b)) => {
                 self.kerning.reset();
                 let mut vertical_skip =
                     self.zone.height() + self.zone.min_y() + self.style.geometry.line_skip;
@@ -3037,7 +3150,7 @@ impl<'a> LineLayout<'a> {
                 self.wrapped_logical_line = false;
                 self.start_next_zone(vertical_skip);
             }
-            ViewModel::PageBreak(b) => {
+            Some(ViewModel::PageBreak(b)) => {
                 self.kerning.reset();
                 let g = self.style.geometry.clone();
                 let dh = self.zone.height();
@@ -3066,7 +3179,7 @@ impl<'a> LineLayout<'a> {
                 }
                 self.add_top_margin = true;
             }
-            ViewModel::AbsoluteTab(stop_pos) => {
+            Some(ViewModel::AbsoluteTab(stop_pos)) => {
                 self.kerning.reset();
                 if self.tabs_enabled() && self.zone.has_tabs() {
                     self.zone.add(&mut v.subviews, idx);
@@ -3077,7 +3190,7 @@ impl<'a> LineLayout<'a> {
                 self.zone.current_point.y = 0.0;
                 self.zone.add(&mut v.subviews, idx);
             }
-            ViewModel::Tab(tab) => {
+            Some(ViewModel::Tab(tab)) => {
                 self.kerning.reset();
                 if self.tabs_enabled() && !self.wrapped_logical_line {
                     self.zone
@@ -3401,16 +3514,26 @@ impl<'a> ColumnLayout<'a> {
         if let Some(fill) = &mut self.fill_layout {
             fill.prepare(&mut v.subviews, idx);
         }
-        match v.subviews[idx].model.clone() {
-            ViewModel::LineBreak(b) => {
+        // Only breaks and tabs need their model here: copying the model of
+        // every element (quadrats with all their signs) slowed down the
+        // layout of large texts.
+        let model = match &v.subviews[idx].model {
+            m @ (ViewModel::LineBreak(_)
+            | ViewModel::PageBreak(_)
+            | ViewModel::AbsoluteTab(_)
+            | ViewModel::Tab(_)) => Some(m.clone()),
+            _ => None,
+        };
+        match model {
+            Some(ViewModel::LineBreak(b)) => {
                 self.end_column(v, idx, b.alignment);
             }
-            ViewModel::PageBreak(b) => {
+            Some(ViewModel::PageBreak(b)) => {
                 if !self.style.options.paged {
                     self.end_column(v, idx, b.alignment);
                 }
             }
-            ViewModel::Tab(t) => {
+            Some(ViewModel::Tab(t)) => {
                 self.kerning.reset();
                 if self.tabs_enabled() {
                     self.zone
