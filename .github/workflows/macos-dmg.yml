@@ -1,16 +1,19 @@
-# Builds a universal (Apple silicon + Intel) DMG of Rsesh and publishes it
-# as a GitHub release.
+# Builds Rsesh for macOS (a universal DMG: Apple silicon + Intel) and for
+# Windows (an x64 installer), and publishes both as one GitHub release.
 #
 # Each run gets the next version number, 0.1.<run number>: the run number
 # of this workflow, which GitHub increases by one at every run. The version
-# goes into the app (CFBundleShortVersionString), the DMG name, a `vX.Y.Z`
-# tag and the release.
+# goes into the application, the file names, a `vX.Y.Z` tag and the release.
+# GitHub counts the runs by workflow file: renaming this file would start
+# again at 0.1.1, which exists already. Hence its name, older than the
+# Windows build.
 #
-# The app is signed ad hoc, not with a Developer ID: on another Mac, macOS
-# says it can't check the app. Right-click it and choose Open, or run
-# `xattr -dr com.apple.quarantine /Applications/Rsesh.app`.
+# Neither file is signed by a known publisher. On another Mac, macOS says it
+# can't check the app: right-click it and choose Open, or run
+# `xattr -dr com.apple.quarantine /Applications/Rsesh.app`. On Windows,
+# SmartScreen warns: choose More info, then Run anyway.
 
-name: macOS universal DMG
+name: Desktop release (macOS, Windows)
 
 on:
   push:
@@ -18,17 +21,19 @@ on:
     paths:
       - "jsesh-rust/**"
       - ".github/workflows/macos-dmg.yml"
+      - ".github/scripts/check-windows-installer.ps1"
   workflow_dispatch:
 
 permissions:
-  contents: write
+  contents: read
 
 concurrency:
-  group: macos-dmg
+  group: desktop-release
   cancel-in-progress: false
 
 env:
   CARGO_TERM_COLOR: always
+  VERSION: 0.1.${{ github.run_number }}
 
 jobs:
   dmg:
@@ -39,13 +44,6 @@ jobs:
         working-directory: jsesh-rust
     steps:
       - uses: actions/checkout@v4
-
-      - name: Version number
-        id: version
-        run: |
-          version="0.1.${{ github.run_number }}"
-          echo "version=$version" >> "$GITHUB_OUTPUT"
-          echo "Building Rsesh $version"
 
       - uses: actions/setup-node@v4
         with:
@@ -72,7 +70,7 @@ jobs:
 
       - name: Build the universal DMG
         run: |
-          config='{"version":"${{ steps.version.outputs.version }}","bundle":{"macOS":{"signingIdentity":"-"}}}'
+          config='{"version":"'"$VERSION"'","bundle":{"macOS":{"signingIdentity":"-"}}}'
           # hdiutil sometimes fails with "Resource busy" on the runners: try again.
           for attempt in 1 2 3; do
             if cargo tauri build --target universal-apple-darwin --bundles dmg --config "$config"; then
@@ -101,21 +99,94 @@ jobs:
           test -d "$app/Contents/Resources/jsesh-texts"
           shown=$(/usr/libexec/PlistBuddy -c "Print :CFBundleShortVersionString" "$app/Contents/Info.plist")
           echo "Version: $shown"
-          [[ "$shown" == "${{ steps.version.outputs.version }}" ]]
+          [[ "$shown" == "$VERSION" ]]
           hdiutil detach "$mnt"
 
       - uses: actions/upload-artifact@v4
         with:
-          name: Rsesh-${{ steps.version.outputs.version }}-universal
+          name: Rsesh-macos-universal
           path: ${{ steps.dmg.outputs.path }}
           if-no-files-found: error
+
+  windows:
+    runs-on: windows-latest
+    timeout-minutes: 90
+    defaults:
+      run:
+        shell: pwsh
+        working-directory: jsesh-rust
+    steps:
+      # The texts and the data must be the same files as on macOS.
+      - name: Keep line ends as they are
+        working-directory: .
+        run: git config --global core.autocrlf false
+
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+          cache-dependency-path: jsesh-rust/package-lock.json
+
+      - name: Rust toolchain
+        run: |
+          rustup toolchain install stable --profile minimal
+          rustup default stable
+
+      - uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: jsesh-rust/src-tauri -> target
+          cache-bin: true
+
+      - name: Tauri CLI
+        shell: bash
+        run: cargo tauri --version || cargo install tauri-cli --version "^2" --locked
+
+      - name: Front-end dependencies
+        run: npm ci
+
+      - name: Build the installer
+        run: |
+          # A file: quotes in an argument do not survive every shell.
+          "{`"version`":`"$env:VERSION`"}" | Set-Content "$env:RUNNER_TEMP/version.json"
+          cargo tauri build --bundles nsis --config "$env:RUNNER_TEMP/version.json"
+
+      - name: Check the installer
+        id: installer
+        run: ../.github/scripts/check-windows-installer.ps1 -Version $env:VERSION
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: Rsesh-windows-x64
+          path: ${{ steps.installer.outputs.path }}
+          if-no-files-found: error
+
+  # Only once both are built, so that a release always has both files.
+  release:
+    needs: [dmg, windows]
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          path: files
+          merge-multiple: true
 
       - name: Release
         env:
           GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
         run: |
-          version=${{ steps.version.outputs.version }}
-          gh release create "v$version" "$GITHUB_WORKSPACE/${{ steps.dmg.outputs.path }}" \
+          ls -lh files
+          cat > notes.md <<'NOTES'
+          - **macOS** (Apple silicon and Intel): the `.dmg` file. The app is signed ad hoc: on first launch, right-click it and choose Open.
+          - **Windows** (x64): the `-setup.exe` file. The installer is not signed: if SmartScreen warns, choose More info, then Run anyway.
+
+          Built from ${{ github.sha }}.
+          NOTES
+          gh release create "v$VERSION" files/*.dmg files/*-setup.exe \
             --target "${{ github.sha }}" \
-            --title "Rsesh $version" \
-            --notes "Universal DMG (Apple silicon and Intel), built from ${{ github.sha }}. The app is signed ad hoc: on first launch, right-click it and choose Open."
+            --title "Rsesh $VERSION" \
+            --notes-file notes.md

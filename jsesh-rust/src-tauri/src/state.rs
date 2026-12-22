@@ -386,8 +386,10 @@ pub(crate) fn open_external_url_command(url: String) -> Result<(), String> {
         .status()
         .map_err(|e| format!("Failed to open URL: {e}"))?;
     #[cfg(target_os = "windows")]
-    let status = std::process::Command::new("cmd")
-        .args(["/C", "start", "", &validated])
+    // Not `cmd /C start`: cmd would take a `&` of the URL as the start of
+    // another command.
+    let status = std::process::Command::new("rundll32")
+        .args(["url.dll,FileProtocolHandler", &validated])
         .status()
         .map_err(|e| format!("Failed to open URL: {e}"))?;
     if !status.success() {

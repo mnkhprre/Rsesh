@@ -1030,6 +1030,17 @@ pub(crate) fn render_clipboard_bytes(
     )
 }
 
+/// PowerShell, without the console window a graphical application would
+/// otherwise open for it.
+#[cfg(target_os = "windows")]
+fn hidden_powershell() -> std::process::Command {
+    use std::os::windows::process::CommandExt;
+    const CREATE_NO_WINDOW: u32 = 0x0800_0000;
+    let mut command = std::process::Command::new("powershell");
+    command.creation_flags(CREATE_NO_WINDOW);
+    command
+}
+
 pub(crate) fn write_clipboard_bundle_to_os(bundle: &ClipboardBundle) -> Result<(), String> {
     #[cfg(target_os = "macos")]
     {
@@ -1200,7 +1211,11 @@ function run(argv) {
         }
         if write_res.is_ok() {
             if let Some(rtf) = &bundle.rtf {
-                write_res = push_bytes("Rich Text Format", rtf, true);
+                // The readers of this format look for a final NUL; without it,
+                // they also take the bytes which happen to follow in memory.
+                let mut terminated = rtf.clone();
+                terminated.push(0);
+                write_res = push_bytes("Rich Text Format", &terminated, true);
             }
         }
         if write_res.is_ok() {
@@ -1239,7 +1254,7 @@ function run(argv) {
         }
         lines.push("[System.Windows.Forms.Clipboard]::SetDataObject($do, $true);".to_string());
         let ps = lines.join(" ");
-        let out = std::process::Command::new("powershell")
+        let out = hidden_powershell()
             .args(["-STA", "-NoProfile", "-Command", &ps])
             .output();
         for p in &temp_paths {
@@ -1333,7 +1348,10 @@ function run() {
 
     #[cfg(target_os = "windows")]
     {
+        // The output is read as UTF-8 below: PowerShell writes in the OEM code
+        // page unless told otherwise, which loses transliteration letters.
         let ps = r#"
+[Console]::OutputEncoding = New-Object System.Text.UTF8Encoding $false;
 Add-Type -AssemblyName System.Windows.Forms;
 $do = [System.Windows.Forms.Clipboard]::GetDataObject();
 function ReadBytes($fmt) {
@@ -1352,7 +1370,7 @@ $txt = if ($null -ne $do -and $do.GetDataPresent([System.Windows.Forms.DataForma
     text = $txt;
 } | ConvertTo-Json -Compress
 "#;
-        let out = std::process::Command::new("powershell")
+        let out = hidden_powershell()
             .args(["-STA", "-NoProfile", "-Command", ps])
             .output()
             .map_err(|e| format!("PowerShell clipboard read failed: {e}"))?;

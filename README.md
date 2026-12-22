@@ -1,6 +1,6 @@
 # Rsesh — JSesh in Rust
 
-[![macOS universal DMG](https://github.com/mnkhprre/Rsesh/actions/workflows/macos-dmg.yml/badge.svg)](https://github.com/mnkhprre/Rsesh/actions/workflows/macos-dmg.yml)
+[![Desktop release](https://github.com/mnkhprre/Rsesh/actions/workflows/macos-dmg.yml/badge.svg)](https://github.com/mnkhprre/Rsesh/actions/workflows/macos-dmg.yml)
 [![Latest release](https://img.shields.io/github/v/release/mnkhprre/Rsesh?label=download)](https://github.com/mnkhprre/Rsesh/releases/latest)
 
 Rsesh is an **unofficial** port of [JSesh](https://github.com/rosmord/jsesh), the Egyptian hieroglyphic editor, to Rust. The desktop application is built with [Tauri 2](https://tauri.app/) and Vue 3 and lives in [`jsesh-rust/`](jsesh-rust). The Java modules of JSesh remain in this repository as the reference implementation the port is tested against.
@@ -14,13 +14,18 @@ Rsesh is an **unofficial** port of [JSesh](https://github.com/rosmord/jsesh), th
 
 ## Download
 
-Download `Rsesh_<version>_universal.dmg` from the [latest release](https://github.com/mnkhprre/Rsesh/releases/latest). It runs on Apple silicon and Intel Macs.
+From the [latest release](https://github.com/mnkhprre/Rsesh/releases/latest), download:
 
-The application is not signed with an Apple Developer ID, so macOS refuses to open it the first time. Right-click Rsesh in the Applications folder and choose **Open**, or run:
+- **macOS:** `Rsesh_<version>_universal.dmg`, for Apple silicon and Intel Macs.
+- **Windows:** `Rsesh_<version>_x64-setup.exe`, for 64-bit Windows 10 and 11.
+
+On macOS, the application is not signed with an Apple Developer ID, so macOS refuses to open it the first time. Right-click Rsesh in the Applications folder and choose **Open**, or run:
 
 ~~~bash
 xattr -dr com.apple.quarantine /Applications/Rsesh.app
 ~~~
+
+The Windows installer is not signed either: if SmartScreen warns, choose **More info**, then **Run anyway**. It installs Rsesh for the current user, and Microsoft's WebView2 runtime if it is missing.
 
 Each change to the application on `master` is built by GitHub Actions and published as a new release, numbered `0.1.<build number>`.
 
@@ -45,9 +50,12 @@ npm install
 cd src-tauri
 cargo tauri dev                    # run in development mode
 cargo tauri build --bundles dmg    # build a macOS disk image
+cargo tauri build --bundles nsis   # build a Windows installer (on Windows)
 ~~~
 
-The disk image is written to `jsesh-rust/src-tauri/target/release/bundle/dmg/`. It is not signed: on macOS, open the application the first time with right click → Open.
+On Windows, Rust also needs the Visual Studio C++ build tools.
+
+The disk image is written to `jsesh-rust/src-tauri/target/release/bundle/dmg/`, the installer to `jsesh-rust/src-tauri/target/release/bundle/nsis/`. They are not signed: on macOS, open the application the first time with right click → Open.
 
 To build the universal disk image (Apple silicon and Intel) as the release workflow does:
 
@@ -57,7 +65,7 @@ cd jsesh-rust/src-tauri
 cargo tauri build --target universal-apple-darwin --bundles dmg
 ~~~
 
-It is written to `jsesh-rust/src-tauri/target/universal-apple-darwin/release/bundle/dmg/`. The workflow is [`.github/workflows/macos-dmg.yml`](.github/workflows/macos-dmg.yml).
+It is written to `jsesh-rust/src-tauri/target/universal-apple-darwin/release/bundle/dmg/`. The workflow, which also builds the Windows installer, is [`.github/workflows/macos-dmg.yml`](.github/workflows/macos-dmg.yml).
 
 ### Tests
 
