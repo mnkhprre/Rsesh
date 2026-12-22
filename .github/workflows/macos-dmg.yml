@@ -37,7 +37,9 @@ env:
 
 jobs:
   dmg:
-    runs-on: macos-latest
+    # An Intel machine: GitHub ran out of the Apple silicon ones of
+    # macos-latest, and cancelled the job. Both architectures are built anyway.
+    runs-on: macos-26-intel
     timeout-minutes: 90
     defaults:
       run:
